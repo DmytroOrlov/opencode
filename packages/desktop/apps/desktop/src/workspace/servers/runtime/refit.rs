@@ -16,7 +16,8 @@ pub(super) fn refit(host: &mut dyn ServerRuntimeHost) -> bool {
     let listed: Vec<Listed> = listed().into_iter().filter(|l| !l.signed_out).collect();
     let stale = |key: &ServerKey, meta: &Meta| match listed.iter().find(|l| l.key == *key) {
         Some(l) => {
-            meta.base != l.server.base
+            (key.is_sidecar() && meta.sidecar_stamp != super::sidecar_stamp())
+                || meta.base != l.server.base
                 || meta.auth.as_deref() != l.server.auth_header()
                 || matches!(meta.listing, Listing::Listed(a) if a != l.attempt)
         }
@@ -118,6 +119,7 @@ pub(in super::super) fn bind_host(host: &mut dyn ServerRuntimeHost, server: Serv
     let server = own_server().unwrap_or(server);
     apply_server_meta(host, &server);
     set_sidecar(&server);
+    host.checkout_mut().slot.meta.sidecar_stamp = super::sidecar_stamp();
     server
 }
 
@@ -128,6 +130,9 @@ pub(in super::super) fn moved_host(host: &mut dyn ServerRuntimeHost, server: &Se
         apply_server_meta(host, server);
     }
     set_sidecar(server);
+    if host.checkout().slot.active.is_sidecar() {
+        host.checkout_mut().slot.meta.sidecar_stamp = super::sidecar_stamp();
+    }
 }
 
 /// The window closes: it leaves every server's copy, which the other windows and the runtime keep.

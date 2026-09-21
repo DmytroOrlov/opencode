@@ -534,6 +534,9 @@ impl super::Server {
             ));
         }
         let fail = |kind| DownloadError::Wire(WireError::new("GET", path, kind));
+        if self.admission_retired() {
+            return Err(fail(WireKind::AuthorityRetired));
+        }
         let agent = self.agent();
         let url = self.endpoint_url(path);
         let mut resp = super::http::call_idempotent(None, || {
