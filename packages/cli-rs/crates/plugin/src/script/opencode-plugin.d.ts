@@ -3276,6 +3276,7 @@ declare module "opencode:plugin" {
     paths: {
       tmp: string
     }
+    tlsCaMode?: "bundled" | "system" | null
     capabilities?: {
       persistentPty?: boolean | null
     } | null
