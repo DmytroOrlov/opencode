@@ -270,10 +270,11 @@ export const { use: useFile, provider: FileProvider, context: FileContext } = cr
 
         if (!machine)
           return Promise.resolve(
-            fileStreamUrl(serverSDK.http, { path: request.path, directory: request.location.directory }),
+            fileStreamUrl(serverSDK.http, { path: request.path, directory: request.location.directory }, serverSDK.admission),
           )
 
-        if (!serverSDK.http.password) return Promise.resolve(machineFileStreamUrl(serverSDK.http, file))
+        if (!serverSDK.http.password)
+          return Promise.resolve(machineFileStreamUrl(serverSDK.http, file, serverSDK.admission))
 
         return serverSDK.api.experimental.machine.file.ticket({ path: file }, { signal }).then(
           (ticket) => {

@@ -43,8 +43,14 @@ export function createApiForServer(input: { server: ServerConnection.HttpBase; f
  * The server's ranged read of one file, for media elements. They cannot send the Authorization header, and a credential
  * never goes in a DOM URL, so a server that needs a password has none: its media downloads through the API instead.
  * A machine file has a ticketed URL for that (see `machineFileStreamUrl`).
+ * A managed sidecar publication also tags the URL with its admission generation, which lets main stop direct work
+ * issued by an older or denied generation without treating every client of the same origin as sidecar work.
  */
-export function fileStreamUrl(server: ServerConnection.HttpBase, input: { path: string; directory: string }) {
+export function fileStreamUrl(
+  server: ServerConnection.HttpBase,
+  input: { path: string; directory: string },
+  admission?: ServerConnection.SidecarAdmission,
+) {
   if (server.password) return
 
   const url = new URL(
@@ -54,6 +60,16 @@ export function fileStreamUrl(server: ServerConnection.HttpBase, input: { path: 
 
   url.searchParams.set("location[directory]", input.directory)
 
+  return directMediaUrl(url, admission)
+}
+
+function directMediaUrl(url: URL, admission: ServerConnection.SidecarAdmission | undefined) {
+  // Denied generations fall back to the rejecting SDK. Independent connections stay unmarked.
+  if (admission?.status === "denied") return
+
+  if (admission?.status === "accepted")
+    url.searchParams.set(SIDECAR_DIRECT_GENERATION_PARAM, String(admission.generation))
+
   return url.href
 }
 
@@ -61,15 +77,43 @@ export function fileStreamUrl(server: ServerConnection.HttpBase, input: { path: 
  * The ranged read of a file on a paired machine, for media elements; none with a password, as `fileStreamUrl`. A
  * server with a password issues a URL carrying a ticket for that one path instead (`machine.file.ticket`).
  */
-export function machineFileStreamUrl(server: ServerConnection.HttpBase, path: string) {
+export function machineFileStreamUrl(
+  server: ServerConnection.HttpBase,
+  path: string,
+  admission: ServerConnection.SidecarAdmission | undefined,
+) {
   if (server.password) return
 
-  return machineFileURL(server.url, path)
+  const url = machineFileURL(server.url, path)
+
+  if (!url) return
+
+  return directMediaUrl(new URL(url), admission)
 }
 
 /** A server-relative URL the server returned, such as a ticketed machine file read, under the server's base path. */
 export function serverRelativeUrl(server: ServerConnection.HttpBase, path: string) {
   return new URL(path.replace(/^\/+/, ""), server.url.endsWith("/") ? server.url : `${server.url}/`).href
+}
+
+/** The non-secret ownership marker main checks on a managed sidecar's direct requests. */
+export const SIDECAR_DIRECT_GENERATION_PARAM = "__opencode_sidecar_generation"
+
+/**
+ * Tags SDK work from one accepted sidecar generation with the non-secret ownership marker. The marker
+ * travels in the URL so the request stays CORS-simple; callers' init, body, headers and signal pass
+ * through untouched, and a Request input is copied without reading its body.
+ */
+export function withSidecarGeneration(fetch: typeof globalThis.fetch, generation: number): typeof globalThis.fetch {
+  const tagged = (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    url.searchParams.set(SIDECAR_DIRECT_GENERATION_PARAM, String(generation))
+
+    return fetch(input instanceof Request ? new Request(url, input) : url, init)
+  }
+
+  // SAFETY: the SDK calls fetch as a plain function; the browser never reads `preconnect` from it.
+  return Object.assign(tagged, { preconnect: () => {} }) as typeof globalThis.fetch
 }
 
 export type ServerApi = ReturnType<typeof createApiForServer>

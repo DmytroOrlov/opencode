@@ -1,5 +1,6 @@
 import { NodeServices } from "@effect/platform-node"
 import { Global } from "@opencode/util/global"
+import { verifyTlsCaMode } from "@opencode/util/tls-ca"
 import { expect, test } from "bun:test"
 import { Effect, FileSystem } from "effect"
 import fs from "node:fs/promises"
@@ -12,6 +13,7 @@ import { tmpdir } from "./fixture/tmpdir"
 
 it.live("missing service.json returns an empty config and initializes cleanly on first write", () =>
   Effect.gen(function* () {
+    verifyTlsCaMode("bundled")
     const fs = yield* FileSystem.FileSystem
     const root = yield* fs.makeTempDirectoryScoped({ prefix: "opencode-service-config-missing-" })
     const config = path.join(root, "config")

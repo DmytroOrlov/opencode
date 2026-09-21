@@ -3,6 +3,7 @@ import { useTheme } from "@opencode/ui/theme/context"
 import { resolveThemeVariant } from "@opencode/ui/theme/resolve"
 import { resolveThemeVariantV2 } from "@opencode/ui/theme/v2/resolve"
 import type { HexColor, ResolvedV2Theme } from "@opencode/ui/theme/types"
+import { isManagedClientAuthorityRetiredError, isManagedTlsPolicyError } from "@opencode/client/promise"
 import { createPersistentPtyClient } from "@opencode/client/solid"
 import type { FitAddon, Terminal as Term } from "ghostty-web"
 import { createMemo, createSignal, onCleanup, onMount, Show, untrack } from "solid-js"
@@ -61,6 +62,7 @@ type PaneHandles = {
   focusTimer?: ReturnType<typeof setTimeout>
   connect?: AbortController
   socket?: WebSocket
+  send?: (frame: Uint8Array<ArrayBuffer>) => boolean
   fit?: FitAddon
   cleanups: VoidFunction[]
 }
@@ -200,7 +202,15 @@ export const Terminal = (props: TerminalProps) => {
       paneTerm(untrack(paneState))?.resize(size.cols, size.rows)
     },
     send: (frame) => {
-      if (handles.socket?.readyState === WebSocket.OPEN) handles.socket.send(frame)
+      if (!handles.send) return
+
+      try {
+        handles.send(frame)
+      } catch (error) {
+        if (!isManagedTlsPolicyError(error) && !isManagedClientAuthorityRetiredError(error)) throw error
+        handles.send = undefined
+        connection.error()
+      }
     },
     fail: (reason) => dispatch({ type: "connection.failed", failure: reason }),
   })
@@ -322,7 +332,15 @@ export const Terminal = (props: TerminalProps) => {
     const session = plugin.sessions.current()
     const label = terminalLinkLabel(t)
 
-    if (label !== text && !await plugin.dialogs.confirm({title:plugin.t("link.confirm"), description:text, confirm:plugin.t("link.open")})) return
+    if (
+      label !== text &&
+      !(await plugin.dialogs.confirm({
+        title: plugin.t("link.confirm"),
+        description: text,
+        confirm: plugin.t("link.open"),
+      }))
+    )
+      return
 
     if (plugin.signal.aborted || session?.key !== plugin.sessions.current()?.key) return
 
@@ -331,7 +349,8 @@ export const Terminal = (props: TerminalProps) => {
       const href = new URL(text).href
       const path = files?.resolve(href)
 
-      if (path && files && !files.absolute(path) && !path.split(/[\\/]/).includes("..")) links.open({href,session,exact:true})
+      if (path && files && !files.absolute(path) && !path.split(/[\\/]/).includes(".."))
+        links.open({ href, session, exact: true })
 
       return
     }
@@ -443,6 +462,7 @@ export const Terminal = (props: TerminalProps) => {
     handles.connect = undefined
     const socket = handles.socket
     handles.socket = undefined
+    handles.send = undefined
 
     if (socket?.readyState === WebSocket.CONNECTING || socket?.readyState === WebSocket.OPEN) socket.close(1000)
   }
@@ -575,12 +595,14 @@ export const Terminal = (props: TerminalProps) => {
 
   async function connect(signal: AbortSignal) {
     const server = props.server
-    const snapshot = await server.client.experimental.persistentPty.snapshot({ ptyID })
+    const client = server.client
+    const pty = createPersistentPtyClient(client, { url: server.url })
+    const snapshot = await client.experimental.persistentPty.snapshot({ ptyID })
 
     if (signal.aborted) return
     connection.restore({ size: snapshot.info.size, checkpoint: snapshot.checkpoint })
 
-    const socket = await createPersistentPtyClient(server.client, { url: server.url }).connect({
+    const socket = await pty.connect({
       ptyID,
       cursor: snapshot.info.output.tail,
       attachmentID,
@@ -594,6 +616,7 @@ export const Terminal = (props: TerminalProps) => {
     }
 
     handles.socket = socket
+    handles.send = (frame) => pty.send(socket, frame)
     socket.addEventListener("open", () => dispatch({ type: "socket.opened" }), { signal })
     socket.addEventListener(
       "message",

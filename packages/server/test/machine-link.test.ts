@@ -9,6 +9,7 @@ import { Link } from "@opencode/core/machine/link"
 import { Machines } from "@opencode/core/machine/machines"
 import { MACHINE_LINK_PATH } from "@opencode/protocol/groups/machine"
 import { Global } from "@opencode/util/global"
+import { verifyTlsCaMode } from "@opencode/util/tls-ca"
 import {
   Cause,
   Clock,
@@ -54,6 +55,10 @@ import { createEmbeddedRoutes, createRoutes } from "../src/routes"
 // a limit on something real that the test waits for instead, and never has to end.
 //
 // A test that moves no time runs on the real clock (`it.live`).
+
+// The production route graph verifies the TLS CA mode on server-info reads; name it here instead of
+// depending on another test file's load order under sharded runs.
+verifyTlsCaMode("bundled")
 
 const authorization = `Basic ${btoa("opencode:secret")}`
 /** The close every connection the home ends carries. */

@@ -1,8 +1,19 @@
 import { Schema } from "effect"
 import { Rpc, RpcGroup } from "effect/rpc"
 
-const ServerReadyData = Schema.Struct({
+const SidecarAdmission = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("accepted"), generation: Schema.Number }),
+  Schema.Struct({
+    status: Schema.Literal("denied"),
+    generation: Schema.Number,
+    required: Schema.Literals(["bundled", "system"]),
+    observed: Schema.Literals(["bundled", "system", "unknown"]),
+  }),
+])
+
+export const ServerReadyData = Schema.Struct({
   url: Schema.String,
+  admission: SidecarAdmission,
 })
 
 export const AppAwaitInitialization = Rpc.make("AppAwaitInitialization", { success: ServerReadyData })

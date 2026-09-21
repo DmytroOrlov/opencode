@@ -528,6 +528,8 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
       })
     })
 
+    const [focusedHome, setFocusedHome] = createSignal<ServerConnection.Key | undefined>()
+
     return {
       route,
       ready,
@@ -535,6 +537,11 @@ export const { use: useLayout, provider: LayoutProvider } = createSimpleContext(
         selection: createMemo(() => store.home.selection),
         setSelection(selection: HomeProjectSelection) {
           setStore("home", "selection", reconcile(selection))
+        },
+        /** The Home surface's transient focus, which is visible before its selection persists. */
+        focused: focusedHome,
+        setFocused(server: ServerConnection.Key | undefined) {
+          setFocusedHome(server)
         },
         /** Opening Home with its shortcut focuses session search, so typing filters immediately. */
         searchFocus: {

@@ -1,3 +1,5 @@
+import { isManagedTlsPolicyError } from "@opencode/client/service"
+
 export function parseCliVersion(output: string) {
   const marker = output.lastIndexOf(" v")
   const version = marker === -1 ? output : output.slice(marker + 2)
@@ -28,6 +30,14 @@ export function shouldRetryEnsure(version: string | undefined, message: string) 
     message === "Background service failed to start" ||
     message === "Timed out waiting for the background service to start"
   )
+}
+
+/** A classified policy refusal is terminal and never enters version fallback. */
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- catch values are untrusted until classified
+export function shouldRetryEnsureError(version: string | undefined, error: unknown) {
+  if (isManagedTlsPolicyError(error)) return false
+
+  return shouldRetryEnsure(version, error instanceof Error ? error.message : String(error))
 }
 
 export function stageName(version: string, arch = process.arch) {

@@ -203,7 +203,8 @@ function step(state: StartupState, event: StartupEvent): StartupTransition {
   if (state.status === "failed") return unchanged(state)
 
   if (event.type === "sidecar.changed") {
-    if (state.sidecar?.url === event.data.url) return unchanged(state)
+    // Admission generations order main's publications, including same-address recovery.
+    if (state.sidecar && event.data.admission.generation <= state.sidecar.admission.generation) return unchanged(state)
 
     return state.status === "booting" ? mount({ ...state, sidecar: event.data }) : to({ ...state, sidecar: event.data })
   }
@@ -279,7 +280,11 @@ function boot(state: Extract<StartupState, { status: "booting" }>, event: Startu
   }
 
   // A sidecar that moved before this window's own answer arrived is the newer one.
-  if (event.type === "sidecar.ready") return state.sidecar ? unchanged(state) : mount({ ...state, sidecar: event.data })
+  if (event.type === "sidecar.ready") {
+    if (state.sidecar && event.data.admission.generation <= state.sidecar.admission.generation) return unchanged(state)
+
+    return mount({ ...state, sidecar: event.data })
+  }
 
   if (event.type === "plugin-servers.ready")
     return state.pluginServersReady ? unchanged(state) : mount({ ...state, pluginServersReady: true })

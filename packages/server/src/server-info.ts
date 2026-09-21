@@ -1,4 +1,5 @@
 import { Context, Layer } from "effect"
+import { assertTlsCaVerified, getVerifiedTlsCaModeIfAvailable, type TlsCaMode } from "@opencode/util/tls-ca"
 import { networkInterfaces } from "node:os"
 import type { ServerOptions } from "./options"
 
@@ -12,7 +13,21 @@ export class Service extends Context.Service<
 >()("@opencode/server/ServerInfo") {}
 
 export function layer(urls: () => ReadonlyArray<string>, tmp: string, app: ServerOptions["app"] = {}) {
+  assertTlsCaVerified()
   return Layer.succeed(Service, Service.of({ urls, app, paths: { tmp } }))
+}
+
+/**
+ * Server info for an embedded host whose caller owns admission. It reports only
+ * evidence this process actually verified; it never claims the CLI's policy.
+ */
+export function embeddedLayer(urls: () => ReadonlyArray<string>, tmp: string, app: ServerOptions["app"] = {}) {
+  return Layer.succeed(Service, Service.of({ urls, app, paths: { tmp } }))
+}
+
+export function reportTlsCaMode(): { readonly tlsCaMode?: TlsCaMode } {
+  const mode = getVerifiedTlsCaModeIfAvailable()
+  return mode === undefined ? {} : { tlsCaMode: mode }
 }
 
 export function connectionURLs(value: string, requestedHostname?: string) {

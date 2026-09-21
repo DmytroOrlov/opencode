@@ -1,5 +1,6 @@
 import { expect } from "bun:test"
 import {
+
   isConflictError,
   isForbiddenError,
   isInvalidRequestError,
@@ -24,6 +25,12 @@ import { it } from "../../core/test/lib/effect"
 import { ServerAuth } from "../src/auth"
 import { ServerProcess } from "../src/process"
 import { serveRoutes } from "./fixture/routes"
+import { verifyTlsCaMode } from "@opencode/util/tls-ca"
+
+// The production route graph verifies the TLS CA mode on server-info reads; name it here instead of
+// depending on another test file's load order under sharded runs.
+verifyTlsCaMode("bundled")
+
 
 const authorization = `Basic ${btoa("opencode:secret")}`
 

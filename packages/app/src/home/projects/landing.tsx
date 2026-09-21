@@ -2,12 +2,12 @@ import { Button } from "@opencode/ui/button"
 import { displayName } from "@opencode/ui/project-avatar"
 import { uuid } from "@opencode/util/uuid"
 import { Navigate, useLocation } from "@solidjs/router"
-import { Show, untrack } from "solid-js"
+import { createEffect, onCleanup, Show, untrack } from "solid-js"
 import { useLanguage } from "@/runtime/i18n/language"
-import { useServers } from "@/runtime/server/registry"
+import { ServerConnection, useServers } from "@/runtime/server/registry"
 import { SessionPanelFrame, SessionRouteFrame } from "@/session/session-frame"
 import { tabHref, useTabs } from "@/shell/tabs/tabs"
-import type { LayoutRoute } from "@/shell/state/layout"
+import { useLayout, type LayoutRoute } from "@/shell/state/layout"
 import { useProjectBrowser } from "./browse"
 import { useProjectStart } from "./start"
 
@@ -31,11 +31,21 @@ export function ProjectLanding() {
 function EmptyProjects() {
   const language = useLanguage()
 
+  const layout = useLayout()
+
   const servers = useServers()
 
   const browse = useProjectBrowser()
 
   const action = useProjectStart()
+
+  // Publish the resolved connection as Home's focused server, as the overview Home does through its controller.
+  // Project-start resolves a fallback connection without persisting it, so consumers cannot use the stored selection.
+  createEffect(() => {
+    const conn = action.target().connection
+    layout.home.setFocused(conn ? ServerConnection.key(conn) : undefined)
+  })
+  onCleanup(() => layout.home.setFocused(undefined))
 
   return (
     <SessionRouteFrame padded>
