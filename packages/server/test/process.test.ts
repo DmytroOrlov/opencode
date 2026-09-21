@@ -1,8 +1,338 @@
-import { expect } from "bun:test"
+import { afterAll, beforeAll, expect, test } from "bun:test"
+import { mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { verifyTlsCaMode } from "@opencode/util/tls-ca"
 import { Effect } from "effect"
 import { HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { it } from "../../core/test/lib/effect"
 import { ServerProcess } from "../src/process"
+
+verifyTlsCaMode("bundled")
+
+const repository = path.join(import.meta.dirname, "../../..")
+const gateFixture = path.join(import.meta.dirname, "fixture/gate-a1.ts")
+const reportingFixture = path.join(import.meta.dirname, "fixture/tls-ca-reporting.ts")
+const rootPem = path.join(repository, "packages/cli/test/fixture/tls-ca-mode/root.pem")
+
+const removedEnvironment = new Set([
+  "BUN_OPTIONS",
+  "NODE_OPTIONS",
+  "BUN_BE_BUN",
+  "OPENCODE_TLS_CA_BOOTSTRAPPED",
+  "OPENCODE_TLS_CA_MODE",
+  "NODE_TLS_REJECT_UNAUTHORIZED",
+  "NODE_EXTRA_CA_CERTS",
+  "NODE_USE_SYSTEM_CA",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+])
+
+function cleanEnvironment() {
+  const environment: Record<string, string> = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined || removedEnvironment.has(key)) continue
+    environment[key] = value
+  }
+  return environment
+}
+
+async function runEvidence(command: ReadonlyArray<string>, cwd: string) {
+  const child = Bun.spawn([...command], {
+    cwd,
+    env: cleanEnvironment(),
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ])
+  const line = stdout
+    .split("\n")
+    .find((entry) => entry.startsWith("GATE_A1_EVIDENCE ") || entry.startsWith("REPORT_EVIDENCE "))
+  return {
+    pid: child.pid,
+    exitCode,
+    stdout,
+    stderr,
+    evidence: line ? (JSON.parse(line.slice(line.indexOf(" ") + 1)) as Record<string, unknown>) : undefined,
+  }
+}
+
+function nodeExecutable() {
+  const node = Bun.which("node")
+  if (!node) throw new Error("The installed Node runtime is required for Gate A1 coverage")
+  return node
+}
+
+async function packageDirectory(name: string, from: string) {
+  return path.dirname(Bun.resolveSync(`${name}/package.json`, from))
+}
+
+async function ffiDirectory() {
+  const store = path.join(repository, "node_modules/.bun")
+  const entry = (await readdir(store)).find((name) => name.startsWith("ffi-rs@"))
+  if (!entry) throw new Error("The installed ffi-rs package is required for the Node Gate A1 bundle")
+  return path.join(store, entry, "node_modules/ffi-rs")
+}
+
+let nodeGate: { readonly file: string; readonly directory: string } | undefined
+
+beforeAll(async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "opencode-node-gate-a1-"))
+  const result = await Bun.build({
+    entrypoints: [gateFixture],
+    target: "node",
+    format: "esm",
+    outdir: directory,
+    naming: "gate-a1.mjs",
+    external: ["ffi-rs", "jsonc-parser", "@silvia-odwyer/photon-node"],
+    throw: false,
+  })
+  if (!result.success || !result.outputs[0]) {
+    await rm(directory, { recursive: true, force: true })
+    throw new Error("Failed to build the Node Gate A1 fixture")
+  }
+
+  const modules = path.join(directory, "node_modules")
+  await mkdir(path.join(modules, "@silvia-odwyer"), { recursive: true })
+  await symlink(await ffiDirectory(), path.join(modules, "ffi-rs"), "dir")
+  await symlink(
+    await packageDirectory("jsonc-parser", path.join(repository, "packages/core")),
+    path.join(modules, "jsonc-parser"),
+    "dir",
+  )
+  await symlink(
+    await packageDirectory("@silvia-odwyer/photon-node", path.join(repository, "packages/core")),
+    path.join(modules, "@silvia-odwyer/photon-node"),
+    "dir",
+  )
+  nodeGate = { file: result.outputs[0].path, directory }
+}, 60_000)
+
+afterAll(async () => {
+  if (nodeGate) await rm(nodeGate.directory, { recursive: true, force: true })
+})
+
+async function gate(trial: "positive" | "mutation" | "disabled" | "c4-drift", runtime: "bun" | "node") {
+  const directory = await mkdtemp(path.join(tmpdir(), `opencode-gate-a1-${runtime}-`))
+  try {
+    const command =
+      runtime === "bun"
+        ? [process.execPath, "--use-bundled-ca", gateFixture, trial, rootPem]
+        : [nodeExecutable(), "--use-bundled-ca", "--no-warnings", nodeGate!.file, trial, rootPem]
+    const result = await runEvidence(command, directory)
+    expect(result.exitCode).toBe(0)
+    expect(result.stderr).toBe("")
+    expect(result.evidence).toBeDefined()
+    return result
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+async function report(trial: "pre-ready" | "ready") {
+  const directory = await mkdtemp(path.join(tmpdir(), `opencode-report-${trial}-`))
+  try {
+    const result = await runEvidence([process.execPath, "--use-bundled-ca", reportingFixture, trial], directory)
+    expect(result.exitCode).toBe(0)
+    expect(result.stderr).toBe("")
+    expect(result.evidence).toBeDefined()
+    return result
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+test("Gate A1: Bun admits an unchanged verified bundled listener", async () => {
+  const { evidence } = await gate("positive", "bun")
+  expect(evidence).toMatchObject({
+    trial: "positive",
+    verification: "bundled",
+    onListen: true,
+    admitted: true,
+    optional: "bundled",
+    info: { status: 200, body: { version: "gate-a1", tlsCaMode: "bundled" } },
+  })
+  expect(evidence?.failure).toBeUndefined()
+}, 30_000)
+
+test("Gate A1: Bun rejects an invalidating default-set mutation before onListen", async () => {
+  const { evidence } = await gate("mutation", "bun")
+  expect(evidence).toMatchObject({
+    trial: "mutation",
+    verification: "bundled",
+    mutation: { changed: true, rootPresent: true },
+    mutationAfter: { preserved: true, rootPresent: true },
+    onListen: false,
+    admitted: false,
+    optional: null,
+  })
+  expect(String(evidence?.failure)).toContain("Server cannot listen before effective TLS CA policy is verified")
+  expect(evidence?.info).toBeUndefined()
+}, 30_000)
+
+test("Gate A1: Bun rejects post-verification disabled checking before onListen", async () => {
+  const { evidence } = await gate("disabled", "bun")
+  expect(evidence).toMatchObject({
+    trial: "disabled",
+    verification: "bundled",
+    disabledVerification: true,
+    onListen: false,
+    admitted: false,
+    optional: null,
+  })
+  expect(String(evidence?.failure)).toContain("Server cannot listen before effective TLS CA policy is verified")
+  expect(evidence?.info).toBeUndefined()
+}, 30_000)
+
+test("Gate A1: Node admits an unchanged verified bundled listener", async () => {
+  const { evidence } = await gate("positive", "node")
+  expect(evidence).toMatchObject({
+    trial: "positive",
+    runtime: expect.stringMatching(/^node\//),
+    verification: "bundled",
+    onListen: true,
+    admitted: true,
+    optional: "bundled",
+    info: { status: 200, body: { version: "gate-a1", tlsCaMode: "bundled" } },
+  })
+  expect(evidence?.failure).toBeUndefined()
+}, 60_000)
+
+test("Gate A1: Node rejects an invalidating default-set mutation before onListen", async () => {
+  const { evidence } = await gate("mutation", "node")
+  expect(evidence).toMatchObject({
+    trial: "mutation",
+    runtime: expect.stringMatching(/^node\//),
+    verification: "bundled",
+    mutation: { changed: true, rootPresent: true },
+    mutationAfter: { preserved: true, rootPresent: true },
+    onListen: false,
+    admitted: false,
+    optional: null,
+  })
+  expect(String(evidence?.failure)).toContain("Server cannot listen before effective TLS CA policy is verified")
+  expect(evidence?.info).toBeUndefined()
+}, 60_000)
+
+test("Gate A1: Node rejects post-verification disabled checking before onListen", async () => {
+  const { evidence } = await gate("disabled", "node")
+  expect(evidence).toMatchObject({
+    trial: "disabled",
+    runtime: expect.stringMatching(/^node\//),
+    verification: "bundled",
+    disabledVerification: true,
+    onListen: false,
+    admitted: false,
+    optional: null,
+  })
+  expect(String(evidence?.failure)).toContain("Server cannot listen before effective TLS CA policy is verified")
+  expect(evidence?.info).toBeUndefined()
+}, 60_000)
+
+test("Gate A1: Bun post-verification C4 input strings do not change effective bundled trust", async () => {
+  const { evidence } = await gate("c4-drift", "bun")
+  expect(evidence).toMatchObject({
+    trial: "c4-drift",
+    verification: "bundled",
+    c4Drift: {
+      inputChanged: true,
+      defaultsChanged: false,
+      extraChanged: false,
+      before: { trusted: false, handlers: 0 },
+      after: { trusted: false, handlers: 0 },
+      admission: "rejected",
+    },
+    onListen: false,
+    admitted: false,
+    optional: null,
+  })
+  expect((evidence?.c4Drift as { before: { code?: string } }).before.code).toMatch(/UNABLE_TO_VERIFY|SELF_SIGNED/)
+  expect(evidence?.info).toBeUndefined()
+  expect(String(evidence?.failure)).toContain("Server cannot listen before effective TLS CA policy is verified")
+}, 30_000)
+
+test("Gate A1: Node post-verification C4 input strings do not change effective bundled trust", async () => {
+  const { evidence } = await gate("c4-drift", "node")
+  expect(evidence).toMatchObject({
+    trial: "c4-drift",
+    runtime: expect.stringMatching(/^node\//),
+    verification: "bundled",
+    c4Drift: {
+      inputChanged: true,
+      defaultsChanged: false,
+      extraChanged: false,
+      before: { trusted: false, handlers: 0 },
+      after: { trusted: false, handlers: 0 },
+      admission: "rejected",
+    },
+    onListen: false,
+    admitted: false,
+    optional: null,
+  })
+  expect((evidence?.c4Drift as { before: { code?: string } }).before.code).toMatch(/UNABLE_TO_VERIFY|SELF_SIGNED/)
+  expect(evidence?.info).toBeUndefined()
+  expect(String(evidence?.failure)).toContain("Server cannot listen before effective TLS CA policy is verified")
+}, 60_000)
+
+test("a pre-ready report owner stops publishing invalidated evidence and reports fresh verification", async () => {
+  const { pid, evidence } = await report("pre-ready")
+  expect(evidence?.trial).toBe("pre-ready")
+  const observations = evidence?.observations as ReadonlyArray<Record<string, unknown>>
+  const [before, failed, recovered] = observations
+  expect(before).toMatchObject({
+    status: 503,
+    retryAfter: "1",
+    hasTlsCaMode: true,
+    tlsCaMode: "bundled",
+    version: "tls-ca-reporting",
+    pid,
+  })
+  expect(failed).toMatchObject({ status: 503, retryAfter: "1", hasTlsCaMode: false, tlsCaMode: null })
+  expect(recovered).toMatchObject({ status: 503, retryAfter: "1", hasTlsCaMode: true, tlsCaMode: "bundled" })
+  for (const observation of observations) {
+    expect(observation.pid).toBe(pid)
+    expect(observation.urls).toEqual(before?.urls)
+    expect(observation.paths).toEqual(before?.paths)
+  }
+  expect(evidence).toMatchObject({ optionalAfterFinal: "bundled", strictAfterFinal: "bundled" })
+}, 30_000)
+
+test("an existing ready report owner follows current evidence without reconstruction", async () => {
+  const { pid, evidence } = await report("ready")
+  expect(evidence?.trial).toBe("ready")
+  const observations = evidence?.observations as ReadonlyArray<Record<string, unknown>>
+  const [before, failed, recovered] = observations
+  expect(before).toMatchObject({
+    status: 200,
+    retryAfter: null,
+    hasTlsCaMode: true,
+    tlsCaMode: "bundled",
+    version: "tls-ca-reporting",
+    pid,
+  })
+  expect(failed).toMatchObject({ status: 200, retryAfter: null, hasTlsCaMode: false, tlsCaMode: null })
+  expect(recovered).toMatchObject({ status: 200, retryAfter: null, hasTlsCaMode: true, tlsCaMode: "bundled" })
+  for (const observation of observations) {
+    expect(observation.pid).toBe(pid)
+    expect(observation.urls).toEqual(before?.urls)
+    expect(observation.paths).toEqual(before?.paths)
+  }
+  expect(evidence).toMatchObject({ optionalAfterFinal: "bundled", strictAfterFinal: "bundled" })
+}, 30_000)
+
+test("rejects a forged TLS mode before an unverified host can listen", async () => {
+  const child = Bun.spawn([process.execPath, new URL("./fixture/unverified-server.ts", import.meta.url).pathname], {
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const [exitCode, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()])
+  expect(exitCode).toBe(0)
+  expect(stdout).toContain("cannot listen before effective TLS CA policy is verified")
+})
 
 it.live("authenticates API requests behind the frontend transform while allowing browser preflight", () =>
   Effect.gen(function* () {
@@ -52,7 +382,10 @@ it.live("authenticates API requests behind the frontend transform while allowing
 
     expect(status.status).toBe(200)
     expect(status.headers.get("access-control-allow-origin")).toBe("http://localhost:3000")
-    expect(yield* Effect.promise(() => status.json())).toMatchObject({ version: "test-version" })
+    expect(yield* Effect.promise(() => status.json())).toMatchObject({
+      version: "test-version",
+      tlsCaMode: "bundled",
+    })
 
     yield* Effect.forEach(
       ["http://192.168.1.10:3001", "https://example.com", "https://untrusted.example.com"],

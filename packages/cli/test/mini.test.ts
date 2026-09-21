@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { ClientError, OpenCode } from "@opencode/client/promise"
+import { isManagedTlsPolicyError, ManagedTlsPolicyError } from "@opencode/client/effect/service"
 import { OPENCODE_VERSION } from "../src/version"
 import path from "node:path"
 import { createMiniConnection, mergeInput as mergeInteractiveInput, resolveMiniTarget } from "../src/mini"
@@ -77,6 +78,93 @@ describe("mini command", () => {
       initial.stop(true)
       replacement.stop(true)
     }
+  })
+
+  test("retires a denied Mini SDK generation and accepts only a fresh replacement", async () => {
+    let initialMutations = 0
+    let replacementMutations = 0
+    const initial = Bun.serve({
+      port: 0,
+      fetch(request) {
+        if (request.method === "POST" && new URL(request.url).pathname === "/api/location/reload") {
+          initialMutations++
+          return new Response(null, { status: 204 })
+        }
+        return Response.json({
+          version: OPENCODE_VERSION,
+          pid: process.pid,
+          urls: [],
+          paths: { tmp: "/tmp/opencode" },
+        })
+      },
+    })
+    const replacement = Bun.serve({
+      port: 0,
+      fetch(request) {
+        if (request.method === "POST" && new URL(request.url).pathname === "/api/location/reload") {
+          replacementMutations++
+          return new Response(null, { status: 204 })
+        }
+        return Response.json({
+          version: OPENCODE_VERSION,
+          pid: process.pid,
+          urls: [],
+          paths: { tmp: "/tmp/opencode" },
+        })
+      },
+    })
+    let reconnects = 0
+    try {
+      const connection = createMiniConnection({
+        endpoint: { url: initial.url.toString() },
+        requiredTlsCaMode: "system",
+        reconnect: async () => {
+          reconnects++
+          if (reconnects === 1) throw new ManagedTlsPolicyError("system", "bundled")
+          return { url: replacement.url.toString() }
+        },
+      })
+      await connection.sdk.location.reload()
+      expect(initialMutations).toBe(1)
+
+      const denial = await connection.reconnect?.(new AbortController().signal).catch((error: unknown) => error)
+      expect(isManagedTlsPolicyError(denial)).toBe(true)
+      const retired = await connection.sdk.location.reload().catch((error: unknown) => error)
+      expect(String(retired)).toContain("requires TLS CA mode system but reports bundled")
+      expect(initialMutations).toBe(1)
+
+      const next = await connection.reconnect?.(new AbortController().signal)
+      if (!next) throw new Error("Expected a replacement client")
+      await next.location.reload()
+      expect(replacementMutations).toBe(1)
+      expect(String(await connection.sdk.location.reload().catch((error: unknown) => error))).toContain(
+        "requires TLS CA mode system but reports bundled",
+      )
+      expect(initialMutations).toBe(1)
+    } finally {
+      initial.stop(true)
+      replacement.stop(true)
+    }
+  })
+
+  test("classified denial escapes Mini startup retry without reconnecting endlessly", async () => {
+    const initial = OpenCode.make({ baseUrl: "https://initial.opencode.test" })
+    const signal = new AbortController().signal
+    let reconnects = 0
+    const error = await resolveMiniTarget({
+      sdk: initial,
+      reconnect: async () => {
+        reconnects++
+        throw new ManagedTlsPolicyError("system", "bundled")
+      },
+      signal,
+      resolve: async () => {
+        throw new ClientError("Transport")
+      },
+    }).catch((cause: unknown) => cause)
+
+    expect(isManagedTlsPolicyError(error)).toBe(true)
+    expect(reconnects).toBe(1)
   })
 
   test("re-resolves a managed target when the endpoint moves before transport construction", async () => {

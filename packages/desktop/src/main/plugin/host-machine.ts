@@ -27,6 +27,8 @@ export type HostCatalog =
 export type HostEndpoint = {
   readonly url: string
   readonly authorization: string | undefined
+  /** Admission generation; an older endpoint is not the same server authority even at one origin. */
+  readonly generation: number
 }
 
 // The event stream of the app's own server: a stream that ends while its endpoint stays retries after a pause.
@@ -259,7 +261,7 @@ export function isCurrentHostWatch<Owner>(state: HostState<Owner>, attempt: numb
 }
 
 export function sameHostEndpoint(a: HostEndpoint | undefined, b: HostEndpoint | undefined) {
-  return a?.url === b?.url && a?.authorization === b?.authorization
+  return a?.url === b?.url && a?.authorization === b?.authorization && a?.generation === b?.generation
 }
 
 const IDLE_WATCH: HostWatch = Object.freeze({ status: "idle" })

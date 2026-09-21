@@ -1,4 +1,10 @@
-import { Service, type Endpoint } from "@opencode/client/effect/service"
+import {
+  Service,
+  createManagedClientAdmission,
+  isManagedTlsPolicyError,
+  type Endpoint,
+  type ServiceTlsCaMode,
+} from "@opencode/client/effect/service"
 import { ClientError, OpenCode, type OpenCodeClient } from "@opencode/client/promise"
 import type { MiniFrontendInput } from "@opencode/tui/mini"
 import { noTimeoutFetch } from "@opencode/util/no-timeout-fetch"
@@ -11,6 +17,8 @@ import { Env } from "./env"
 export type MiniCommandInput = {
   server: {
     endpoint: Endpoint
+    /** Explicit TLS CA mode required for this local managed connection. */
+    requiredTlsCaMode?: ServiceTlsCaMode
     reconnect?: (signal: AbortSignal) => Promise<Endpoint>
   }
   continue?: boolean
@@ -137,20 +145,32 @@ export async function runMini(input: MiniCommandInput) {
 
 /** @internal Exported for CLI boundary tests. */
 export function createMiniConnection(input: MiniCommandInput["server"]) {
-  const make = (endpoint: Endpoint) =>
+  const admission = input.requiredTlsCaMode === undefined ? undefined : createManagedClientAdmission()
+  const make = (endpoint: Endpoint, fetch = admission?.accept(noTimeoutFetch) ?? noTimeoutFetch) =>
     OpenCode.make({
       baseUrl: endpoint.url,
       headers: Service.headers(endpoint),
       // Session waits can remain idle until background work finishes.
-      fetch: noTimeoutFetch,
+      fetch,
     })
   const reconnect = input.reconnect
   return {
     sdk: make(input.endpoint),
+    admission,
     reconnect: reconnect
       ? async (signal: AbortSignal) => {
-          const endpoint = await reconnect(signal)
-          return make(endpoint)
+          try {
+            const endpoint = await reconnect(signal)
+            if (signal.aborted)
+              throw signal.reason instanceof Error ? signal.reason : new Error("Server resolution aborted")
+            // The accepted replacement retires the prior epoch before the new SDK is exposed.
+            // Without it, admission.accept() would keep the original SDK authorized.
+            admission?.retire()
+            return make(endpoint)
+          } catch (error) {
+            if (admission && isManagedTlsPolicyError(error)) admission.deny(error)
+            throw error
+          }
         }
       : undefined,
   }
@@ -168,12 +188,14 @@ export async function resolveMiniTarget<A>(input: {
     try {
       return { sdk, value: await input.resolve(sdk) }
     } catch (error) {
+      if (isManagedTlsPolicyError(error)) throw error
       if (!input.reconnect || !(error instanceof ClientError) || error.reason !== "Transport") throw error
       while (true) {
         try {
           sdk = await input.reconnect(input.signal)
           break
         } catch (resolveError) {
+          if (isManagedTlsPolicyError(resolveError)) throw resolveError
           if (input.signal.aborted) throw resolveError
           await setTimeout(250, undefined, { signal: input.signal })
         }

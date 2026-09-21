@@ -4,9 +4,8 @@ import path from "node:path"
 import { isolatedEnv } from "../fixture/environment"
 import { tmpdir } from "../fixture/tmpdir"
 
-// The CLI runs in each test's temporary directory, so pass the package's Bun config explicitly.
-const cli = path.join(import.meta.dir, "../..")
-const opencode = [process.execPath, `--config=${path.join(cli, "bunfig.toml")}`, "run", path.join(cli, "src/index.ts")]
+// Exercise the real CLI in a temporary directory without relying on cwd-relative Bun preloads.
+const opencode = [process.execPath, "--use-bundled-ca", path.join(import.meta.dir, "../fixture/source-cli.ts")]
 
 // A server that admits the prompt and then keeps the Session running until interrupted.
 async function serve(directory: string) {

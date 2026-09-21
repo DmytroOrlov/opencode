@@ -1,6 +1,7 @@
 import { desktopZoomLevels } from "@opencode/app/desktop-menu"
 import { Schema } from "effect"
 import { Rpc, RpcGroup } from "effect/rpc"
+import { ServerReadyData } from "./app"
 import { PluginInstalled, PluginMenubarItem, PluginPayload, PluginGuis } from "./plugins"
 
 export class DeepLinksOpened extends Schema.TaggedClass<DeepLinksOpened>()("DeepLinksOpened", {
@@ -76,10 +77,8 @@ export class PluginMenubarItemsChanged extends Schema.TaggedClass<PluginMenubarI
   { items: Schema.Array(PluginMenubarItem) },
 ) {}
 
-// Main adopted another background service origin; every window moves its sidecar requests to it.
-export class SidecarChanged extends Schema.TaggedClass<SidecarChanged>()("SidecarChanged", {
-  url: Schema.String,
-}) {}
+// Main published a newer sidecar admission generation; every window applies it only if it is not older.
+export class SidecarChanged extends Schema.TaggedClass<SidecarChanged>()("SidecarChanged", ServerReadyData.fields) {}
 
 // The machine woke from sleep; every window checks its server event streams instead of waiting for them to time out.
 export class SystemResumed extends Schema.TaggedClass<SystemResumed>()("SystemResumed", {}) {}

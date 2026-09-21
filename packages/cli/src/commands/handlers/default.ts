@@ -70,7 +70,10 @@ export default Runtime.handler(Commands, (input) =>
       session !== undefined &&
       (yield* Effect.tryPromise({
         try: () =>
-          findSession(OpenCode.make({ baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) }), session),
+          findSession(
+            OpenCode.make({ baseUrl: server.endpoint.url, headers: Service.headers(server.endpoint) }),
+            session,
+          ),
         catch: (cause) => new Error(errorMessage(cause)),
       })) !== undefined
     const updater = yield* Updater.Service
@@ -118,6 +121,7 @@ export default Runtime.handler(Commands, (input) =>
         endpoint: server.endpoint,
         // Managed and standalone servers run here; an explicit --server may be on another machine.
         local: requestedServer === undefined,
+        requiredTlsCaMode: server.requiredTlsCaMode,
         service: service
           ? {
               reconnect: (signal) => runServicePromise(service.reconnect(), { signal }),

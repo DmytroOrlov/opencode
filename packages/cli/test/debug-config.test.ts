@@ -53,6 +53,7 @@ describe("debug config command", () => {
           healthProbes += 1
           return Response.json({
             version: OPENCODE_VERSION,
+            tlsCaMode: "bundled",
             pid: process.pid,
             urls: [],
             paths: { tmp: "/tmp/opencode" },

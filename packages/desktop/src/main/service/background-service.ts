@@ -10,11 +10,11 @@ import { Shutdown } from "../lifecycle/shutdown"
 import { getMainWindows } from "../windows"
 import { BackgroundServiceMachine } from "./background-service-machine"
 import { cleanStages } from "./cli-stages"
-import { keptStages, serviceVersion, shouldRetryEnsure } from "./cli-version"
+import { keptStages, serviceVersion, shouldRetryEnsureError } from "./cli-version"
 import { DesktopCli } from "./desktop-cli"
+import { ensurePromise } from "./ensure-promise"
 import { getKeepServiceRunning } from "./keep-running"
 import { SidecarCredentials } from "./sidecar-credentials"
-import { takeSidecarProbe } from "./sidecar-probe"
 
 export * as BackgroundService from "./background-service"
 
@@ -35,13 +35,16 @@ export const layer = Layer.effect(
     const shutdown = yield* Shutdown.Service
 
     const machine = yield* BackgroundServiceMachine.make({
-      probe: probe().pipe(Effect.provide(context)),
       ensure: (mode) => ensure(mode).pipe(Effect.provide(context)),
       publish: (data) => {
-        SidecarCredentials.set(data)
-        // Every window moves its requests and event stream to the new origin, not only the one that reconnected.
-        const event = new SidecarChanged({ url: data.url })
-        getMainWindows().forEach((win) => emitIpcEvent(win.webContents, event))
+        // Every window applies the newer admission generation, not only the one that reconnected.
+        broadcast(new SidecarChanged(SidecarCredentials.set(data)))
+      },
+      deny: (denial) => {
+        const ready = SidecarCredentials.deny(denial)
+
+        // Credentials are revoked synchronously above; a denial with no previous origin has no window state to move.
+        if (ready) broadcast(new SidecarChanged(ready))
       },
     })
 
@@ -62,16 +65,9 @@ export const layer = Layer.effect(
   }),
 )
 
-// A compatible service the entry module already found is adopted at once; the machine still verifies it with
-// `ensure("initial")` (which also completes a terminal handoff), off the renderer's path.
-const probe = Effect.fn("BackgroundService.probe")(function* () {
-  const service = yield* Effect.promise(takeSidecarProbe)
-
-  if (!service) return undefined
-  const setup = yield* prepare("initial")
-
-  return (yield* adopt(setup, service, true)).credentials
-})
+function broadcast(event: SidecarChanged) {
+  getMainWindows().forEach((win) => emitIpcEvent(win.webContents, event))
+}
 
 const ensure = Effect.fn("BackgroundService.ensure")(function* (mode: BackgroundServiceMachine.ConnectMode) {
   const runFork = Effect.runForkWith(yield* Effect.context<FileSystem.FileSystem | Path.Path>())
@@ -81,6 +77,8 @@ const ensure = Effect.fn("BackgroundService.ensure")(function* (mode: Background
     setup.client.Service.ensure({
       file: setup.file,
       version,
+      // Desktop's controlled local sidecar always defaults to bundled; a selected CLI mode cannot change it.
+      requiredTlsCaMode: "bundled",
       // A fixed port makes a second contender fail to bind and back off; port 0 never collides, so two
       // services could boot against the same database.
       command: [
@@ -93,15 +91,15 @@ const ensure = Effect.fn("BackgroundService.ensure")(function* (mode: Background
         runFork(Effect.logInfo("v2 CLI background service starting", { reason, previousVersion })),
     })
 
-  const service = yield* Effect.tryPromise(() =>
+  const service = yield* ensurePromise(() =>
     run().catch((error) => {
-      if (!shouldRetryEnsure(setup.version, error instanceof Error ? error.message : String(error))) throw error
+      if (!shouldRetryEnsureError(setup.version, error)) throw error
 
       return run(setup.cli.version)
     }),
   )
 
-  const ready = yield* adopt(setup, service, false)
+  const ready = yield* adopt(setup, service)
 
   // Only packaged and isolated builds run a staged copy; any other binary sits in the source tree.
   // Keep both the bundled stage and the running server's stage so its executable stays on disk. This runs only
@@ -161,7 +159,6 @@ function serviceFile(path: Path.Path, reuse: boolean) {
 const adopt = Effect.fn("BackgroundService.adopt")(function* (
   setup: Effect.Success<ReturnType<typeof prepare>>,
   service: Endpoint,
-  probed: boolean,
 ) {
   const fs = yield* FileSystem.FileSystem
 
@@ -181,7 +178,6 @@ const adopt = Effect.fn("BackgroundService.adopt")(function* (
   yield* Effect.logInfo("v2 CLI background service ready", {
     version: setup.version,
     runningVersion,
-    probed,
     ...endpoint(url.origin),
   })
 

@@ -66,7 +66,6 @@ import { createManager } from "./manager"
 import {
   createHostState,
   isCurrentHostWatch,
-  sameHostEndpoint,
   selectCatalogMessages,
   transitionHost,
   type HostCommand,
@@ -74,6 +73,7 @@ import {
   type HostEvent,
 } from "./host-machine"
 import { evaluateMain } from "./module"
+import { createSidecarSdkAccess } from "./sidecar-sdk"
 import { getStore } from "../storage/store"
 import { createStorage } from "./storage"
 import { createEmbeds } from "./embeds"
@@ -130,7 +130,6 @@ const loadClient = () => import("@opencode/client")
 /** The client of the app's own server, made once the client module loaded and again when the endpoint changes. */
 type SidecarClient = {
   module?: Awaited<ReturnType<typeof loadClient>>
-  active?: { readonly endpoint: HostEndpoint; readonly client: OpenCodeClient }
   /** The client plugins read while the server is unreachable. */
   unavailable?: OpenCodeClient
 }
@@ -387,6 +386,9 @@ export function createHost(input: {
 
   // The client of the app's own server, with the credential only main holds; a new one when its endpoint changes.
   const sidecar: SidecarClient = {}
+  // Retained plugin SDKs keep a fetch from one bounded epoch. A classified denial retires all of them;
+  // the next accepted generation gets a fresh epoch.
+  const sidecarSdk = createSidecarSdkAccess()
 
   // The client a plugin reads while the app's own server is unreachable: every call rejects. Plugins from the config load
   // after the client module, so it is there for them; built-ins never read it.
@@ -403,20 +405,20 @@ export function createHost(input: {
 
   const sidecarEndpoint = (): HostEndpoint | undefined => {
     const credentials = SidecarCredentials.get()
+    const ready = SidecarCredentials.ready()
 
-    if (!credentials) return undefined
+    if (!credentials || ready?.admission.status !== "accepted") return undefined
 
-    return { url: credentials.url, authorization: SidecarCredentials.authorization(credentials, credentials.url) }
+    return {
+      url: credentials.url,
+      authorization: SidecarCredentials.authorization(credentials, credentials.url),
+      generation: ready.admission.generation,
+    }
   }
 
-  const clientFor = (module: NonNullable<SidecarClient["module"]>, endpoint: HostEndpoint) => {
-    if (sidecar.active && sameHostEndpoint(sidecar.active.endpoint, endpoint)) return sidecar.active.client
-    const headers: Record<string, string> = endpoint.authorization ? { authorization: endpoint.authorization } : {}
-    const client = module.OpenCode.make({ baseUrl: endpoint.url, headers })
-    sidecar.active = { endpoint, client }
-
-    return client
-  }
+  const clientFor = (module: NonNullable<SidecarClient["module"]>, endpoint: HostEndpoint) =>
+    // A late listing or watch must not recreate a client for a generation the machine already left.
+    sidecarSdk.clientFor(module, endpoint, sidecarEndpoint())
 
   const sidecarClient = () => {
     const endpoint = sidecarEndpoint()
@@ -447,9 +449,13 @@ export function createHost(input: {
   const perform = (command: HostCommand<Listing, Instance>) => {
     switch (command.type) {
       case "subscribe-credentials":
-        resources.unfollow = SidecarCredentials.onChange(() =>
-          dispatch({ type: "endpoint.changed", endpoint: sidecarEndpoint(), quitting: quitting() }),
-        )
+        resources.unfollow = SidecarCredentials.onChange(() => {
+          const denial = SidecarCredentials.denial()
+
+          if (denial) sidecarSdk.deny(denial)
+          else if (SidecarCredentials.ready()?.admission.status === "accepted") sidecarSdk.retire()
+          dispatch({ type: "endpoint.changed", endpoint: sidecarEndpoint(), quitting: quitting() })
+        })
 
         return
       case "unsubscribe-credentials":

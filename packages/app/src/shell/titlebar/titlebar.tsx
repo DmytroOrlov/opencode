@@ -29,6 +29,9 @@ import { makeEventListener } from "@solid-primitives/event-listener"
 import { createMediaQuery } from "@solid-primitives/media"
 import { readSessionTabsRemovedDetail, SESSION_TABS_REMOVED_EVENT } from "@/shell/titlebar/session-events"
 import { useGlobal } from "@/runtime/server/runtime"
+import { selectServerTlsCaMode } from "@/runtime/server/health-machine"
+import { useSettingsSurface } from "@/settings/surface"
+import { caBadgeMapping, selectCaBadgeServer } from "./titlebar-ca-badge"
 import { ServerConnection } from "@/runtime/server/registry"
 import { tabKey, useTabs, type Tab } from "@/shell/tabs/tabs"
 import type { ComposerState } from "@/composer/persistence"
@@ -283,7 +286,25 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
             const preparing = routeSync.preparing
             const session = routeSync.session
             const currentTab = routeSync.currentTab
+            const settingsSurface = useSettingsSurface()
             createNavigationSwitch(currentTab)
+
+            /** The CA trust set this route's server attested at startup; unknown until the server reports it. */
+            const caBadge = createMemo(() => {
+              const route = layout.route()
+
+              const key = selectCaBadgeServer({
+                route,
+                draftServer: route.type === "draft" ? currentTab()?.server : undefined,
+                homeServer:
+                  route.type === "home" ? (layout.home.focused() ?? layout.home.selection().server) : undefined,
+                settingsServer: route.type === "settings" ? settingsSurface.contextServer() : undefined,
+              })
+
+              const health = key ? global.servers.health[key] : undefined
+
+              return caBadgeMapping(selectServerTlsCaMode(health))
+            })
 
             makeEventListener(window, SESSION_TABS_REMOVED_EVENT, (event) => {
               const detail = readSessionTabsRemovedDetail(event)
@@ -1111,6 +1132,14 @@ export function Titlebar(props: { verticalTabs?: { mount?: HTMLElement } }) {
                         <Show when={!props.verticalTabs}>
                           <div class="relative z-20 flex shrink-0 items-center justify-end gap-0 overflow-visible">
                             <TitlebarItems items={titlebarItems} />
+                            <Tooltip placement="bottom" value={language.t(caBadge().tooltipKey)}>
+                              <span
+                                class={`rounded-[4px] px-1.5 py-1 text-[10px] font-semibold leading-3 ${caBadge().className}`}
+                                role="status"
+                              >
+                                {language.t(caBadge().labelKey)}
+                              </span>
+                            </Tooltip>
                           </div>
                         </Show>
                       </div>

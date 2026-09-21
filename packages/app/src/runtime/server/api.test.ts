@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test"
-import { authFromToken, authTokenFromCredentials, createApiForServer, fileStreamUrl } from "./api"
+import {
+  authFromToken,
+  authTokenFromCredentials,
+  createApiForServer,
+  fileStreamUrl,
+  SIDECAR_DIRECT_GENERATION_PARAM,
+} from "./api"
 
 test.each([
   [btoa("opencode:secret"), { password: "secret" }],
@@ -16,12 +22,23 @@ test("authTokenFromCredentials ignores usernames in legacy saved credentials", (
   expect(authTokenFromCredentials(credentials)).toBe(btoa("opencode:secret"))
 })
 
-test("fileStreamUrl never puts a credential in a media URL", () => {
+test("fileStreamUrl never puts a credential in a media URL and tags only an accepted sidecar generation", () => {
   const input = { path: "clips/final cut.mp4", directory: "/work/app" }
   expect(fileStreamUrl({ url: "http://127.0.0.1:4096", password: "secret" }, input)).toBeUndefined()
   expect(fileStreamUrl({ url: "http://127.0.0.1:4096" }, input)).toBe(
     "http://127.0.0.1:4096/api/fs/read/clips/final%20cut.mp4?location%5Bdirectory%5D=%2Fwork%2Fapp",
   )
+  expect(fileStreamUrl({ url: "http://127.0.0.1:4096" }, input, { status: "accepted", generation: 7 })).toBe(
+    `http://127.0.0.1:4096/api/fs/read/clips/final%20cut.mp4?location%5Bdirectory%5D=%2Fwork%2Fapp&${SIDECAR_DIRECT_GENERATION_PARAM}=7`,
+  )
+  expect(
+    fileStreamUrl({ url: "http://127.0.0.1:4096" }, input, {
+      status: "denied",
+      generation: 8,
+      required: "bundled",
+      observed: "system",
+    }),
+  ).toBeUndefined()
 })
 
 test("only message and inbox reads ask for media refs, so other cross-origin requests stay unpreflighted", async () => {

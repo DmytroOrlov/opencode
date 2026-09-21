@@ -23,6 +23,8 @@ export type ClientConnectionOptions = {
    * comment every 15 seconds, so a quiet but healthy stream never trips this.
    */
   readonly idleTimeout?: number
+  /** A classified denial that must skip connecting until a later resolution is accepted. */
+  readonly denied?: () => string | undefined
   readonly log?: {
     readonly debug?: (message: string, data?: Readonly<Record<string, unknown>>) => void
     readonly info?: (message: string, data?: Readonly<Record<string, unknown>>) => void
@@ -152,7 +154,11 @@ export function createClientConnection(initialApi: OpenCodeClient, options: Clie
       stream = controller
       const cancel = () => controller.abort(abort.signal.reason)
       abort.signal.addEventListener("abort", cancel)
-      const result = await connect(controller.signal, attempt)
+      const denied = options.denied?.()
+      const result =
+        denied === undefined
+          ? await connect(controller.signal, attempt)
+          : { error: new Error(denied), connectedAt: undefined }
       abort.signal.removeEventListener("abort", cancel)
       if (abort.signal.aborted || !started || generation !== active) return
       if (result.connectedAt !== undefined && Date.now() - result.connectedAt >= reconnectDelay) attempt = 0

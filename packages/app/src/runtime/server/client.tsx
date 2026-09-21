@@ -2,17 +2,17 @@ import type { OpenCodeEvent } from "@opencode/client/promise"
 import { createClientConnection, type ClientConnectionStatus } from "@opencode/client/solid"
 import { createGlobalEmitter } from "@solid-primitives/event-bus"
 import { type Accessor, createEffect, on, onCleanup } from "solid-js"
-import { createApiForServer, type ServerApi } from "@/runtime/server/api"
 import { createMediaCache, type MediaCache } from "@/runtime/server/media"
 import { createToolFileCache, type ToolFileCache } from "@/runtime/server/tool-file"
 import { setMediaBlobLoader } from "@/runtime/persistence/drafts"
 import { usePlatform } from "@/runtime/platform/platform"
 import { ServerConnection } from "./registry"
 import { createRefCountMap } from "@/runtime/server/refcount"
-import { createRequestQueue } from "@/runtime/server/request-queue"
 import { ServerScope } from "@/runtime/server/scope"
 import { useServer } from "./current"
 import { createEndpointSyncState, transitionEndpointSync, type EndpointSyncEvent } from "./server-sync/endpoint-machine"
+import type { ServerApi } from "./api"
+import { createServerTransport } from "./transport"
 
 type OpenCodeEventMap = { [Type in OpenCodeEvent["type"]]: Extract<OpenCodeEvent, { type: Type }> }
 
@@ -68,6 +68,8 @@ type ServerSDKBase = {
   url: string
   /** The connection the API currently uses, which a managed server's reconnect may replace. */
   http: ServerConnection.HttpBase
+  /** Ordered admission installed with the current desktop sidecar endpoint, when managed. */
+  admission: ServerConnection.SidecarAdmission | undefined
   api: ServerApi
   media: MediaCache
   toolFiles: ToolFileCache
@@ -85,7 +87,16 @@ const unready = { url: "http://127.0.0.1:0" }
 
 function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerScope): ServerSDKBase {
   const platform = usePlatform()
-  const transport = createServerTransport({ http: ServerConnection.http(server) ?? unready, fetch: platform.fetch })
+  const admission = server.type === "sidecar" ? server.admission : undefined
+  const initialAdmission = admission?.()
+
+  const transport = createServerTransport({
+    http: ServerConnection.http(server) ?? unready,
+    fetch: platform.fetch,
+    admission: initialAdmission,
+    prefix: () => serverPathPrefix(transport.url),
+  })
+
   const media = createMediaCache(() => transport.api)
   const toolFiles = createToolFileCache(() => transport.api, media)
   const serverKey = ServerConnection.key(server)
@@ -97,15 +108,33 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
   })
 
   const events = createOpenCodeEventSource()
-  const reconnect = resolveEndpoint(server)
+  const resolve = resolveEndpoint(server)
+
+  // A sidecar resolution installs the ordered admission together with the endpoint it names. Reading
+  // the state after `resolve` keeps a newer broadcast from being paired with an older resolution.
+  const reconnect = resolve
+    ? async (signal: AbortSignal) => {
+        const http = await resolve(signal)
+        const installed = ServerConnection.http(server)
+        const next = admission?.()
+
+        if (next && installed && sameEndpoint(installed, http))
+          dispatchEndpoint({ type: "publication.reported", http: installed, admission: next })
+
+        return http
+      }
+    : undefined
+
   // Read only by `dispatchEndpoint`, the transport's only writer.
-  let endpoint = createEndpointSyncState(transport.http)
+  let endpoint = createEndpointSyncState(transport.http, initialAdmission)
 
   function dispatchEndpoint(event: EndpointSyncEvent) {
     const result = transitionEndpointSync(endpoint, event)
     endpoint = result.state
     result.effects.forEach((effect) => {
       if (effect.type === "transport.update") return void transport.update(effect.http)
+
+      if (effect.type === "transport.install") return void transport.install(effect.http, effect.admission)
       connection.internal.resync("Server endpoint changed")
     })
   }
@@ -130,6 +159,7 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
           })
         }
       : undefined,
+    denied: admission ? () => denialMessage(admission()) : undefined,
     flushInterval: 16,
     pageLifecycle: true,
     onEvent(event) {
@@ -146,7 +176,7 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
 
   // The plugin, or the desktop after another window's reconnect, reports a new endpoint: requests use it at once, and
   // a connected stream moves to it now. An endpoint the stream's own reconnect already moved to needs neither.
-  if (server.type === "plugin" || server.type === "sidecar") {
+  if (server.type === "plugin") {
     createEffect(
       on(
         () => {
@@ -159,6 +189,28 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
 
           // A plugin server that stops being ready keeps its last endpoint until the plugin reports it ready again.
           if (http) dispatchEndpoint({ type: "endpoint.reported", http })
+        },
+        { defer: true },
+      ),
+    )
+  }
+
+  // A sidecar publication is one ordered pair. Reading both values from the same sidecar state keeps a
+  // newer denial or accepted recovery from being paired with the endpoint published before it.
+  if (server.type === "sidecar" && admission) {
+    createEffect(
+      on(
+        () => {
+          const http = ServerConnection.http(server)
+          const next = admission()
+
+          return http && next ? `${http.url}\0${http.password ?? ""}\0${next.generation}\0${next.status}` : undefined
+        },
+        () => {
+          const http = ServerConnection.http(server)
+          const next = admission()
+
+          if (http && next) dispatchEndpoint({ type: "publication.reported", http, admission: next })
         },
         { defer: true },
       ),
@@ -184,6 +236,9 @@ function createServerSdkContextBase(server: ServerConnection.Any, scope: ServerS
     },
     get http() {
       return transport.http
+    },
+    get admission() {
+      return transport.admission
     },
     get api() {
       return transport.api
@@ -222,58 +277,15 @@ function sameEndpoint(a: ServerConnection.HttpBase, b: ServerConnection.HttpBase
   return a.url === b.url && a.password === b.password
 }
 
-/** A server's HTTP client, rebuilt when its endpoint changes. */
-export interface ServerTransport {
-  /** Rebuilds the client for a new endpoint and returns it. */
-  update(http: ServerConnection.HttpBase): ServerApi
-  /** The current base URL. */
-  readonly url: string
-  /** The current endpoint. */
-  readonly http: ServerConnection.HttpBase
-  /** The current API client. */
-  readonly api: ServerApi
-  /** Cancels every queued and in-flight request; later requests reject at once. */
-  dispose(): void
+function denialMessage(admission: ServerConnection.SidecarAdmission | undefined) {
+  if (admission?.status !== "denied") return
+
+  return `Managed sidecar requires TLS CA mode ${admission.required} but reports ${admission.observed}`
 }
 
-export function createServerTransport(input: {
-  http: ServerConnection.HttpBase
-  fetch?: typeof globalThis.fetch
-}): ServerTransport {
-  const queue = createRequestQueue({
-    fetch: input.fetch ?? globalThis.fetch,
-    prefix: () => serverPathPrefix(state.current.http.url),
-  })
+export { createServerTransport, type ServerTransport } from "./transport"
 
-  // Keeps the endpoint as plain values: a plugin's endpoint can be a store proxy that already reads the next password,
-  // and the client built here keeps the one it started with.
-  const build = (input: ServerConnection.HttpBase) => {
-    const http = { url: input.url, password: input.password }
-
-    return { http, api: createApiForServer({ server: http, fetch: queue.fetch }) }
-  }
-
-  const state = { current: build(input.http) }
-
-  return {
-    update(http: ServerConnection.HttpBase) {
-      if (sameEndpoint(http, state.current.http)) return state.current.api
-      state.current = build(http)
-
-      return state.current.api
-    },
-    get url() {
-      return state.current.http.url
-    },
-    get http() {
-      return state.current.http
-    },
-    get api() {
-      return state.current.api
-    },
-    dispose: queue.dispose,
-  }
-}
+export type { ServerApi } from "./api"
 
 export type ServerSDK = ServerSDKBase & {
   ensureDirSdkContext: (directory: string) => ReturnType<typeof createDirSdkContext>

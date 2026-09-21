@@ -212,13 +212,7 @@ export default { path: file, version: ${JSON.stringify(opencodePty.version)}, sh
       target: target.replace(binary, "bun") as Bun.Build.CompileTarget,
       ...(executablePath ? { executablePath } : {}),
       outfile: path.join(outdir, name, "bin", binary),
-      execArgv: [
-        "--smol",
-        `--user-agent=opencode/${Script.channel}/${Script.version}/cli`,
-        "--use-system-ca",
-        "--no-warnings",
-        "--",
-      ],
+      execArgv: ["--smol", `--user-agent=opencode/${Script.channel}/${Script.version}/cli`, "--no-warnings", "--"],
       windows: {},
     },
     define: {

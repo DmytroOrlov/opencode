@@ -12,6 +12,7 @@ import { PersistentPty } from "@opencode/schema/persistent-pty"
 import { HttpServer } from "effect/http"
 import { NetAddress } from "effect/net"
 import { Env } from "./env"
+import { managedTlsCaRequirement } from "./commands/commands"
 import { PortOwner } from "./services/port-owner"
 import { ServiceConfig } from "./services/service-config"
 import { RetainedImage } from "./services/retained-image"
@@ -67,17 +68,25 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const foreground = options.mode === "default"
-      const registrationFile = options.mode === "service" ? yield* ServiceConfig.registrationFile() : undefined
+      const requiredTlsCaMode = options.mode === "service" ? yield* managedTlsCaRequirement() : undefined
+      const serviceOptions =
+        options.mode === "service"
+          ? {
+              ...(yield* ServiceConfig.options()),
+              ...(requiredTlsCaMode === undefined ? {} : { requiredTlsCaMode }),
+            }
+          : undefined
       const config = options.mode === "service" ? yield* ServiceConfig.read() : {}
       const hostname = options.hostname ?? config.hostname ?? "127.0.0.1"
       const port = options.port ?? config.port ?? (options.mode === "service" ? ServiceConfig.defaultPort() : undefined)
       const findIncumbent =
-        registrationFile !== undefined && port !== undefined
-          ? Service.incumbent({ file: registrationFile, url: serviceURL(hostname, port) })
+        serviceOptions !== undefined && port !== undefined
+          ? Service.incumbent({ ...serviceOptions, url: serviceURL(hostname, port) })
           : undefined
       if (findIncumbent !== undefined && (yield* findIncumbent) !== undefined) return
-      // Desktop can launch the service directly without injecting its saved environment.
-      Object.assign(process.env, ServiceConfig.processEnv(config.env))
+      // Desktop can launch the service directly without injecting its saved environment. Apply only unrelated
+      // settings: TLS launch inputs must have been supplied before attestation, never reapplied afterward.
+      Object.assign(process.env, ServiceConfig.verifiedProcessEnv(config.env))
       // Keep a package-manager or curl install replaceable while the service runs; Desktop updates its own copy.
       if (options.mode === "service" && process.platform === "win32" && RetainedImage.installed(global.home))
         yield* RetainedImage.retain(global.cache, "service")
@@ -149,7 +158,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                 : !truthy(process.env.OPENCODE_DISABLE_FFF),
           },
         },
-        registrationFile === undefined
+        serviceOptions === undefined
           ? undefined
           : {
               onListen: (address, shutdown) =>
@@ -159,7 +168,7 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
                     address,
                     password,
                     id: instanceID,
-                    file: registrationFile,
+                    file: serviceOptions.file,
                     shutdown,
                   })
                 }),
@@ -182,18 +191,12 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
               if (server !== undefined) return server
             }
             const owner = port === undefined ? undefined : yield* PortOwner.describe(port, hostname)
-            return yield* Effect.fail(
-              new Error(
-                `Managed service port ${port} on ${hostname} is already in use by ${owner ?? "another process"}. ` +
-                  "Configure another port with `opencode service set port <port>` and start the service again.",
-                { cause: error },
-              ),
-            )
+            return yield* Effect.fail(portConflictError(port, hostname, owner, error))
           })
         }),
       )
       if (server === undefined) return
-      if (registrationFile !== undefined && config.remote !== undefined && NetAddress.isInetAddress(server.address)) {
+      if (serviceOptions !== undefined && config.remote !== undefined && NetAddress.isInetAddress(server.address)) {
         const bound = NetAddress.formatIp(server.address.address)
         // A wildcard bind also listens on loopback, which is all the tunnel needs to reach.
         const target =
@@ -228,6 +231,20 @@ function serviceURL(hostname: string, port: number) {
 
 function truthy(value?: string) {
   return value === "1" || value?.toLowerCase() === "true"
+}
+
+/** The bounded conflict identity for an occupied managed port, with an optional best-effort owner detail. */
+export function portConflictError(
+  port: number | undefined,
+  hostname: string,
+  owner: string | undefined,
+  cause: unknown,
+) {
+  return new Error(
+    `Managed service port ${port} on ${hostname} is already in use by ${owner ?? "another process"}. ` +
+      "Configure another port with `opencode service set port <port>` and start the service again.",
+    { cause },
+  )
 }
 
 function addressInUse(error: unknown): boolean {
