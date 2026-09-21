@@ -81,12 +81,12 @@ pub fn registration_filename(var: impl Fn(&str) -> Option<OsString>) -> &'static
 
 /// The files to try, in order, from an environment lookup (see the module docs).
 #[cfg(not(target_arch = "wasm32"))]
-fn candidate_paths(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+fn candidate_paths(var: impl Fn(&str) -> Option<OsString>, registered: bool) -> Vec<PathBuf> {
     let set = |k: &str| var(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let home = rune_core::dirs::home_from(&var);
     let xdg = |k: &str, fallback: &[&str]| set(k).or_else(|| Some(fallback.iter().fold(home.clone()?, |p, part| p.join(part))));
     [
-        xdg("XDG_STATE_HOME", &[".local", "state"]).map(|d| d.join("opencode").join(registration_filename(&var))),
+        registered.then(|| xdg("XDG_STATE_HOME", &[".local", "state"]).map(|d| d.join("opencode").join(registration_filename(&var)))).flatten(),
         set("OPENCODE_CONFIG_DIR").map(|d| d.join(SERVICE_FILE)),
         xdg("XDG_CONFIG_HOME", &[".config"]).map(|d| d.join("opencode").join(SERVICE_FILE)),
     ]
@@ -109,7 +109,7 @@ fn read_one(path: &Path) -> Option<LocalService> {
 /// Reads the first valid `service.json` where OpenCode's clients look.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn read_local_service() -> Option<LocalService> {
-    read_local_service_from(&candidate_paths(|k| std::env::var_os(k)))
+    read_local_service_from(&candidate_paths(|k| std::env::var_os(k), true))
 }
 
 /// Browsers have no local `service.json`, so discovery always returns `None`.
@@ -190,7 +190,7 @@ fn candidate_for_service(svc: &LocalService, media_refs: bool) -> Server {
 /// The server and whether it accepts connections (none when it wasn't tried). `registered_up`:
 /// what a caller that has just tried the registered service's address found, so it isn't tried again.
 #[cfg(not(target_arch = "wasm32"))]
-fn discover_with_service(default: &Server, explicit_env_url: bool, svc: Option<LocalService>, registered_up: Option<bool>) -> (Server, Option<bool>) {
+fn discover_with_service(default: &Server, explicit_env_url: bool, svc: Option<LocalService>, registered_up: Option<bool>, mut fallback: Server) -> (Server, Option<bool>) {
     if explicit_env_url {
         return (default.clone(), None);
     }
@@ -209,7 +209,6 @@ fn discover_with_service(default: &Server, explicit_env_url: bool, svc: Option<L
     {
         return (candidate.clone(), Some(true));
     }
-    let mut fallback = Server::new(DEFAULT_SERVER);
     if default.media_refs {
         fallback = fallback.with_media_refs();
     }
@@ -261,6 +260,7 @@ pub fn discover_local_reach(default: &Server, registered_up: Option<bool>) -> (S
             explicit_env_url(),
             read_local_service(),
             registered_up,
+            Server::new(DEFAULT_SERVER),
         )
     }
 }
@@ -276,3 +276,18 @@ fn explicit_env_url() -> bool {
     })
 }
 
+
+/// Desktop owns registration adoption. An independent discovery pass may only
+/// use CLI configuration and the explicit environment, even if a daemon appears.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn discover_standalone(default: &Server) -> (Server, Option<bool>) {
+    let paths = candidate_paths(|k| std::env::var_os(k), false);
+    let mut fallback = Server::anonymous(DEFAULT_SERVER);
+    #[allow(clippy::disallowed_methods)]
+    if let Ok(password) = std::env::var("OPENCODE_SERVER_PASSWORD")
+        && !password.is_empty()
+    {
+        fallback = fallback.with_password(&password);
+    }
+    discover_with_service(default, explicit_env_url(), read_local_service_from(&paths), None, fallback)
+}

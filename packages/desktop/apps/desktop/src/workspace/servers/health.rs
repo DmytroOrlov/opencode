@@ -25,6 +25,12 @@ pub use super::adapter::{
     health_nudge as nudge, health_on_visibility as on_visibility, health_poll as poll,
     health_retry as retry, health_retry_quiet as retry_quiet, health_streaming as streaming,
 };
+#[cfg(not(target_arch = "wasm32"))]
+mod probe;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use probe::probe_builtin;
+
 use super::host::ServerRuntimeHost;
 
 /// The poll's timer (`TimerStart` / `TimerStop`), stored in the shared monotonic clock domain.
@@ -189,6 +195,15 @@ pub fn is_unauthorized(key: &ServerKey) -> bool {
 /// The hostname server `key` last reported.
 pub fn hostname(key: &ServerKey) -> Option<String> {
     HEALTH.with_borrow(|h| h.hostnames.get(h.resolve(key)).cloned())
+}
+
+/// The CA trust set server `key` last attested on `/api/info`; `None` (the badge's unknown
+/// state) until it attests one, and again after any settled probe that does not.
+pub fn tls_ca_mode(key: &ServerKey) -> Option<opencode_kit::servers::probe::TlsCaMode> {
+    match get(key)? {
+        Health::Probe(ProbeResult::Healthy { tls_ca_mode, .. }) => tls_ca_mode,
+        _ => None,
+    }
 }
 
 /// Server `key`'s home folder, as Desktop infers it from where the server runs
@@ -443,6 +458,10 @@ pub(super) fn poll_host(host: &mut dyn ServerRuntimeHost, tx: &mut Tx) -> bool {
             let _ = sidecar_gen;
             true
         };
+        if !fresh_sidecar || discovered.as_ref().is_some_and(|(server, _)| server.admission_retired()) {
+            dispatch(host, Event::ProbeSettled { key, attempt, result: ProbeResult::Unreachable }, tx);
+            continue;
+        }
         if key.is_sidecar()
             && fresh_sidecar
             && let ProbeResult::Healthy { version, .. } = &result
@@ -454,19 +473,25 @@ pub(super) fn poll_host(host: &mut dyn ServerRuntimeHost, tx: &mut Tx) -> bool {
                 host.retry_sidecar_plugins_if_failed(&key);
             }
         }
-        if fresh_sidecar
-            && let Some((actual, _)) = discovered
-            && super::runtime::own_server()
-                .as_ref()
-                .is_none_or(|o| o.base != actual.base || o.auth_header() != actual.auth_header())
+        if let Some((actual, _)) = discovered
+            && super::runtime::own_server().as_ref().is_none_or(|o| {
+                o.base != actual.base
+                    || o.auth_header() != actual.auth_header()
+                    || !super::runtime::same_admission(o, &actual)
+            })
         {
+            let same_endpoint = super::runtime::own_server().is_some_and(|o| {
+                o.base == actual.base && o.auth_header() == actual.auth_header()
+            });
             super::runtime::set_sidecar(&actual);
             let entries = super::registry::list_host(host);
             let stamp = registry_stamp(host);
             if let Some((prev, fx)) = HEALTH.with_borrow_mut(|h| sync_entries(h, entries, stamp, false)) {
                 run(host, prev, fx, true, tx);
             }
-            continue;
+            if !same_endpoint { continue }
+            // Equal credentials preserve the checking slot. Settle it below.
+            // A changed endpoint gets a new attempt and rejects this old reply.
         }
         // Record native 750 ms cache timestamp ONLY on genuine network probe answers (never on
         // cached replays through `NotifyProbe`) so repeated nudges cannot infinitely extend TTL.
@@ -511,7 +536,9 @@ fn run(host: &dyn ServerRuntimeHost, before: Shown, fx: rune::machine::Effects<E
             }
             Effect::NotifyProbe(probe) => {
                 if let ProbeResult::Healthy { hostname: Some(name), .. } = &probe.result {
-                    HEALTH.with_borrow_mut(|h| h.hostnames.insert(probe.key.clone(), name.clone()));
+                    HEALTH.with_borrow_mut(|h| {
+                        h.hostnames.insert(probe.key.clone(), name.clone());
+                    });
                 }
                 #[cfg(target_arch = "wasm32")]
                 let mirrored: Vec<opencode_servers::health::Probe> = HEALTH.with_borrow(|h| {
@@ -602,7 +629,11 @@ fn sidecar_aliases(entries: &[super::registry::Entry]) -> FxHashMap<ServerKey, S
 
 /// What rows show of every server's health.
 fn shown(h: &Runtime) -> Shown {
-    h.state.entries.iter().map(|(k, slot)| (k.clone(), slot.health(), h.hostnames.get(k).cloned())).collect()
+    h.state
+        .entries
+        .iter()
+        .map(|(k, slot)| (k.clone(), slot.health(), h.hostnames.get(k).cloned()))
+        .collect()
 }
 
 /// Health probe timeout: official 30 s on native, capped at 5 s on `wasm32` so unreachable
@@ -642,44 +673,9 @@ pub(super) fn probe_http(server: &opencode_kit::client::Server, conn: &ServerCon
             None,
         );
     }
-    // Sidecar carries its resolved Basic auth header on `server`, so probe with the same
-    // 2-retry / 100 ms linear backoff policy on transport errors as `checkServerHealth`.
-    let deadline = rune::time::Instant::now() + HEALTH_PROBE_TIMEOUT;
-    let mut count = 0u32;
-    loop {
-        let remaining = deadline.saturating_duration_since(rune::time::Instant::now());
-        if remaining.is_zero() {
-            return (ProbeResult::Unreachable, None);
-        }
-        match opencode_kit::async_task::block_on_fast(server.get_within("/api/info", remaining)) {
-            Ok(v) => match opencode_kit::servers::probe::ServerInfo::from_json(&v) {
-                Some(info) => {
-                    let pid = info.pid.and_then(|p| u32::try_from(p).ok());
-                    return (
-                        ProbeResult::Healthy {
-                            version: Some(info.version),
-                            hostname: info.hostname.filter(|h| !h.is_empty()),
-                        },
-                        pid,
-                    );
-                }
-                None => return (ProbeResult::Unreachable, None),
-            },
-            Err(e) if matches!(e.status(), Some(401 | 403)) => return (ProbeResult::Unauthorized, None),
-            Err(e) if count < opencode_kit::servers::probe::PROBE_RETRIES
-                && matches!(e.kind, opencode_kit::wire_error::WireKind::Unreachable(_) | opencode_kit::wire_error::WireKind::Dropped(_) | opencode_kit::wire_error::WireKind::Tls(_)) =>
-            {
-                count += 1;
-                let wait = opencode_kit::servers::probe::PROBE_RETRY_DELAY * count;
-                if rune::time::Instant::now() + wait >= deadline {
-                    return (ProbeResult::Unreachable, None);
-                }
-                rune::task::sleep(wait);
-            }
-            Err(_) => return (ProbeResult::Unreachable, None),
-        }
-    }
+    probe_builtin(server).unwrap_or((ProbeResult::Unreachable, None))
 }
+
 
 /// On `wasm32`, runs `/api/info` through `opencode_kit::client::web::probe_info_cached` (shared
 /// single-flight + 750 ms cache with `client::web::lifecycle` resume probes, using zero JSPI

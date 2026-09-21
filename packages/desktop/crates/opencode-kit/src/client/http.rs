@@ -178,7 +178,7 @@ pub(crate) fn loopback(base: &str) -> bool {
 
 /// The agent a server's requests share (connections kept alive between them). A plain `http://`
 /// base (the local server) reads no certificate store (`net_trust::agent_config_for`).
-pub(crate) fn agent_for(base: &str) -> ureq::Agent {
+fn agent_for(base: &str, _server: &Server) -> ureq::Agent {
     let config = net_trust::agent_config_for(base)
         .http_status_as_error(false)
         .max_redirects(0)
@@ -188,20 +188,28 @@ pub(crate) fn agent_for(base: &str) -> ureq::Agent {
         .max_idle_connections(MAX_IDLE_CONNECTIONS_PER_SERVER)
         .max_idle_connections_per_host(MAX_IDLE_CONNECTIONS_PER_SERVER);
     let config = if loopback(base) { config.proxy(None) } else { config };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(epoch) = _server.admission_epoch() {
+        let config = config.build();
+        let connector = net_trust::connector_for(&config);
+        return net_trust::guarded::guarded_agent(config, connector, move || !epoch.is_retired());
+    }
     net_trust::build_agent(config.build())
 }
+
+pub use super::admission::AdmissionEpoch;
 
 impl Server {
     /// The agent every request of this server shares, made on the first one: on a worker's
     /// thread, so an `https` server's first use reads the certificate store there, not where the
     /// server was named.
     pub(crate) fn agent(&self) -> std::borrow::Cow<'_, ureq::Agent> {
-        let (cached_base, agent) = self.agent.get_or_init(|| (self.base.clone(), agent_for(&self.base)));
+        let (cached_base, agent) = self.agent.get_or_init(|| (self.base.clone(), agent_for(&self.base, self)));
         if *cached_base == self.base {
             std::borrow::Cow::Borrowed(agent)
         } else {
             // Defensive fallback if an external embedder mutated `pub base` after construction.
-            std::borrow::Cow::Owned(agent_for(&self.base))
+            std::borrow::Cow::Owned(agent_for(&self.base, self))
         }
     }
 
@@ -247,19 +255,49 @@ impl Server {
         self.transport.flight.bump_generation();
     }
 
+    /// A managed slot exists before acquisition, but cannot issue requests.
+    pub fn pending_admission(self) -> Self {
+        let epoch = std::sync::Arc::new(AdmissionEpoch::new());
+        epoch.retire();
+        self.with_admission(epoch)
+    }
+
+    /// Bind this client and its connection pool to one admission.
+    pub fn with_admission(mut self, epoch: std::sync::Arc<AdmissionEpoch>) -> Self {
+        self.agent = Default::default();
+        self.transport = Default::default();
+        self.admission = Some(epoch);
+        self
+    }
+
+    /// The managed admission epoch this client was minted under, if any (attach loops
+    /// that outlive their minting request carry it to their per-frame send guard).
+    pub fn admission_epoch(&self) -> Option<std::sync::Arc<AdmissionEpoch>> { self.admission.clone() }
+
+    pub fn admission_retired(&self) -> bool {
+        self.admission.as_ref().is_some_and(|epoch| epoch.is_retired())
+    }
+
     /// One request: `body` sent as JSON when there is one, `timeout` for the whole exchange.
     pub(crate) async fn exchange(&self, method: &'static str, path: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)]) -> Result<Answer, WireError> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.exchange_with_limit_sync(method, path, body, timeout, headers, inline_limit(path))
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            self.exchange_with_limit(method, path, body, timeout, headers, inline_limit(path)).await
-        }
+        self.exchange_with_limit(method, path, body, timeout, headers, inline_limit(path)).await
     }
 
     pub(crate) async fn exchange_with_limit(&self, method: &'static str, path: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)], limit: u64) -> Result<Answer, WireError> {
+        // Every gated send owner funnels through here: a retired admission generation
+        // never reaches the wire — no request, ticket, upgrade, hydration or queued
+        // work inherits its authority (denied generations are permanently retired).
+        if self.admission_retired() {
+            return Err(WireError::new(method, path, crate::wire_error::WireKind::AuthorityRetired));
+        }
+        let result = self.exchange_admitted(method, path, body, timeout, headers, limit).await;
+        if self.admission_retired() {
+            return Err(WireError::new(method, path, WireKind::AuthorityRetired));
+        }
+        result
+    }
+
+    async fn exchange_admitted(&self, method: &'static str, path: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)], limit: u64) -> Result<Answer, WireError> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.exchange_with_limit_sync(method, path, body, timeout, headers, limit)
@@ -275,6 +313,7 @@ impl Server {
     #[allow(clippy::too_many_arguments)]
     async fn exchange_once(&self, method: &'static str, path: &str, url: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)], limit: u64) -> Result<Answer, WireError> {
         let fail = |kind| WireError::new(method, path, kind);
+        if self.admission_retired() { return Err(fail(WireKind::AuthorityRetired)) }
         let a = self.agent();
         let sent = match (method, body) {
             ("GET", _) => self.dress_with_limit(a.get(url), headers, timeout, limit).call_async().await,
