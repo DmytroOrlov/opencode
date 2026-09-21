@@ -16,7 +16,7 @@ use super::super::tab_strip;
 ///
 /// Skips `open_tabs_sessions_stamp` (and top-tabs-only stamps) whenever
 /// `!top && !chrome_now.narrow && *s.sidebar_open`, where the titlebar renders only the app menu
-/// and the open-sidebar toggle.
+/// and the open-sidebar toggle alongside plugin items.
 pub(in crate::shell::view) fn titlebar_band(
     s: &App,
     p: &Pal,
@@ -32,11 +32,13 @@ pub(in crate::shell::view) fn titlebar_band(
     let top = chrome_now.layout == TabLayout::Horizontal;
     let sidebar_open = *s.sidebar_open;
     let show_tabs_stamp = top || chrome_now.narrow || !sidebar_open;
-    let show_titlebar_items = top || chrome_now.narrow;
     let include_pins = top && !chrome_now.narrow;
     let bar_inputs = (
         (p.theme, p.generation, p.dark),
         chrome_now,
+        // Probe results live outside Tracked. A settled mode must invalidate
+        // the cached band even when the tab and connection remain unchanged.
+        include_pins.then(|| crate::servers::runtime::tls_ca_mode(crate::servers::runtime::active(s))),
         [
             insets.leading.to_bits(),
             insets.trailing.to_bits(),
@@ -54,9 +56,9 @@ pub(in crate::shell::view) fn titlebar_band(
             show_tabs_stamp.then(|| tab_strip::open_tabs_sessions_stamp(s, include_pins)),
             show_tabs_stamp.then(|| s.browser_heard_stamp()),
             top.then(|| super::super::sidebar::pins::draft_stamp(s)),
-            show_titlebar_items.then(|| crate::plugin_host::titlebar_surfaces_version(s, top)),
-            show_titlebar_items.then(|| crate::plugin_host::ui::tooltip::slot_version_any(s, &["titlebar:"])),
-            (!show_titlebar_items).then(crate::keymap::overrides::version),
+            crate::plugin_host::titlebar_surfaces_version(s, top),
+            crate::plugin_host::ui::tooltip::slot_version_any(s, &["titlebar:"]),
+            (!top && !chrome_now.narrow).then(crate::keymap::overrides::version),
         ),
     );
     let bar = rune::region_with("titlebar", bar_inputs, || {

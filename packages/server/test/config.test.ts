@@ -4,9 +4,14 @@ import { expect } from "bun:test"
 import { Config } from "@opencode/schema/config"
 import { Effect, Schema } from "effect"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
+import { verifyTlsCaMode } from "@opencode/util/tls-ca"
 import { it } from "../../core/test/lib/effect"
 import { startServer } from "./fixture/server"
 import { AbsolutePath } from "@opencode/schema/schema"
+
+// The route graph built by `serveRoutes` asks for the verified TLS CA mode on every server-info read; naming it here
+// keeps this file correct when it runs alone rather than relying on another file's load order.
+verifyTlsCaMode("bundled")
 
 it.live("returns ordered config entries for the requested directory", () =>
   Effect.gen(function* () {
