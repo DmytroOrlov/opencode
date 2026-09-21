@@ -39,6 +39,10 @@ pub enum WireKind {
     Status { status: u16, tag: Option<String>, message: Option<String> },
     /// OpenCode's answer, without what the call needed from it.
     Shape(String),
+    /// This client's managed admission generation was permanently retired (denied or
+    /// superseded) before the call was sent: nothing reached the server, and no later
+    /// generation inherits this one's authority.
+    AuthorityRetired,
     /// The response exceeded its inline budget. Length is the declared transfer length when
     /// the headers alone established the refusal, not the size of a tool string inside JSON.
     TooLarge { limit: u64, length: Option<u64> },
@@ -129,6 +133,12 @@ impl WireError {
             || self.is_html_login_wall()
             || self.status().is_some_and(|s| (400..500).contains(&s))
             || self.is_skill_load_error()
+    }
+
+    /// Whether this call was refused because its managed admission generation was
+    /// permanently retired before anything was sent.
+    pub fn is_authority_retired(&self) -> bool {
+        matches!(self.kind, WireKind::AuthorityRetired)
     }
 
     /// Whether the same call is worth asking again: the server may be rate-limiting (`429`), busy,
@@ -261,6 +271,7 @@ impl fmt::Display for WireKind {
                 None => write!(f, "http status: {status}"),
             },
             WireKind::Shape(e) | WireKind::Other(e) => write!(f, "{e}"),
+            WireKind::AuthorityRetired => write!(f, "MANAGED_CLIENT_AUTHORITY_RETIRED: managed client authority was retired by a newer accepted generation"),
         }
     }
 }
@@ -277,6 +288,8 @@ impl WireError {
         let method = ["GET", "POST", "PATCH", "PUT", "DELETE"].into_iter().find(|m| *m == method)?;
         let kind = if let Some(e) = rest.strip_prefix("connection failed: ") {
             WireKind::Unreachable(e.to_owned())
+        } else if rest.starts_with("MANAGED_CLIENT_AUTHORITY_RETIRED") {
+            WireKind::AuthorityRetired
         } else if rest == "timeout" {
             WireKind::TimedOut
         } else if let Some(e) = rest.strip_prefix("connection dropped: ") {

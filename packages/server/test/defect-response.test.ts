@@ -4,10 +4,15 @@ import { OpenCode } from "@opencode/client"
 import { Database } from "@opencode/core/database/database"
 import { Global } from "@opencode/util/global"
 import { Context, Effect, Logger, References } from "effect"
+import { verifyTlsCaMode } from "@opencode/util/tls-ca"
 import { tempGlobalLayer } from "../../core/test/fixture/global"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { serveRoutes } from "./fixture/routes"
+
+// `serveRoutes` builds the production route graph, whose server-info read asks for the verified TLS CA mode. Naming it
+// here keeps this file correct on its own instead of depending on another test file's load order.
+verifyTlsCaMode("bundled")
 
 const large = "x".repeat(60_000)
 

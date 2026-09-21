@@ -4,6 +4,17 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { waitForExit } from "./service-timing"
 
+async function countLines(file: string) {
+  return (
+    await Bun.file(file)
+      .text()
+      .catch(() => "")
+  )
+    .trim()
+    .split("\n")
+    .filter(Boolean).length
+}
+
 // Windows has no catchable SIGTERM: process.kill ends the target at once with exit code 1, so the
 // service's SIGTERM handler (record the signal, unregister a lingering server, exit 0) runs only on POSIX.
 export const catchesSigterm = process.platform !== "win32"
@@ -38,6 +49,22 @@ export async function serviceFixture() {
     registration,
     command,
     starts,
+    async policyRequests() {
+      return countLines(registration + ".policy-requests")
+    },
+    async redirectTargetRequests() {
+      return countLines(registration + ".redirect-target-requests")
+    },
+    async ptyRequests() {
+      return (
+        await Bun.file(registration + ".pty-requests")
+          .text()
+          .catch(() => "")
+      )
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+    },
     async waitForStarts(count: number) {
       for (let attempt = 0; attempt < 600; attempt++) {
         const result = await starts()
@@ -83,6 +110,16 @@ export async function serviceFixture() {
         await Bun.sleep(5)
       }
       throw new Error(`Timed out waiting for ${file}`)
+    },
+    async waitForRegistration(pid: number) {
+      for (let attempt = 0; attempt < 600; attempt++) {
+        const info = await Bun.file(registration)
+          .json()
+          .catch(() => undefined)
+        if (info?.pid === pid) return info
+        await Bun.sleep(5)
+      }
+      throw new Error(`Timed out waiting for registration of ${pid}`)
     },
     async [Symbol.asyncDispose]() {
       // Include detached contenders that never registered, even when an assertion fails.
