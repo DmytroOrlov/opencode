@@ -11,6 +11,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::probe::registered;
 use super::service::{Info, auth_header, normalize_origin};
 
 /// The handoff saves running Code Mode scripts before it answers, so allow a little longer than a
@@ -77,22 +78,25 @@ fn now_ms() -> i64 {
     opencode_platform::wall_ms()
 }
 
-fn post_pty(info: &Info, path: &str, timeout: Duration) -> Result<Value, String> {
+fn post_pty(file: &Path, info: &Info, path: &str, timeout: Duration) -> Result<Value, String> {
     let base = normalize_origin(&info.url).unwrap_or_else(|| info.url.trim_end_matches('/').to_owned());
-    let agent = net_trust::build_agent(
-        net_trust::agent_config_for(&base)
+    let owner = info.clone();
+    let path_check = file.to_owned();
+    let config = net_trust::agent_config_for(&base)
             .timeout_global(Some(timeout))
             .http_status_as_error(true)
             .max_redirects(0)
             .proxy(None)
-            .build(),
-    );
+            .build();
+    let connector = net_trust::connector_for(&config);
+    let agent = net_trust::guarded::guarded_agent(config, connector, move || registered(&path_check, &owner));
     let mut url = base;
     url.push_str(path);
     let mut req = agent.post(url).header("Content-Type", "application/json");
     if let Some(auth) = auth_header(info.password.as_deref()) {
         req = req.header("Authorization", &auth);
     }
+    if !registered(file, info) { return Err("Service registration changed".into()) }
     let mut resp = req.send(&b"{}"[..]).map_err(|e| e.to_string())?;
     let bytes = net_trust::read_body_bytes_limited(resp.body_mut(), 1 << 20).map_err(|e| e.to_string())?;
     if bytes.is_empty() {
@@ -154,7 +158,7 @@ fn publish(file: &Path, info: &Info, handoff: Option<Handoff>) {
         serde_json::to_writer(&mut writer, &sidecar).is_ok()
             && std::io::Write::flush(&mut writer).is_ok()
     };
-    if !write_ok || std::fs::rename(&tmp, handoff_path(file)).is_err() {
+    if !write_ok || !registered(file, info) || std::fs::rename(&tmp, handoff_path(file)).is_err() {
         std::fs::remove_file(&tmp).ok();
     }
 }
@@ -167,7 +171,7 @@ pub(super) fn prepare(file: &Path, info: &Info, timeout: Duration) {
     {
         return;
     }
-    let handoff = match post_pty(info, "/api/experimental/persistent-pty/handoff", timeout.max(HANDOFF_TIMEOUT)).and_then(|v| parse_handoff(&v)) {
+    let handoff = match post_pty(file, info, "/api/experimental/persistent-pty/handoff", timeout.max(HANDOFF_TIMEOUT)).and_then(|v| parse_handoff(&v)) {
         Ok(h) => Some(h),
         Err(_) => {
             if let Some(concurrent) = read(file)
@@ -176,7 +180,7 @@ pub(super) fn prepare(file: &Path, info: &Info, timeout: Duration) {
             {
                 return;
             }
-            post_pty(info, "/api/experimental/persistent-pty/shutdown", timeout).ok();
+            post_pty(file, info, "/api/experimental/persistent-pty/shutdown", timeout).ok();
             Some(None)
         }
     };
@@ -209,6 +213,7 @@ pub(super) fn environment(file: &Path, base_env: &BTreeMap<String, String>) -> B
 pub(super) fn complete(file: &Path, info: &Info) {
     if let Some(record) = read(file)
         && !same_source(&record.source, info)
+        && registered(file, info)
     {
         clear(file);
     }

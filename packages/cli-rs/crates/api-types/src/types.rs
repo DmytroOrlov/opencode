@@ -10,6 +10,13 @@ pub struct ServerInfoPaths {
     pub tmp: String,
 }
 
+literal_enum! {
+ServerInfoTlsCaMode {
+    Bundled => "bundled",
+    System => "system",
+}
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ServerInfoCapabilities {
     #[serde(rename = "persistentPty", default, skip_serializing_if = "Option::is_none")]
@@ -24,6 +31,8 @@ pub struct ServerInfo {
     pub hostname: Option<String>,
     pub urls: Vec<String>,
     pub paths: ServerInfoPaths,
+    #[serde(rename = "tlsCaMode", default, skip_serializing_if = "Option::is_none")]
+    pub tls_ca_mode: Option<ServerInfoTlsCaMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<ServerInfoCapabilities>,
 }

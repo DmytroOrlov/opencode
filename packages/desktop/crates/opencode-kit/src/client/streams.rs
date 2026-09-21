@@ -137,7 +137,7 @@ impl Stream {
 
     /// Whether `epoch` still speaks for the stream (false once superseded or closed).
     pub fn live(&self, epoch: u64) -> bool {
-        self.track.lock().unwrap_or_else(|e| e.into_inner()).is_live(epoch)
+        !self.server.admission_retired() && self.track.lock().unwrap_or_else(|e| e.into_inner()).is_live(epoch)
     }
 
     pub fn is_closed(&self) -> bool {
