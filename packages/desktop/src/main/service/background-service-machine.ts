@@ -1,9 +1,13 @@
 export * as BackgroundServiceMachine from "./background-service-machine"
 
+import { isManagedTlsPolicyError } from "@opencode/client/service"
 import { Cause, Effect, Exit, FiberSet } from "effect"
 import type { SidecarCredentials } from "./sidecar-credentials"
 
 type Data = SidecarCredentials.Data
+
+/** A classified local-policy refusal. It is never treated as absence or a transient failure. */
+export type Denial = SidecarCredentials.Denial & { readonly error: Error }
 
 /** `initial` may adopt a service the entry module found; `reconnect` always runs `Service.ensure`. */
 export type ConnectMode = "initial" | "reconnect"
@@ -21,7 +25,7 @@ export type Reply = {
 export type State =
   /** No service has been reached yet. */
   | { readonly status: "connecting"; readonly attempt: number; readonly waiters: readonly Reply[] }
-  /** `data` is the active service. A probed service is still verified by `attempt`'s `Service.ensure`. */
+  /** `data` is the checked, admitted service for the attempt. */
   | { readonly status: "ready"; readonly attempt: number; readonly data: Data }
   /**
    * Requests keep using `data` until the reconnect replaces it. `waiters` asked to reconnect and share its outcome.
@@ -46,17 +50,15 @@ export type Event =
   | { readonly type: "connection.requested"; readonly reply: Reply }
   | { readonly type: "reconnect.requested"; readonly reply: Reply }
   | { readonly type: "waiter.cancelled"; readonly reply: Reply }
-  | { readonly type: "probe.succeeded"; readonly attempt: number; readonly data: Data }
   | { readonly type: "connect.succeeded"; readonly attempt: number; readonly data: Data }
+  | { readonly type: "connect.denied"; readonly attempt: number; readonly denial: Denial }
   | { readonly type: "connect.failed"; readonly attempt: number; readonly error: Error }
-  | { readonly type: "verify.succeeded"; readonly attempt: number; readonly data: Data }
-  | { readonly type: "verify.failed"; readonly attempt: number; readonly error: Error }
   | { readonly type: "disposed" }
 
 export type Command =
   | { readonly type: "connect"; readonly attempt: number; readonly mode: ConnectMode }
-  | { readonly type: "verify"; readonly attempt: number }
   | { readonly type: "publish"; readonly data: Data }
+  | { readonly type: "deny"; readonly denial: SidecarCredentials.Denial }
   | { readonly type: "resolve"; readonly replies: readonly Reply[]; readonly data: Data }
   | { readonly type: "reject"; readonly replies: readonly Reply[]; readonly error: Error }
 
@@ -132,20 +134,16 @@ function connecting(state: Extract<State, { status: "connecting" }>, event: Even
 
   if (!("attempt" in event) || event.attempt !== state.attempt) return unchanged(state)
 
-  if (event.type === "probe.succeeded")
-    return {
-      state: { status: "ready", attempt: state.attempt, data: event.data },
-      commands: [
-        { type: "publish", data: event.data },
-        ...resolve(state.waiters, event.data),
-        { type: "verify", attempt: state.attempt },
-      ],
-    }
-
   if (event.type === "connect.succeeded")
     return {
       state: { status: "ready", attempt: state.attempt, data: event.data },
       commands: [{ type: "publish", data: event.data }, ...resolve(state.waiters, event.data)],
+    }
+
+  if (event.type === "connect.denied")
+    return {
+      state: { status: "failed", attempt: state.attempt, error: event.denial.error, last: undefined },
+      commands: [deny(event.denial), ...reject(state.waiters, event.denial.error)],
     }
 
   if (event.type === "connect.failed")
@@ -174,7 +172,8 @@ function reconnecting(state: Extract<State, { status: "reconnecting" }>, event: 
     }
   }
 
-  if (event.type !== "connect.succeeded" && event.type !== "connect.failed") return unchanged(state)
+  if (event.type !== "connect.succeeded" && event.type !== "connect.denied" && event.type !== "connect.failed")
+    return unchanged(state)
 
   if (event.attempt !== state.attempt) return unchanged(state)
 
@@ -185,6 +184,13 @@ function reconnecting(state: Extract<State, { status: "reconnecting" }>, event: 
         ...(same(state.data, event.data) ? [] : [{ type: "publish" as const, data: event.data }]),
         ...resolve([...state.waiters, ...state.joiners], event.data),
       ],
+    }
+
+  // A classified refusal revokes the accepted endpoint for every caller. No cached data survives it.
+  if (event.type === "connect.denied")
+    return {
+      state: { status: "failed", attempt: state.attempt, error: event.denial.error, last: undefined },
+      commands: [deny(event.denial), ...reject([...state.waiters, ...state.joiners], event.denial.error)],
     }
 
   // A window that only asked for the connection still gets the last service, as it would have before the reconnect
@@ -209,14 +215,6 @@ function ready(state: Extract<State, { status: "ready" }>, event: Event): Transi
     }
   }
 
-  // `Service.ensure` replaced the probed service (it had exited or was incompatible): move every window to it.
-  if (event.type === "verify.succeeded" && event.attempt === state.attempt && !same(state.data, event.data))
-    return {
-      state: { status: "ready", attempt: state.attempt, data: event.data },
-      commands: [{ type: "publish", data: event.data }],
-    }
-
-  // A failed verification keeps the probed service, which answered the probe; a window that loses it reconnects.
   return unchanged(state)
 }
 
@@ -226,6 +224,16 @@ function resolve(replies: readonly Reply[], data: Data): Command[] {
 
 function reject(replies: readonly Reply[], error: Error): Command[] {
   return replies.length > 0 ? [{ type: "reject", replies, error }] : []
+}
+
+function deny(denial: Denial): Command {
+  return { type: "deny", denial }
+}
+
+function denial(error: Error): Denial | undefined {
+  if (!isManagedTlsPolicyError(error)) return
+
+  return { required: error.required, observed: error.observed, error }
 }
 
 /** Every caller still waiting on an attempt. */
@@ -254,11 +262,11 @@ function unchanged(state: State): Transition {
  * created as soon as the main process is up, and their renderers load while the CLI service is resolved.
  */
 export const make = Effect.fn("BackgroundServiceMachine.make")(function* (input: {
-  /** The compatible service the entry module found, if any. */
-  readonly probe: Effect.Effect<Data | undefined, unknown>
   readonly ensure: (mode: ConnectMode) => Effect.Effect<Data, unknown>
-  /** Called when the active service changes. */
+  /** Called when an accepted service generation changes. */
   readonly publish: (data: Data) => void
+  /** Called synchronously on a classified refusal, before any waiter is rejected. */
+  readonly deny?: (denial: SidecarCredentials.Denial) => void
 }) {
   const fibers = yield* FiberSet.make()
   const run = yield* FiberSet.runtime(fibers)()
@@ -296,32 +304,21 @@ export const make = Effect.fn("BackgroundServiceMachine.make")(function* (input:
     if (command.type === "connect") {
       const attempt = command.attempt
 
-      const connect = (mode: ConnectMode) =>
-        input.ensure(mode).pipe(Effect.map((data): Event => ({ type: "connect.succeeded", attempt, data })))
-
       return void report(
-        command.mode === "reconnect"
-          ? connect("reconnect")
-          : input.probe.pipe(
-              Effect.orElseSucceed(() => undefined),
-              Effect.flatMap((data) =>
-                data ? Effect.succeed<Event>({ type: "probe.succeeded", attempt, data }) : connect("initial"),
-              ),
-            ),
-        (error) => ({ type: "connect.failed", attempt, error }),
-      )
-    }
+        input.ensure(command.mode).pipe(Effect.map((data): Event => ({ type: "connect.succeeded", attempt, data }))),
+        (error) => {
+          const refused = denial(error)
 
-    if (command.type === "verify") {
-      const attempt = command.attempt
-
-      return void report(
-        input.ensure("initial").pipe(Effect.map((data): Event => ({ type: "verify.succeeded", attempt, data }))),
-        (error) => ({ type: "verify.failed", attempt, error }),
+          return refused
+            ? { type: "connect.denied", attempt, denial: refused }
+            : { type: "connect.failed", attempt, error }
+        },
       )
     }
 
     if (command.type === "publish") return input.publish(command.data)
+
+    if (command.type === "deny") return input.deny?.(command.denial)
 
     if (command.type === "resolve") return command.replies.forEach((reply) => reply.resolve(command.data))
 

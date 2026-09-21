@@ -1,11 +1,13 @@
 import { Global } from "@opencode/util/global"
 import { OPENCODE_CHANNEL, OPENCODE_VERSION } from "../version"
 import { Hash } from "@opencode/util/hash"
-import { Service } from "@opencode/client/effect/service"
+import { Service, type DiscoverOptions } from "@opencode/client/effect/service"
 import { Effect, FileSystem, Option, Result, Schedule, Schema } from "effect"
 import { randomBytes } from "crypto"
 import path from "path"
-import { selfCommand } from "../util/process"
+import { TLS_CA_CERTIFICATE_ENVIRONMENT, getVerifiedTlsCaMode } from "@opencode/util/tls-ca"
+import { TlsCaSelectionRef } from "../commands/commands"
+import { selfCommand, selfLaunchEnvironment } from "../util/process"
 import { RemoteTunnel } from "./remote-tunnel"
 
 // The CLI's service configuration file, plus the Service.EnsureOptions binding that
@@ -147,12 +149,46 @@ export const registrationFile = Effect.fnUntraced(function* () {
   return file
 })
 
+// A directly launched service can read saved configuration after bootstrap has already attested the process. TLS
+// launch inputs must have been applied before attestation, so they are never reapplied to the live environment.
+export function verifiedProcessEnv(env: Info["env"]) {
+  const saved = processEnv(env)
+  if (saved === undefined) return undefined
+  const result: Record<string, string> = { ...saved }
+
+  for (const key of [
+    ...TLS_CA_CERTIFICATE_ENVIRONMENT,
+    "OPENCODE_TLS_CA_MODE",
+    "OPENCODE_TLS_CA_BOOTSTRAPPED",
+    "BUN_OPTIONS",
+    "NODE_OPTIONS",
+    "BUN_BE_BUN",
+    "NODE_TLS_REJECT_UNAUTHORIZED",
+  ]) {
+    delete result[key]
+  }
+
+  return result
+}
+
 export const options = Effect.fnUntraced(function* (input: { readonly checkVersion?: boolean } = {}) {
+  const { file, legacyRegistrationFiles } = yield* paths
+  yield* Effect.forEach(legacyRegistrationFiles, (legacy) => migrateRegistration(legacy, file))
+  const saved = processEnv((yield* read()).env)
+  const mode = getVerifiedTlsCaMode()
+  const selection = yield* TlsCaSelectionRef
+  const env = selfLaunchEnvironment(mode, process.env, saved)
   return {
-    file: yield* registrationFile(),
+    file,
     version: input.checkVersion ? OPENCODE_VERSION : undefined,
-    env: processEnv((yield* read()).env),
-    command: [...selfCommand(), "serve", "--service"],
+    env: Object.keys(env).length === 0 ? undefined : env,
+    command: [
+      ...selfCommand({
+        implicitBundled: selection?.origin === "default" && selection.mode === "bundled" && mode === "bundled",
+      }),
+      "serve",
+      "--service",
+    ],
   }
 })
 
@@ -221,6 +257,17 @@ export const remote = Effect.fn("cli.service-config.remote")(function* () {
   const next = route()
   yield* write({ ...existing, remote: { route: next } })
   return next
+})
+
+// Pairing may stop an incumbent after the consented tunnel prerequisite. Bind that stop to a
+// fresh requirement check so a registration swap cannot receive an older operation's stop.
+export const remoteForPairing = Effect.fn("cli.service-config.remote-for-pairing")(function* (
+  options: DiscoverOptions & { readonly file?: string },
+  tunnel: () => Effect.Effect<unknown, unknown> = RemoteTunnel.ensure,
+) {
+  yield* tunnel()
+  yield* Service.stopChecked(options)
+  yield* remote()
 })
 
 export const get = Effect.fn("cli.service-config.get")(function* (key?: string, name?: string) {

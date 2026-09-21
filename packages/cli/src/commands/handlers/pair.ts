@@ -6,6 +6,7 @@ import { OpenCode } from "@opencode/client/promise"
 import { renderUnicodeCompact } from "@opencode/util/qr"
 import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
+import { ServerConnection } from "../../services/server-connection"
 import { RemoteTunnel } from "../../services/remote-tunnel"
 import { ServiceConfig } from "../../services/service-config"
 import { isLoopback, serverURLs } from "../../services/service-urls"
@@ -20,12 +21,18 @@ export default Runtime.handler(
       )
     if (input.remote && Option.isSome(input.url))
       return yield* Effect.fail(new Error("--remote cannot be combined with --url"))
+    const options = yield* ServiceConfig.options()
+    const requiredTlsCaMode = yield* ServerConnection.managedTlsCaRequirement()
+    const managed = requiredTlsCaMode === undefined ? options : { ...options, requiredTlsCaMode }
     if (input.remote && config.remote === undefined) {
       if (!(yield* remoteConsent(config, input))) return
+      // Enabling remote access stops the service before configuring the tunnel. Check the
+      // currently registered owner's policy first so a mismatch never reaches that stop.
+      if (requiredTlsCaMode !== undefined) yield* Service.discover({ ...managed, version: undefined })
       // Changing the setting restarts the service, and the ensure below starts it again with the tunnel.
-      yield* ServiceConfig.set("remote", "true")
+      yield* ServiceConfig.remoteForPairing(managed)
     }
-    const endpoint = yield* Service.ensure(yield* ServiceConfig.options())
+    const endpoint = yield* Service.ensure(managed)
     const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
     const urls = yield* pairingURLs(client, input)
     const pairing = yield* Effect.tryPromise(() => client.server.pair())

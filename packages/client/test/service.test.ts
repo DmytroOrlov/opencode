@@ -2,7 +2,7 @@ import { NodeFileSystem } from "@effect/platform-node"
 import { expect, test } from "bun:test"
 import { Effect, FileSystem } from "effect"
 import { writeFile } from "node:fs/promises"
-import { Service, type EnsureReason } from "../src/effect/service"
+import { Service, isManagedTlsPolicyError, type EnsureReason } from "../src/effect/service"
 import {
   catchesSigterm,
   expectNotListening,
@@ -10,10 +10,387 @@ import {
   stopSignal,
   stoppedExitCode,
 } from "./fixture/service-fixture"
+import { runPolicyMatrix } from "./fixture/service-policy"
+import { runOwnerAbsenceMatrix } from "./fixture/service-owner-absence"
 import { accelerate } from "./fixture/service-timing"
 
 const ensure = accelerate(Service.ensure)
 const stop = accelerate(Service.stop)
+const discover = accelerate(Service.discover)
+
+runPolicyMatrix({
+  name: "Effect",
+  ensure: (options) => run(ensure(options)),
+  discover: (options) => run(discover(options)),
+})
+
+runOwnerAbsenceMatrix({
+  name: "Effect",
+  ensure: (options) => run(ensure(options)),
+  discover: (options) => run(discover(options)),
+})
+
+test("incumbent evaluates the registered owner at its actual address before expected-address eligibility", async () => {
+  await using fixture = await serviceFixture()
+  const owner = fixture.spawn("tls-system")
+  await fixture.waitForFile()
+
+  expect(
+    await run(
+      Service.incumbent({
+        file: fixture.registration,
+        url: "http://127.0.0.1:1",
+        version: "test",
+        requiredTlsCaMode: "system",
+      }),
+    ),
+  ).toBeUndefined()
+  expect(owner.exitCode).toBe(null)
+
+  const error = await run(
+    Service.incumbent({
+      file: fixture.registration,
+      url: "http://127.0.0.1:1",
+      version: "test",
+      requiredTlsCaMode: "bundled",
+    }),
+  ).catch((cause: unknown) => cause)
+  expect(isManagedTlsPolicyError(error)).toBe(true)
+  expect(error).toMatchObject({ required: "bundled", observed: "system" })
+  expect(owner.exitCode).toBe(null)
+  expect(await Bun.file(fixture.registration + ".signal").exists()).toBe(false)
+})
+
+test("incumbent requires independent policy evidence at a different expected address", async () => {
+  await using fixture = await serviceFixture()
+  const owner = fixture.spawn("tls-system")
+  await fixture.waitForFile()
+  const info = await Bun.file(fixture.registration).json()
+  let requests = 0
+  let authorized = 0
+  let redirectTargets = 0
+  let mode: "bundled" | "system" | undefined = "system"
+  let pid = owner.pid
+  let redirect = false
+  let legacy404 = false
+  const expected = Bun.serve({
+    port: 0,
+    fetch(request) {
+      const pathname = new URL(request.url).pathname
+      if (pathname === "/redirect-target") {
+        redirectTargets++
+        return Response.json({
+          version: "test",
+          pid,
+          urls: [new URL(request.url).origin],
+          paths: { tmp: "/tmp/opencode" },
+          tlsCaMode: mode,
+        })
+      }
+      requests++
+      if (request.headers.get("authorization") !== "Basic " + btoa("opencode:private"))
+        return new Response(null, { status: 401 })
+      authorized++
+      if (legacy404) return new Response(null, { status: 404 })
+      if (redirect) return new Response(null, { status: 302, headers: { location: "/redirect-target" } })
+      return Response.json({
+        version: "test",
+        pid,
+        urls: [new URL(request.url).origin],
+        paths: { tmp: "/tmp/opencode" },
+        ...(mode === undefined ? {} : { tlsCaMode: mode }),
+      })
+    },
+  })
+
+  const incumbent = (requiredTlsCaMode: "bundled" | "system") =>
+    run(
+      Service.incumbent({
+        file: fixture.registration,
+        url: expected.url.toString(),
+        version: "test",
+        requiredTlsCaMode,
+      }),
+    )
+
+  try {
+    expect(await incumbent("system")).toMatchObject({ endpoint: { url: expected.url.toString() }, state: "ready" })
+    expect(requests).toBe(1)
+    expect(authorized).toBe(1)
+    expect(await fixture.policyRequests()).toBe(1)
+
+    mode = "bundled"
+    const opposite = await incumbent("system").catch((cause: unknown) => cause)
+    expect(isManagedTlsPolicyError(opposite)).toBe(true)
+    expect(opposite).toMatchObject({ required: "system", observed: "bundled" })
+    expect(requests).toBe(2)
+    expect(authorized).toBe(2)
+    expect(await fixture.policyRequests()).toBe(2)
+
+    mode = undefined
+    const missing = await incumbent("system").catch((cause: unknown) => cause)
+    expect(isManagedTlsPolicyError(missing)).toBe(true)
+    expect(missing).toMatchObject({ required: "system", observed: "unknown" })
+    expect(requests).toBe(3)
+    expect(authorized).toBe(3)
+    expect(await fixture.policyRequests()).toBe(3)
+
+    mode = "system"
+    redirect = true
+    expect(await incumbent("system")).toBeUndefined()
+    expect(requests).toBe(4)
+    expect(authorized).toBe(4)
+    expect(redirectTargets).toBe(0)
+    expect(await fixture.policyRequests()).toBe(4)
+
+    redirect = false
+    pid = owner.pid + 1
+    expect(await incumbent("system")).toBeUndefined()
+    expect(requests).toBe(5)
+    expect(authorized).toBe(5)
+    expect(await fixture.policyRequests()).toBe(5)
+
+    pid = owner.pid
+    legacy404 = true
+    expect(await incumbent("system")).toBeUndefined()
+    expect(requests).toBe(6)
+    expect(authorized).toBe(6)
+    expect(await fixture.policyRequests()).toBe(6)
+
+    expect(owner.exitCode).toBe(null)
+    expect(await Bun.file(fixture.registration + ".signal").exists()).toBe(false)
+    expect(await Bun.file(fixture.registration).json()).toEqual(info)
+  } finally {
+    expected.stop(true)
+  }
+})
+
+test("incumbent probes an identical address once", async () => {
+  await using fixture = await serviceFixture()
+  const owner = fixture.spawn("tls-system")
+  await fixture.waitForFile()
+  const info = await Bun.file(fixture.registration).json()
+  const found = await run(
+    Service.incumbent({
+      file: fixture.registration,
+      url: info.url,
+      version: "test",
+      requiredTlsCaMode: "system",
+    }),
+  )
+
+  expect(found?.endpoint.url).toBe(info.url)
+  expect(await fixture.policyRequests()).toBe(1)
+  expect(owner.exitCode).toBe(null)
+})
+
+test("incumbent accepts the expected-address bind race only from a compatible matching response", async () => {
+  await using fixture = await serviceFixture()
+  const owner = fixture.spawn("registered-only", "http://127.0.0.1:1")
+  await fixture.waitForFile()
+  const info = await Bun.file(fixture.registration).json()
+  let pid = owner.pid
+  let requests = 0
+  const expected = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      if (new URL(request.url).pathname !== "/api/info") return new Response(null, { status: 404 })
+      requests++
+      return Response.json({
+        version: "test",
+        pid,
+        urls: [new URL(request.url).origin],
+        paths: { tmp: "/tmp/opencode" },
+        tlsCaMode: "bundled",
+      })
+    },
+  })
+
+  const incumbent = () =>
+    run(
+      Service.incumbent({
+        file: fixture.registration,
+        url: expected.url.toString(),
+        version: "test",
+        requiredTlsCaMode: "bundled",
+      }),
+    )
+
+  try {
+    // The live registered owner did not answer at its old address; the expected responder is only
+    // eligible because it satisfies the same registration identity and required policy.
+    expect(await incumbent()).toMatchObject({ endpoint: { url: expected.url.toString() }, state: "ready" })
+    expect(requests).toBe(1)
+    expect(await fixture.policyRequests()).toBe(0)
+
+    pid = owner.pid + 1
+    expect(await incumbent()).toBeUndefined()
+    expect(requests).toBe(2)
+    expect(owner.exitCode).toBe(null)
+    expect(await Bun.file(fixture.registration).json()).toEqual(info)
+  } finally {
+    expected.stop(true)
+  }
+})
+
+test("incumbent does not let an expected responder bypass a live registered-owner refusal", async () => {
+  await using fixture = await serviceFixture()
+  const owner = fixture.spawn("tls-system")
+  await fixture.waitForFile()
+  const info = await Bun.file(fixture.registration).json()
+  let requests = 0
+  const expected = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      if (new URL(request.url).pathname !== "/api/info") return new Response(null, { status: 404 })
+      requests++
+      return Response.json({
+        version: "test",
+        pid: info.pid,
+        urls: [new URL(request.url).origin],
+        paths: { tmp: "/tmp/opencode" },
+        tlsCaMode: "bundled",
+      })
+    },
+  })
+
+  try {
+    const error = await run(
+      Service.incumbent({
+        file: fixture.registration,
+        url: expected.url.toString(),
+        version: "test",
+        requiredTlsCaMode: "bundled",
+      }),
+    ).catch((cause: unknown) => cause)
+
+    expect(isManagedTlsPolicyError(error)).toBe(true)
+    expect(error).toMatchObject({ required: "bundled", observed: "system" })
+    expect(requests).toBe(0)
+    expect(owner.exitCode).toBe(null)
+    expect(await Bun.file(fixture.registration + ".signal").exists()).toBe(false)
+  } finally {
+    expected.stop(true)
+  }
+})
+
+test("incumbent does not return authority for a registration replaced while its probe is pending", async () => {
+  await using fixture = await serviceFixture()
+  const owner = fixture.spawn("tls-system-race")
+  const original = await fixture.waitForRegistration(owner.pid)
+  const pending = run(
+    Service.incumbent({
+      file: fixture.registration,
+      url: original.url,
+      version: "test",
+      requiredTlsCaMode: "system",
+    }),
+  )
+
+  await fixture.waitForFile(fixture.registration + ".probe-responded")
+  const successor = fixture.spawn("test-system")
+  const replacement = await fixture.waitForRegistration(successor.pid)
+  await Bun.write(fixture.registration + ".probe-release", "")
+  const endpoint = await pending
+
+  expect(endpoint).toBeUndefined()
+  expect(await Bun.file(fixture.registration).json()).toEqual(replacement)
+  expect(await fixture.ptyRequests()).toEqual([])
+  expect(await Bun.file(fixture.registration + ".signal").exists()).toBe(false)
+  expect(await Bun.file(fixture.registration + ".pty-handoff").exists()).toBe(false)
+  expect(owner.exitCode).toBe(null)
+  expect(successor.exitCode).toBe(null)
+})
+
+test("incumbent fails closed when required-policy ownership churn exhausts re-observation", async () => {
+  await using fixture = await serviceFixture()
+  const owners: Array<ReturnType<typeof fixture.spawn>> = []
+  const registrations = []
+  for (let index = 0; index < 5; index++) {
+    const owner = fixture.spawn("tls-system-race-pid")
+    owners.push(owner)
+    registrations.push(await fixture.waitForRegistration(owner.pid))
+  }
+  await Bun.write(fixture.registration, JSON.stringify(registrations[0]))
+
+  const pending = run(
+    Service.incumbent({
+      file: fixture.registration,
+      url: registrations[0]!.url,
+      version: "test",
+      requiredTlsCaMode: "system",
+    }),
+  )
+
+  // The first observation is at the expected address; later observations probe the registered owner
+  // and the expected bind-race address. Release each held owner after moving the registration on.
+  for (let index = 0; index < 4; index++) {
+    await fixture.waitForFile(fixture.registration + `.probe-responded-${owners[index]!.pid}`)
+    await Bun.write(fixture.registration, JSON.stringify(registrations[index + 1]))
+    await Bun.write(fixture.registration + `.probe-release-${owners[index]!.pid}`, "")
+  }
+
+  const error = await pending.catch((cause: unknown) => cause)
+  expect(error).toBeInstanceOf(Error)
+  if (!(error instanceof Error)) throw error
+  expect(error.message).toBe("Could not establish a stable authenticated background service registration")
+  expect(await fixture.ptyRequests()).toEqual([])
+  expect(await Bun.file(fixture.registration + ".signal").exists()).toBe(false)
+  expect(await Bun.file(fixture.registration + ".pty-handoff").exists()).toBe(false)
+  expect(owners.every((owner) => owner.exitCode === null)).toBe(true)
+})
+
+test("incumbent re-observes a credential rotation before returning the matching owner", async () => {
+  await using fixture = await serviceFixture()
+  const owner = fixture.spawn("tls-system-race")
+  const original = await fixture.waitForRegistration(owner.pid)
+  const pending = run(
+    Service.incumbent({
+      file: fixture.registration,
+      url: original.url,
+      version: "test",
+      requiredTlsCaMode: "system",
+    }),
+  )
+
+  await fixture.waitForFile(fixture.registration + ".probe-responded")
+  await Bun.write(fixture.registration, JSON.stringify({ ...original, password: "rotated" }))
+  await Bun.write(fixture.registration + ".probe-release", "")
+  const endpoint = await pending
+
+  expect(endpoint).toMatchObject({ endpoint: { url: original.url }, state: "ready" })
+  expect(await fixture.policyRequests()).toBe(2)
+  expect(await Bun.file(fixture.registration).json()).toMatchObject({ pid: owner.pid, password: "rotated" })
+  expect(await fixture.ptyRequests()).toEqual([])
+  expect(await Bun.file(fixture.registration + ".signal").exists()).toBe(false)
+  expect(owner.exitCode).toBe(null)
+})
+
+test("incumbent preserves distinct readiness for matching 200, 500 and 503 evidence", async () => {
+  for (const [mode, state] of [
+    ["tls-system", "ready"],
+    ["tls-failed-system", "failed"],
+    ["tls-starting-system", "waiting"],
+  ] as const) {
+    await using fixture = await serviceFixture()
+    const owner = fixture.spawn(mode)
+    await fixture.waitForFile()
+    const info = await Bun.file(fixture.registration).json()
+    const found = await run(
+      Service.incumbent({
+        file: fixture.registration,
+        url: info.url,
+        version: "test",
+        requiredTlsCaMode: "system",
+      }),
+    )
+    expect(found?.state).toBe(state)
+    expect(found?.endpoint.url).toBe(info.url)
+    expect(owner.exitCode).toBe(null)
+  }
+})
 
 test("a concurrent same-version start cannot invalidate a resolved endpoint", async () => {
   await using fixture = await serviceFixture()
@@ -148,15 +525,12 @@ test("replaces a crashed service whose registration names a dead process", async
 
   const starts: EnsureReason[] = []
   const endpoint = await run(
-    ensure(
-      {
-        file: registration,
-        version: "test",
-        command: fixture.command("delayed", "10"),
-        onStart: (reason) => starts.push(reason),
-      },
-      { spawnDelay: 50 },
-    ),
+    ensure({
+      file: registration,
+      version: "test",
+      command: fixture.command("delayed", "10"),
+      onStart: (reason) => starts.push(reason),
+    }),
   )
   const replacement = await Bun.file(registration).json()
   fixture.track(replacement.pid)
@@ -228,18 +602,22 @@ test("stop escalates when the registration disappears before the process exits",
   await expectNotListening(original.url)
   expect(await Bun.file(registration).exists()).toBe(false)
   await existing.exited
-})
+}, 15_000)
 
-test.skipIf(process.platform === "win32")("stop fails when the process survives SIGKILL", async () => {
-  await using fixture = await serviceFixture()
-  const registration = fixture.registration
-  fixture.spawnUnreaped("lingering", "60000")
-  await fixture.waitForFile()
-  const original = await Bun.file(registration).json()
+test.skipIf(process.platform === "win32")(
+  "stop fails when the process survives SIGKILL",
+  async () => {
+    await using fixture = await serviceFixture()
+    const registration = fixture.registration
+    fixture.spawnUnreaped("lingering", "60000")
+    await fixture.waitForFile()
+    const original = await Bun.file(registration).json()
 
-  await expect(run(stop({ file: registration }))).rejects.toThrow(`Server process ${original.pid} is still running`)
-  expect(await Bun.file(registration + ".signal").text()).toBe("SIGTERM")
-})
+    await expect(run(stop({ file: registration }))).rejects.toThrow(`Server process ${original.pid} is still running`)
+    expect(await Bun.file(registration + ".signal").text()).toBe("SIGTERM")
+  },
+  15_000,
+)
 
 // On Windows the original process cannot outlive SIGTERM, so no successor can register before it exits.
 test.skipIf(!catchesSigterm)(
@@ -250,14 +628,12 @@ test.skipIf(!catchesSigterm)(
     const existing = fixture.spawn("lingering", "15000")
     await fixture.waitForFile()
     const original = await Bun.file(registration).json()
-    // Boot the successor before stopping so registering it does not race the accelerated grace window.
-    const successor = fixture.spawn("controlled")
-    await fixture.waitForStarts(1)
-    const stopping = run(stop({ file: registration }, { stopPollAttempts: 50 }))
+    // Default timing keeps the grace period open long enough for the successor to register first.
+    const stopping = run(Service.stop({ file: registration }))
 
     try {
       await fixture.waitForFile(registration + ".unregistered")
-      await fixture.release(successor.pid, "ready")
+      const successor = fixture.spawn("graceful")
       await fixture.waitForFile()
       const replacement = await Bun.file(registration).json()
       expect(existing.exitCode).toBe(null)
@@ -275,6 +651,7 @@ test.skipIf(!catchesSigterm)(
       await stopping
     }
   },
+  20_000,
 )
 
 test("signals an incompatible service before starting its replacement", async () => {
@@ -300,14 +677,11 @@ test("waits for a slow winner while bounding lock probes", async () => {
   await using fixture = await serviceFixture()
   const registration = fixture.registration
   const endpoint = await run(
-    ensure(
-      {
-        file: registration,
-        version: "test",
-        command: fixture.command("coordinated"),
-      },
-      { spawnDelay: 50 },
-    ),
+    ensure({
+      file: registration,
+      version: "test",
+      command: fixture.command("coordinated"),
+    }),
   )
   const info = await Bun.file(registration).json()
   fixture.track(info.pid)
@@ -321,14 +695,11 @@ test("waits for a live contender when another contender fails", async () => {
   await using fixture = await serviceFixture()
   const registration = fixture.registration
   const endpoint = await run(
-    ensure(
-      {
-        file: registration,
-        version: "test",
-        command: fixture.command("coordinated-failed-loser", "120"),
-      },
-      { spawnDelay: 50 },
-    ),
+    ensure({
+      file: registration,
+      version: "test",
+      command: fixture.command("coordinated-failed-loser", "300"),
+    }),
   )
   const info = await Bun.file(registration).json()
   fixture.track(info.pid)
@@ -352,16 +723,18 @@ test("reports a contender that fails to start", async () => {
 
 test("reports overlapping contender failures without recruiting replacements", async () => {
   await using fixture = await serviceFixture()
+  const started = Date.now()
   const pending = run(
-    ensure({ file: fixture.registration, version: "test", command: fixture.command("controlled") }, { spawnDelay: 50 }),
+    ensure({ file: fixture.registration, version: "test", command: fixture.command("controlled") }),
   ).catch((error: unknown) => error)
   const [first, second] = await fixture.waitForStarts(2)
   await fixture.release(first, "fail")
   // Let discovery observe the exit across two accelerated spawn windows before the survivor exits.
-  await Bun.sleep(150)
+  await Bun.sleep(450)
   await fixture.release(second, "fail")
   const error = await pending
 
+  expect(Date.now() - started).toBeLessThan(3_000)
   expect(error).toBeInstanceOf(Error)
   if (!(error instanceof Error)) throw error
   expect(error.message).toContain("Server process exited with code 23")
@@ -371,19 +744,15 @@ test("reports overlapping contender failures without recruiting replacements", a
 
 test("retains a contender failure until the deadline while its survivor stalls", async () => {
   await using fixture = await serviceFixture()
-  const deadline = 500
   const started = Date.now()
   const pending = run(
-    ensure(
-      { file: fixture.registration, version: "test", command: fixture.command("controlled") },
-      { spawnDelay: 50, promiseTimeout: deadline },
-    ),
+    ensure({ file: fixture.registration, version: "test", command: fixture.command("controlled") }),
   ).catch((error: unknown) => error)
   const [first, second] = await fixture.waitForStarts(2)
   await fixture.release(first, "fail")
   const error = await pending
 
-  expect(Date.now() - started).toBeGreaterThanOrEqual(deadline)
+  expect(Date.now() - started).toBeGreaterThanOrEqual(3_000)
   expect(error).toBeInstanceOf(Error)
   if (!(error instanceof Error)) throw error
   expect(error.message).toContain("Server process exited with code 23")
@@ -394,12 +763,10 @@ test("retains a contender failure until the deadline while its survivor stalls",
 
 test("accepts a surviving contender after a failure without recruiting replacements", async () => {
   await using fixture = await serviceFixture()
-  const pending = run(
-    ensure({ file: fixture.registration, version: "test", command: fixture.command("controlled") }, { spawnDelay: 50 }),
-  )
+  const pending = run(ensure({ file: fixture.registration, version: "test", command: fixture.command("controlled") }))
   const [first, second] = await fixture.waitForStarts(2)
   await fixture.release(first, "fail")
-  await Bun.sleep(150)
+  await Bun.sleep(450)
   await fixture.release(second, "ready")
   const endpoint = await pending
 
@@ -410,9 +777,7 @@ test("accepts a surviving contender after a failure without recruiting replaceme
 
 test("recovers when an unresponsive contender is evicted after a prior failure", async () => {
   await using fixture = await serviceFixture()
-  const pending = run(
-    ensure({ file: fixture.registration, version: "test", command: fixture.command("controlled") }, { spawnDelay: 50 }),
-  )
+  const pending = run(ensure({ file: fixture.registration, version: "test", command: fixture.command("controlled") }))
   const [first, second] = await fixture.waitForStarts(2)
   await fixture.release(second, "hang")
   await fixture.waitForFile()
@@ -462,14 +827,11 @@ test("reports a slow contender that eventually fails", async () => {
   const registration = fixture.registration
   await expect(
     run(
-      ensure(
-        {
-          file: registration,
-          version: "test",
-          command: fixture.command("delayed-failed", "150"),
-        },
-        { spawnDelay: 50 },
-      ),
+      ensure({
+        file: registration,
+        version: "test",
+        command: fixture.command("delayed-failed", "500"),
+      }),
     ),
   ).rejects.toThrow("Server process exited with code 1")
 })

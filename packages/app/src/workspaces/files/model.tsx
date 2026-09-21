@@ -231,7 +231,11 @@ export const { use: useFile, provider: FileProvider } = createSimpleContext({
         serverSDK.api.file.read(request, { signal }).then((data) => fileContentFromBytes(file, data))
 
       const url = streamedKinds.has(artifactKind(file))
-        ? fileStreamUrl(serverSDK.http, { path: request.path, directory: request.location.directory })
+        ? fileStreamUrl(
+            serverSDK.http,
+            { path: request.path, directory: request.location.directory },
+            serverSDK.admission,
+          )
         : undefined
 
       if (!url) return download()

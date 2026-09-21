@@ -128,7 +128,13 @@ export function createRoutes(
   serviceURLs: () => ReadonlyArray<string> = () => [],
   overrides: LayerNode.Replacements = [],
 ) {
-  return makeRoutes(options.password ? Option.some(options.password) : Option.none(), options, serviceURLs, overrides)
+  return makeRoutes(
+    options.password ? Option.some(options.password) : Option.none(),
+    options,
+    serviceURLs,
+    overrides,
+    false,
+  )
 }
 
 type InstanceNode = LayerNode.Provider<Instance.Service, never, typeof Node.tags.values.global>
@@ -148,6 +154,7 @@ export function createEmbeddedRoutes(
     options,
     () => [],
     instances ? [Instance.node.replace(instances), ...overrides] : overrides,
+    true,
   )
 }
 
@@ -157,6 +164,8 @@ function makeRoutes(
   serviceURLs: () => ReadonlyArray<string>,
   // Runtime-profile replacements (e.g. workerd) applied after the standard set, so later entries win.
   overrides: LayerNode.Replacements,
+  // Embedded hosts own admission; they must not claim a CLI TLS policy they never verified.
+  embedded: boolean,
 ) {
   const auth = ServerAuth.Config.configLayer({ password })
   // Code Mode `opencode://` fetches go straight to this router, set once the router below is built. They carry the
@@ -241,7 +250,11 @@ function makeRoutes(
             WellKnown.Service,
           )(context),
         ),
-        ServerInfo.layer(serviceURLs, Context.get(context, Global.Service).tmp, options.app),
+        (embedded ? ServerInfo.embeddedLayer : ServerInfo.layer)(
+          serviceURLs,
+          Context.get(context, Global.Service).tmp,
+          options.app,
+        ),
       )
       const api = HttpApiBuilder.layer(Api, { openapiPath: "/openapi.json" }).pipe(
         Layer.provide(handlers.pipe(Layer.provide(services), Layer.provide(Layer.succeed(CorsConfig, options)))),

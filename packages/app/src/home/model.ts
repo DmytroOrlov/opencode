@@ -110,6 +110,14 @@ export function createHomeController() {
     return key ? servers.visible.find((conn) => ServerConnection.key(conn) === key) : undefined
   })
 
+  // The titlebar observes the visible Home context without owning or persisting it; the Home machine stays
+  // the authority for which server is focused.
+  createEffect(() => {
+    const conn = focusedServer()
+    layout.home.setFocused(conn ? ServerConnection.key(conn) : undefined)
+  })
+  onCleanup(() => layout.home.setFocused(undefined))
+
   const focusedServerCtx = useServerCtx(focusedServer)
   const focusedSync = () => focusedServerCtx()?.sync
   // Home lists the server's projects this client has used.

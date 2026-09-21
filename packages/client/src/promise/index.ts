@@ -2,6 +2,15 @@ import type { OpenCode } from "./client.js"
 
 export * from "./generated/index.js"
 export { OpenCode } from "./client.js"
+export {
+  createManagedClientAdmission,
+  isManagedClientAuthorityRetiredError,
+  isManagedTlsPolicyError,
+  ManagedClientAuthorityRetiredError,
+  ManagedTlsPolicyError,
+  type ManagedClientAdmission,
+  type ServiceTlsCaMode,
+} from "../service.js"
 export { mediaHashFromUri, withMediaRefs, type MediaRequestOptions } from "./media.js"
 export type {
   AgentApi,

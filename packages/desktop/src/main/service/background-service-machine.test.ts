@@ -1,8 +1,16 @@
 import { describe, expect, test } from "bun:test"
-import { Deferred, Effect, Fiber } from "effect"
+import { ManagedTlsPolicyError } from "@opencode/client/service"
+import { Cause, Deferred, Effect, Exit, Fiber } from "effect"
 import { BackgroundServiceMachine } from "./background-service-machine"
+import { ensurePromise } from "./ensure-promise"
 
 const A = { url: "http://127.0.0.1:4100", password: "a" }
+
+const refusal = (required: "bundled" | "system", observed: "bundled" | "system" | "unknown") => ({
+  required,
+  observed,
+  error: new ManagedTlsPolicyError(required, observed),
+})
 
 const B = { url: "http://127.0.0.1:4200", password: "b" }
 
@@ -77,37 +85,19 @@ describe("background service connection", () => {
     expect(result.commands.at(-1)).toEqual([{ type: "resolve", replies: [r1], data: A }])
   })
 
-  test("a probed service is adopted at once and replaced by the one its verification settles on", () => {
+  test("the first checked acquisition publishes exactly once", () => {
     const r1 = reply()
 
-    const probed = replay([
+    const result = replay([
       { type: "connection.requested", reply: r1 },
-      { type: "probe.succeeded", attempt: 1, data: A },
+      { type: "connect.succeeded", attempt: 1, data: A },
     ])
 
-    expect(probed.commands.at(-1)).toEqual([
+    expect(result.commands.at(-1)).toEqual([
       { type: "publish", data: A },
       { type: "resolve", replies: [r1], data: A },
-      { type: "verify", attempt: 1 },
     ])
-
-    const replaced = replay([{ type: "verify.succeeded", attempt: 1, data: B }], probed.state)
-
-    expect(replaced.state).toEqual({ status: "ready", attempt: 1, data: B })
-    expect(replaced.commands).toEqual([[{ type: "publish", data: B }]])
-
-    const confirmed = replay([{ type: "verify.succeeded", attempt: 1, data: { ...A } }], probed.state)
-
-    expect(confirmed.state).toBe(probed.state)
-    expect(confirmed.commands).toEqual([[]])
-  })
-
-  test("a failed verification keeps the probed service", () => {
-    const probed = replay([{ type: "probe.succeeded", attempt: 1, data: A }]).state
-    const result = replay([{ type: "verify.failed", attempt: 1, error: new Error("handoff failed") }], probed)
-
-    expect(result.state).toBe(probed)
-    expect(result.commands).toEqual([[]])
+    expect(result.state).toEqual({ status: "ready", attempt: 1, data: A })
   })
 
   test("a failed initial connect is retried by the next window instead of replayed", () => {
@@ -197,16 +187,12 @@ describe("background service connection", () => {
 
   test("ignores results of an attempt a reconnect superseded", () => {
     const r1 = reply()
-    const probed = replay([{ type: "probe.succeeded", attempt: 1, data: A }]).state
-    const reconnecting = replay([{ type: "reconnect.requested", reply: r1 }], probed).state
+    const reconnecting = replay([{ type: "reconnect.requested", reply: r1 }], readyA).state
 
     const result = replay(
       [
-        { type: "verify.succeeded", attempt: 1, data: C },
-        { type: "verify.failed", attempt: 1, error: new Error("late") },
         { type: "connect.succeeded", attempt: 1, data: C },
         { type: "connect.failed", attempt: 1, error: new Error("late") },
-        { type: "probe.succeeded", attempt: 2, data: C },
       ],
       reconnecting,
     )
@@ -278,6 +264,101 @@ describe("background service connection", () => {
   })
 })
 
+describe("classified policy refusals", () => {
+  test("a refused reconnect revokes the accepted service and rejects waiters and joiners", () => {
+    const [reconnect, opened] = [reply(), reply()]
+    const denial = refusal("bundled", "system")
+
+    const result = replay(
+      [
+        { type: "reconnect.requested", reply: reconnect },
+        { type: "connection.requested", reply: opened },
+        { type: "connect.denied", attempt: 2, denial },
+      ],
+      readyA,
+    )
+
+    expect(result.state).toEqual({ status: "failed", attempt: 2, error: denial.error, last: undefined })
+    expect(result.commands.at(-1)).toEqual([
+      { type: "deny", denial: { required: "bundled", observed: "system", error: denial.error } },
+      { type: "reject", replies: [reconnect, opened], error: denial.error },
+    ])
+  })
+
+  test("a generic failure after a denial cannot restore the retired service", () => {
+    const [retry, again] = [reply(), reply()]
+    const denial = refusal("bundled", "system")
+    const denied = replay([{ type: "connect.denied", attempt: 1, denial }]).state
+    const error = new Error("port in use")
+
+    const retried = replay(
+      [
+        { type: "connection.requested", reply: retry },
+        { type: "connect.failed", attempt: 2, error },
+      ],
+      denied,
+    )
+
+    const later = replay([{ type: "connection.requested", reply: again }], retried.state)
+
+    expect(retried.state).toEqual({ status: "failed", attempt: 2, error, last: undefined })
+    expect(retried.commands.at(-1)).toEqual([{ type: "reject", replies: [retry], error }])
+    expect(later.state).toEqual({ status: "connecting", attempt: 3, waiters: [again] })
+    expect(later.commands).toEqual([[{ type: "connect", attempt: 3, mode: "initial" }]])
+  })
+
+  test("a fresh same-address acquisition after denial publishes a new generation", () => {
+    const denial = refusal("bundled", "system")
+    const denied = replay([{ type: "connect.denied", attempt: 1, denial }]).state
+    const [r1] = [reply()]
+
+    const result = replay(
+      [
+        { type: "connection.requested", reply: r1 },
+        { type: "connect.succeeded", attempt: 2, data: { ...A } },
+      ],
+      denied,
+    )
+
+    expect(result.commands.at(-1)).toEqual([
+      { type: "publish", data: { ...A } },
+      { type: "resolve", replies: [r1], data: { ...A } },
+    ])
+    expect(result.state).toEqual({ status: "ready", attempt: 2, data: { ...A } })
+  })
+
+  test("a classified ensure rejection is never retried as a version fallback", async () => {
+    const denial = new ManagedTlsPolicyError("bundled", "system")
+
+    const result = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const denied: string[] = []
+          let published = 0
+
+          const machine = yield* BackgroundServiceMachine.make({
+            ensure: () => ensurePromise(() => Promise.reject(denial)),
+            publish: () => {
+              published++
+            },
+            deny: (input) => denied.push(`${input.required}:${input.observed}`),
+          })
+
+          const exit = yield* machine.connection.pipe(Effect.exit)
+          const failure = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined
+
+          return { exit, denied, published, failure }
+        }),
+      ),
+    )
+
+    expect(Exit.isFailure(result.exit)).toBe(true)
+    expect(result.denied).toEqual(["bundled:system"])
+    expect(result.published).toBe(0)
+    expect(result.failure).toBe(denial)
+  })
+})
+
 describe("background service driver", () => {
   test("callers wait for the initial connect", async () => {
     const result = await Effect.runPromise(
@@ -286,7 +367,6 @@ describe("background service driver", () => {
           const gate = yield* Deferred.make<void>()
 
           const machine = yield* BackgroundServiceMachine.make({
-            probe: Effect.succeed(undefined),
             ensure: () => Deferred.await(gate).pipe(Effect.as(A)),
             publish: () => undefined,
           })
@@ -312,7 +392,6 @@ describe("background service driver", () => {
           const attempts: string[] = []
 
           const machine = yield* BackgroundServiceMachine.make({
-            probe: Effect.succeed(undefined),
             ensure: (mode) =>
               Effect.suspend(() => {
                 attempts.push(mode)
@@ -345,7 +424,6 @@ describe("background service driver", () => {
           const published: string[] = []
 
           const machine = yield* BackgroundServiceMachine.make({
-            probe: Effect.succeed(undefined),
             ensure: (mode) =>
               Effect.suspend(() => {
                 attempts.push(mode)
@@ -374,35 +452,5 @@ describe("background service driver", () => {
       attempts: ["initial", "reconnect"],
       published: [A.url, B.url],
     })
-  })
-
-  test("adopts a probed service and moves to the one its verification starts", async () => {
-    const result = await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const gate = yield* Deferred.make<void>()
-          const verified = yield* Deferred.make<void>()
-          const published: string[] = []
-
-          const machine = yield* BackgroundServiceMachine.make({
-            probe: Effect.succeed(A),
-            ensure: () => Deferred.await(gate).pipe(Effect.as(B)),
-            publish: (data) => {
-              published.push(data.url)
-
-              if (data.url === B.url) Deferred.doneUnsafe(verified, Effect.void)
-            },
-          })
-
-          const first = yield* machine.connection
-          yield* Deferred.succeed(gate, undefined)
-          yield* Deferred.await(verified)
-
-          return { first, next: yield* machine.connection, published }
-        }),
-      ),
-    )
-
-    expect(result).toEqual({ first: A, next: B, published: [A.url, B.url] })
   })
 })

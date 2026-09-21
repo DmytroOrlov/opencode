@@ -4,7 +4,19 @@ import { contenderPool, spawnServiceContender } from "../service-contender.js"
 import { defaultEnsureTiming, ensureTiming, type EnsureTiming } from "../service-timing.js"
 import { matchesVersion } from "../service-version.js"
 import { PtyHandoff } from "../pty-handoff.js"
-import { decide, fallback, headers, probeResult, same } from "../service-probe.js"
+import {
+  decide,
+  fallback,
+  headers,
+  interpretCompletedProbe,
+  ownerAbsent,
+  policyRefusal,
+  probeResult,
+  same,
+  sameObservedRegistration,
+  sameOwner,
+  type LocalService,
+} from "../service-probe.js"
 
 export * from "../service.js"
 export { headers }
@@ -23,23 +35,86 @@ export type Info = typeof Info.Type
 // Never spawns; escalation to ensure() is the caller's policy.
 /** Discover a healthy, compatible local service without starting one. */
 export const discover = Effect.fn("service.discover")(function* (options: DiscoverOptions = {}) {
-  const found = (yield* registered(options.file)).service
-  if (found?.state !== "ready") return undefined
-  if (!found.compatible) return undefined
-  if (!matchesVersion(found.version, options)) return undefined
-  return found.endpoint
+  // A probe awaits the network. If the registration changes while it is pending, the answer belongs to
+  // a superseded owner and cannot grant authority or decide the replacement's policy.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const registration = yield* registered(options.file, undefined, options.requiredTlsCaMode)
+    if (registration.info === undefined) return undefined
+    const current = yield* read(options.file)
+    if (current === undefined) return undefined
+    const interpreted = interpretCompletedProbe(registration, current, options.requiredTlsCaMode)
+    if (interpreted._tag === "stale") continue
+    if (interpreted._tag === "refused") return yield* Effect.fail(interpreted.error)
+    const found = interpreted.registration.service
+    if (found?.state !== "ready") return undefined
+    if (!found.compatible) return undefined
+    if (!matchesVersion(found.version, options)) return undefined
+    return found.endpoint
+  }
+  if (options.requiredTlsCaMode !== undefined)
+    return yield* Effect.fail(new Error("Could not establish a stable authenticated background service registration"))
+  return undefined
 })
 
 /** Recognize an authenticated compatible service bound to an expected URL, including while it starts or fails. */
 export const incumbent = Effect.fn("service.incumbent")(function* (
   options: DiscoverOptions & { readonly url: string },
 ) {
-  const info = yield* read(options.file)
-  if (info === undefined) return undefined
-  const found = (yield* Effect.promise(() => probeResult({ ...info, url: options.url }))).service
-  if (!found?.compatible) return undefined
-  if (!matchesVersion(found.version, options)) return undefined
-  return { endpoint: found.endpoint, state: found.state }
+  // A probe awaits the network. The checked registration must still name the same authenticated
+  // owner before its endpoint can be returned, including the expected-address bind race.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const info = yield* read(options.file)
+    if (info === undefined) return undefined
+
+    // A registered owner is evaluated at the address it advertises. The expected-address
+    // probe below still decides eligibility, but it cannot supply policy evidence for a
+    // different responder.
+    let found: LocalService | undefined
+    if (info.url === options.url) {
+      // The required-policy path treats confirmed owner absence as genuine absence; policy-neutral
+      // incumbent discovery keeps its accepted HTTP probe semantics.
+      if (options.requiredTlsCaMode !== undefined && ownerAbsent(info.pid)) return undefined
+      const result = yield* Effect.promise(() => probeResult(info, undefined, options.requiredTlsCaMode))
+      found = result.service
+      const current = yield* read(options.file)
+      if (current === undefined) return undefined
+      if (!sameOwner(current, info)) continue
+      const refused = policyRefusal(result, options.requiredTlsCaMode)
+      if (refused !== undefined) return yield* Effect.fail(refused)
+    } else {
+      if (options.requiredTlsCaMode !== undefined && !ownerAbsent(info.pid)) {
+        const owner = yield* Effect.promise(() => probeResult(info, undefined, options.requiredTlsCaMode))
+        const current = yield* read(options.file)
+        if (current === undefined) return undefined
+        if (!sameOwner(current, info)) continue
+        const refused = policyRefusal(owner, options.requiredTlsCaMode)
+        if (refused !== undefined) return yield* Effect.fail(refused)
+        // A live owner that did not answer may still be the one that registered at the expected address
+        // during a bind race. A wrong responder is rejected by the expected probe's registration identity
+        // checks, and an actual owner refusal above is terminal before this point.
+      }
+      const expected = yield* Effect.promise(() =>
+        probeResult({ ...info, url: options.url }, undefined, options.requiredTlsCaMode),
+      )
+      found = expected.service
+      const current = yield* read(options.file)
+      if (current === undefined) return undefined
+      if (!sameOwner(current, info)) continue
+      // Only a response that satisfies the registered owner's identity checks can carry
+      // policy authority. An unrelated occupied address remains ineligible, not refused.
+      if (expected.service?.compatible) {
+        const refused = policyRefusal(expected, options.requiredTlsCaMode)
+        if (refused !== undefined) return yield* Effect.fail(refused)
+      }
+    }
+
+    if (!found?.compatible) return undefined
+    if (!matchesVersion(found.version, options)) return undefined
+    return { endpoint: found.endpoint, state: found.state }
+  }
+  if (options.requiredTlsCaMode !== undefined)
+    return yield* Effect.fail(new Error("Could not establish a stable authenticated background service registration"))
+  return undefined
 })
 
 // Idempotent ensure-running: reuses a healthy compatible server, replaces a
@@ -57,34 +132,71 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
       announced = true
       options.onStart?.(reason, previousVersion)
     })
-  const spawnContender = Effect.gen(function* () {
-    const [command, ...args] = options.command ?? ["opencode", "serve", "--service"]
-    if (command === undefined) return yield* Effect.fail(new Error("Missing service command"))
-    const env = yield* Effect.tryPromise(() => PtyHandoff.environment(options.file ?? fallback(), options.env))
-    return yield* Effect.try({
-      try: () => {
-        return spawnServiceContender(command, args, env)
-      },
-      catch: (cause) => new Error("Failed to start server", { cause }),
+  const spawnContender = (expected: Info | undefined) =>
+    Effect.gen(function* () {
+      const [command, ...args] = options.command ?? ["opencode", "serve", "--service"]
+      if (command === undefined) return yield* Effect.fail(new Error("Missing service command"))
+      const env = yield* Effect.tryPromise(() => PtyHandoff.environment(options.file ?? fallback(), options.env))
+      // Preparation awaits file work. Only the registration observed before it may authorize a
+      // spawn; a successor's absence or owner cannot inherit the old recruitment decision.
+      const current = yield* read(options.file)
+      if (!sameObservedRegistration(current, expected)) {
+        timeouts = undefined
+        return undefined
+      }
+      return yield* Effect.try({
+        try: () => {
+          return spawnServiceContender(command, args, env)
+        },
+        catch: (cause) => new Error("Failed to start server", { cause }),
+      })
     })
+  // Automatic replacement acts only on the owner whose authenticated answer produced the
+  // decision. A changed registration is left for the next observation instead of receiving
+  // the old owner's version policy or terminal side effects.
+  const replace = Effect.fnUntraced(function* (service: LocalService, pty: "handoff" | "clear") {
+    const current = yield* read(options.file)
+    if (current === undefined || !sameOwner(current, service.info)) return false
+    yield* announce("version-mismatch", service.version)
+    if (service.state !== "ready")
+      yield* Effect.logWarning("Background service is not ready; replacement cannot preserve persistent terminals")
+    return yield* stopOwned(options.file ?? fallback(), service.info, pty, timing, true).pipe(
+      Effect.catch(() => Effect.succeed(false)),
+    )
+  })
+  const recover = Effect.fnUntraced(function* (info: Info) {
+    const current = yield* read(options.file)
+    if (current === undefined || !sameOwner(current, info)) return false
+    yield* Effect.tryPromise(() => PtyHandoff.clear(options.file ?? fallback()))
+    return yield* terminate(info, options, timing, true)
   })
   const found = yield* Effect.gen(function* () {
-    const registration = yield* registered(options.file, timing.requestTimeout)
+    const registration = yield* registered(options.file, timing.requestTimeout, options.requiredTlsCaMode)
     const info = registration.info
     const service = registration.service
+    // The probe awaited the network. A changed registration or credential means this observation
+    // belongs to a superseded owner and cannot drive policy, recruitment, timeout recovery or handoff.
+    const current = yield* read(options.file)
+    const interpreted = interpretCompletedProbe(registration, current, options.requiredTlsCaMode)
+    if (interpreted._tag === "stale") {
+      timeouts = undefined
+      return Option.none()
+    }
+    if (interpreted._tag === "refused") return yield* Effect.fail(interpreted.error)
     if (registration.timedOut && info !== undefined) {
       timeouts = {
         info,
-        count: timeouts !== undefined && same(timeouts.info, info) ? timeouts.count + 1 : 1,
+        count: timeouts !== undefined && sameOwner(timeouts.info, info) ? timeouts.count + 1 : 1,
       }
       if (timeouts.count >= 3) {
         yield* announce("missing")
         yield* Effect.logWarning("Background service is unresponsive; recovery cannot preserve persistent terminals")
-        yield* Effect.tryPromise(() => PtyHandoff.clear(options.file ?? fallback()))
-        yield* terminate(info, options, timing)
+        const recovered = yield* recover(info).pipe(Effect.catch(() => Effect.succeed(false)))
+        timeouts = undefined
+        // A failed or superseded recovery cannot authorize recruitment from the old observation.
+        if (!recovered) return Option.none()
         pool.evict(info.pid)
         pool.recruitNow()
-        timeouts = undefined
       }
     } else timeouts = undefined
     if (service !== undefined) {
@@ -93,14 +205,13 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
       if (decision._tag === "fail") return yield* Effect.fail(decision.error)
       if (decision._tag === "reuse") {
         yield* Effect.tryPromise(() => PtyHandoff.complete(options.file ?? fallback(), service.info))
-        return Option.some(service)
+        // The handoff awaited file work; only the same authenticated owner may now receive authority.
+        const current = yield* read(options.file)
+        if (current !== undefined && sameOwner(current, service.info)) return Option.some(service)
+        return Option.none()
       }
       if (decision._tag === "replace") {
-        yield* announce("version-mismatch", service.version)
-        if (service.state !== "ready")
-          yield* Effect.logWarning("Background service is not ready; replacement cannot preserve persistent terminals")
-        yield* stop({ file: options.file, pty: decision.pty }).pipe(Effect.ignore)
-        pool.evict(service.info.pid)
+        if (yield* replace(service, decision.pty)) pool.evict(service.info.pid)
       }
       return Option.none()
     }
@@ -109,7 +220,8 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
     if (failed !== undefined) return yield* Effect.fail(failed)
     if (pool.shouldRecruit(info !== undefined)) {
       yield* announce("missing")
-      pool.add(yield* spawnContender)
+      const contender = yield* spawnContender(info)
+      if (contender !== undefined) pool.add(contender)
     }
     return Option.none()
   }).pipe(
@@ -126,16 +238,63 @@ export const ensure = Effect.fn("service.ensure")(function* (options: EnsureOpti
   return found.value.endpoint
 })
 
+const stopOwned = Effect.fnUntraced(function* (
+  file: string,
+  info: Info | undefined,
+  pty: StopOptions["pty"],
+  timing: EnsureTiming,
+  ownerQualified = false,
+) {
+  // Terminal handoff is best-effort; it must never keep the old service running.
+  yield* Effect.tryPromise(() =>
+    pty === "handoff" && info !== undefined
+      ? PtyHandoff.prepare(file, info, defaultEnsureTiming.requestTimeout)
+      : PtyHandoff.clear(file),
+  ).pipe(Effect.catch((cause) => Effect.logWarning("Failed to prepare persistent terminals for replacement", cause)))
+  if (ownerQualified && info !== undefined) {
+    const current = yield* read(file)
+    if (current === undefined || !sameOwner(current, info)) return false
+  }
+  if (info === undefined) return true
+  return yield* terminate(info, { file }, timing, ownerQualified)
+})
+
 /** Stop the registered local service. */
 export const stop = Effect.fn("service.stop")(function* (options: StopOptions = {}) {
   const info = yield* read(options.file)
-  // Terminal handoff is best-effort; it must never keep the old service running.
-  yield* Effect.tryPromise(() =>
-    options.pty === "handoff" && info !== undefined
-      ? PtyHandoff.prepare(options.file ?? fallback(), info, defaultEnsureTiming.requestTimeout)
-      : PtyHandoff.clear(options.file ?? fallback()),
-  ).pipe(Effect.catch((cause) => Effect.logWarning("Failed to prepare persistent terminals for replacement", cause)))
-  if (info !== undefined) yield* terminate(info, options, ensureTiming(options))
+  yield* stopOwned(options.file ?? fallback(), info, options.pty, ensureTiming(options))
+})
+
+const unresolvedStop = () =>
+  new Error(
+    "Could not verify the registered background service before stopping it. Run opencode service status to inspect it and retry.",
+  )
+
+/**
+ * Stop the current registered owner only after checking an optional TLS requirement.
+ * The checked registration is re-read immediately before the identity-bound stop, and a
+ * registration that changes twice is left running rather than stopped without evidence.
+ */
+export const stopChecked = Effect.fn("service.stopChecked")(function* (options: StopOptions & DiscoverOptions = {}) {
+  if (options.requiredTlsCaMode === undefined) return yield* stop(options)
+  const timing = ensureTiming(options)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const info = yield* read(options.file)
+    if (info === undefined) {
+      yield* stopOwned(options.file ?? fallback(), undefined, options.pty, timing)
+      return
+    }
+    const result = yield* Effect.promise(() => probeResult(info, undefined, options.requiredTlsCaMode))
+    const refused = policyRefusal(result, options.requiredTlsCaMode)
+    if (refused !== undefined) return yield* Effect.fail(refused)
+    if (result.tlsCaMode !== options.requiredTlsCaMode) return yield* Effect.fail(unresolvedStop())
+    const current = yield* read(options.file)
+    if (current === undefined || !sameOwner(current, info)) continue
+    if (!(yield* stopOwned(options.file ?? fallback(), info, options.pty, timing, true)))
+      return yield* Effect.fail(unresolvedStop())
+    return
+  }
+  return yield* Effect.fail(unresolvedStop())
 })
 
 /** Schema for the local service registration file. */
@@ -157,10 +316,19 @@ const read = Effect.fnUntraced(function* (file?: string) {
   return yield* decode(text.value).pipe(Effect.option, Effect.map(Option.getOrUndefined))
 })
 
-const registered = Effect.fnUntraced(function* (file?: string, timeout?: number) {
+const registered = Effect.fnUntraced(function* (
+  file?: string,
+  timeout?: number,
+  requiredTlsCaMode?: DiscoverOptions["requiredTlsCaMode"],
+) {
   const info = yield* read(file)
-  if (info === undefined) return { info: undefined, service: undefined, timedOut: false }
-  return { info, ...(yield* Effect.promise(() => probeResult(info, timeout))) }
+  if (info === undefined) return { info: undefined, service: undefined, timedOut: false, observed: false }
+  // A registration whose owner process is gone is genuine absence for required-policy work, even if
+  // its port was reused by an unrelated responder. Policy-neutral discovery keeps its accepted probe
+  // semantics, including the responder that answers there.
+  if (requiredTlsCaMode !== undefined && ownerAbsent(info.pid))
+    return { info, service: undefined, timedOut: false, observed: false }
+  return { info, ...(yield* Effect.promise(() => probeResult(info, timeout, requiredTlsCaMode))) }
 })
 
 // 50ms cadence bounded at ~5s, shared by stop escalation and each ensure
@@ -179,9 +347,15 @@ const stopped = Effect.fnUntraced(function* (pid: number) {
   return yield* Effect.fail(new Error(`Server process ${pid} is still running`))
 })
 
-const terminate = Effect.fnUntraced(function* (info: Info, options: { readonly file?: string }, timing: EnsureTiming) {
+const terminate = Effect.fnUntraced(function* (
+  info: Info,
+  options: { readonly file?: string },
+  timing: EnsureTiming,
+  ownerQualified = false,
+) {
+  const matches = ownerQualified ? sameOwner : same
   const current = yield* read(options.file)
-  if (current === undefined || !same(current, info)) return
+  if (current === undefined || !matches(current, info)) return false
   yield* signal(info.pid, "SIGTERM")
   const done = yield* stopped(info.pid).pipe(Effect.retry(poll(timing)), Effect.option)
   // The registration can disappear or change hands before this process exits. Only the PID we
@@ -191,10 +365,12 @@ const terminate = Effect.fnUntraced(function* (info: Info, options: { readonly f
     yield* stopped(info.pid).pipe(Effect.retry(poll(timing)))
   }
   const latest = yield* read(options.file)
-  if (latest === undefined || !same(latest, info)) return
+  // Termination succeeded even if another owner now owns the registration.
+  if (latest === undefined || !matches(latest, info)) return true
   const fs = yield* FileSystem.FileSystem
   yield* fs.remove(options.file ?? fallback()).pipe(Effect.ignore)
+  return true
 })
 
 /** Effect-based local service lifecycle operations. */
-export const Service = { discover, incumbent, ensure, stop, headers, Info }
+export const Service = { discover, incumbent, ensure, stop, stopChecked, headers, Info }

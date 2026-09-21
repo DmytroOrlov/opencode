@@ -80,23 +80,23 @@ export function DesktopApp(props: { api: ElectronAPI; version: string }) {
     // The shell only unmounts before the window when the error boundary above it catches an error.
     onCleanup(() => startup.dispatch({ type: "boundary.tripped" }))
 
-    const activeSidecar = createMemo(
-      () => {
-        const data = selectSidecar(startup.state())
-
-        return data ? sidecarHttp(data) : undefined
-      },
-      undefined,
-      { equals: (a, b) => a?.url === b?.url },
-    )
+    const activeSidecar = createMemo(() => selectSidecar(startup.state()), undefined, {
+      equals: (a, b) =>
+        a?.url === b?.url &&
+        a?.admission.generation === b?.admission.generation &&
+        a?.admission.status === b?.admission.status,
+    })
 
     // One connection for the window's lifetime: the server SDK follows its `http` to a new origin in place.
     const sidecarServer: ServerConnection.Sidecar = {
       type: "sidecar",
       variant: "base",
       get http() {
-        return activeSidecar() ?? offline
+        const data = activeSidecar()
+
+        return data ? sidecarHttp(data) : offline
       },
+      admission: () => activeSidecar()?.admission,
       reconnect: createSidecarResolver({
         api: props.api,
         current: () => selectSidecar(startup.state()),

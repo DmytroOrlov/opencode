@@ -44,7 +44,7 @@ if (mode === "delayed" || mode === "delayed-failed" || mode === "coordinated" ||
 
 let requests = 0
 let version = "test"
-if (mode === "old" || mode === "handoff") version = "old"
+if (mode === "old" || mode === "handoff" || mode === "old-system" || mode === "old-system-race") version = "old"
 if (mode === "incompatible") version = "1.9.0"
 if (mode === "compatible" || mode === "delayed-compatible") version = "2.1.0-next.1"
 const id = crypto.randomUUID()
@@ -54,10 +54,38 @@ const handoff = {
   ticket: crypto.randomUUID(),
   expiresAt: Date.now() + 30_000,
 }
+if (mode === "registered-only") {
+  // A live process whose registration names a different, non-listening address. Used for the
+  // incumbent bind-race lane: the actual responder is controlled by the test at the expected address.
+  if (delay === undefined) throw new Error("registered-only requires a URL")
+  await writeFile(
+    registration + ".tmp",
+    JSON.stringify({ id, version, url: delay, pid: process.pid, password: "private" }),
+    { mode: 0o600 },
+  )
+  await rename(registration + ".tmp", registration)
+  await new Promise(() => {})
+}
 const server = Bun.serve({
   port: 0,
   async fetch(request): Promise<Response> {
     const pathname = new URL(request.url).pathname
+    if (pathname === "/api/info-redirect-target") {
+      await appendFile(registration + ".redirect-target-requests", process.pid + "\n")
+      return Response.json({ version, pid: process.pid })
+    }
+    if (
+      (mode === "old-system" ||
+        mode === "old-system-race" ||
+        mode === "test-system" ||
+        mode === "tls-system" ||
+        mode === "tls-bundled") &&
+      pathname.startsWith("/api/experimental/persistent-pty/")
+    ) {
+      await appendFile(registration + ".pty-requests", `${process.pid} ${pathname}\n`)
+      if (pathname.endsWith("/shutdown")) return Response.json({})
+      if (pathname.endsWith("/handoff")) return Response.json({ handoff: null })
+    }
     if (mode === "protocol" && pathname === "/api/experimental/persistent-pty/handoff") {
       await writeFile(registration + ".handoff-request", "")
       return Response.json({ handoff: null })
@@ -71,8 +99,74 @@ const server = Bun.serve({
     if (pathname === "/api/experimental/persistent-pty/handoff" && mode === "handoff-broken")
       return new Response(null, { status: 500 })
     if (pathname !== "/api/info") return new Response(null, { status: 404 })
+    await appendFile(registration + ".policy-requests", process.pid + "\n")
     if (mode === "protocol" && (await Bun.file(registration + ".missing-health").exists()))
       return new Response(null, { status: 404 })
+    if (mode.startsWith("tls-") || mode === "old-system" || mode === "old-system-race" || mode === "test-system") {
+      // Positive policy lanes prove the registered credential reaches the owner. The
+      // unauthenticated lane is the explicit missing-credentials negative case.
+      const authorization = request.headers.get("authorization")
+      if (
+        mode !== "tls-no-auth" &&
+        authorization !== "Basic " + btoa("opencode:private") &&
+        !(
+          (mode === "tls-system-race" || mode === "tls-system-race-pid") &&
+          authorization === "Basic " + btoa("opencode:rotated")
+        )
+      )
+        return new Response(null, { status: 401 })
+      if (mode === "tls-redirect-system")
+        return new Response(null, { status: 302, headers: { location: "/api/info-redirect-target" } })
+      if (mode === "tls-unauthorized-system") return new Response(null, { status: 401 })
+      if (mode === "tls-forbidden-system") return new Response(null, { status: 403 })
+      if (mode === "tls-malformed-system")
+        return new Response("{", { status: 200, headers: { "content-type": "application/json" } })
+      if (mode === "tls-body-fail-system")
+        return new Response("[", { status: 200, headers: { "content-type": "application/json" } })
+      if (mode === "tls-body-hang-system")
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode("{"))
+            },
+          }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        )
+      const tlsCaMode =
+        mode === "tls-bundled"
+          ? "bundled"
+          : mode === "tls-missing-system" || mode === "tls-unsupported-system"
+            ? undefined
+            : "system"
+      const body = {
+        version: mode === "tls-wrong-version-system" ? "other" : version,
+        pid: mode === "tls-wrong-pid-system" ? process.pid + 1 : process.pid,
+        urls: [server.url.toString()],
+        paths: { tmp: "/tmp/opencode" },
+        ...(tlsCaMode === undefined ? {} : { tlsCaMode }),
+        ...(mode === "tls-unsupported-system" ? { tlsCaMode: "openssl" } : {}),
+      }
+      if (mode === "old-system-race" || mode === "tls-system-race") {
+        await writeFile(registration + ".probe-responded", "")
+        while (!(await Bun.file(registration + ".probe-release").exists())) await Bun.sleep(5)
+      }
+      if (mode === "tls-system-race-pid") {
+        await writeFile(registration + `.probe-responded-${process.pid}`, "")
+        while (!(await Bun.file(registration + `.probe-release-${process.pid}`).exists())) await Bun.sleep(5)
+      }
+      const status =
+        mode === "tls-starting-system"
+          ? 503
+          : mode === "tls-failed-system"
+            ? 500
+            : mode === "tls-unsupported-status-system"
+              ? 418
+              : 200
+      return Response.json(body, { status })
+    }
     requests += 1
     if (mode === "starting") await writeFile(registration + ".status-request", "")
     if (mode === "hanging" || controlled === "hang") {
@@ -86,12 +180,24 @@ const server = Bun.serve({
     }
     if (mode === "starting" && !(await Bun.file(registration + ".release").exists()))
       return Response.json(
-        { version, pid: process.pid, urls: [server.url.toString()], paths: { tmp: "/tmp/opencode" } },
+        {
+          version,
+          pid: process.pid,
+          urls: [server.url.toString()],
+          paths: { tmp: "/tmp/opencode" },
+          tlsCaMode: "bundled",
+        },
         { status: 503 },
       )
     if (mode === "failed-owner")
       return Response.json(
-        { version, pid: process.pid, urls: [server.url.toString()], paths: { tmp: "/tmp/opencode" } },
+        {
+          version,
+          pid: process.pid,
+          urls: [server.url.toString()],
+          paths: { tmp: "/tmp/opencode" },
+          tlsCaMode: "bundled",
+        },
         { status: 500 },
       )
     return Response.json({
@@ -99,6 +205,7 @@ const server = Bun.serve({
       pid: process.pid,
       urls: [server.url.toString()],
       paths: { tmp: "/tmp/opencode" },
+      tlsCaMode: "bundled",
     })
   },
 })
@@ -116,7 +223,7 @@ await writeFile(
     version,
     url: server.url.toString(),
     pid: process.pid,
-    password: "private",
+    password: mode === "tls-no-auth" ? undefined : "private",
   }),
   { mode: 0o600 },
 )

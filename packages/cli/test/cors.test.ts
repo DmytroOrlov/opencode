@@ -1,5 +1,6 @@
 import { NodeServices } from "@effect/platform-node"
 import { Global } from "@opencode/util/global"
+import { verifyTlsCaMode } from "@opencode/util/tls-ca"
 import { expect, test } from "bun:test"
 import { Effect, Exit, FileSystem } from "effect"
 import { Command } from "effect/cli"
@@ -10,6 +11,7 @@ import { it } from "../../core/test/lib/effect"
 
 it.live("service CORS config persists multiple origins and preserves other settings on set and unset", () =>
   Effect.gen(function* () {
+    verifyTlsCaMode("bundled")
     const fs = yield* FileSystem.FileSystem
     const root = yield* fs.makeTempDirectoryScoped({ prefix: "opencode-cors-" })
     const config = path.join(root, "config")

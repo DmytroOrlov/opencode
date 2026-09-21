@@ -24,6 +24,12 @@ const requestHeadersTimeoutMs = 60_000
 // kills the script midway and leaves a registered but half-initialised worktree behind.
 const setupRequestHeadersTimeoutMs = 10 * 60_000
 
+/** The bounded epoch of the SDK generation that originated a request, checked at actual dispatch. */
+export type RequestQueueAdmission = {
+  /** The permanent denial for this epoch, if it has been retired. */
+  denial: () => Error | undefined
+}
+
 export function createRequestQueue(input: {
   fetch: typeof globalThis.fetch
   /** The server URL's path, such as `/opencode`, when the server sits under a prefix. */
@@ -105,58 +111,75 @@ export function createRequestQueue(input: {
       })
     })
 
-  const fetch: typeof globalThis.fetch = Object.assign(
-    async (resource: RequestInfo | URL, init?: RequestInit) => {
-      const request = new Request(resource, init)
-      const kind = classifyRequest(request.method, new URL(request.url), input.prefix?.())
+  const create = (admission?: RequestQueueAdmission): typeof globalThis.fetch =>
+    Object.assign(
+      async (resource: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(resource, init)
+        const kind = classifyRequest(request.method, new URL(request.url), input.prefix?.())
+        const refused = () => admission?.denial()
 
-      if (kind.bypass) return base(request)
+        if (kind.bypass) {
+          const denial = refused()
 
-      if (request.signal.aborted || queue.status === "disposed") throw reason(request.signal)
+          if (denial) throw denial
 
-      const id = queue.nextId
-      dispatch({
-        type: "request.arrived",
-        method: request.method,
-        url: request.url,
-        slow: kind.slow,
-        priority: kind.priority,
-        now: now(),
-      })
+          return base(request)
+        }
 
-      // A free slot must start fetch before the caller's synchronous UI work.
-      // Awaiting an already-resolved promise postpones that dispatch until after it.
-      if (!isRequestInflight(queue, id)) await waitForSlot(id, request.signal)
+        if (request.signal.aborted || queue.status === "disposed") throw reason(request.signal)
 
-      // Aborted or disposed between the grant and this continuation.
-      if (request.signal.aborted || selectQueueDisposed(queue)) {
-        dispatch({ type: "request.aborted", id, now: now() })
-        throw reason(request.signal)
-      }
+        const id = queue.nextId
+        dispatch({
+          type: "request.arrived",
+          method: request.method,
+          url: request.url,
+          slow: kind.slow,
+          priority: kind.priority,
+          now: now(),
+        })
 
-      const controller = new AbortController()
-      controllers.set(id, controller)
-      const abort = () => controller.abort(request.signal.reason)
-      request.signal.addEventListener("abort", abort, { once: true })
+        // A free slot must start fetch before the caller's synchronous UI work.
+        // Awaiting an already-resolved promise postpones that dispatch until after it.
+        if (!isRequestInflight(queue, id)) await waitForSlot(id, request.signal)
 
-      const timer = setTimeout(
-        () => controller.abort(new DOMException("Timed out waiting for the server to respond", "TimeoutError")),
-        kind.setup ? setupHeadersTimeoutMs : headersTimeoutMs,
-      )
+        // Aborted, disposed, or retired between the grant and this continuation.
+        if (request.signal.aborted || selectQueueDisposed(queue)) {
+          dispatch({ type: "request.aborted", id, now: now() })
+          throw reason(request.signal)
+        }
 
-      return base(new Request(request, { signal: controller.signal })).finally(() => {
-        clearTimeout(timer)
-        request.signal.removeEventListener("abort", abort)
-        controllers.delete(id)
-        dispatch({ type: "request.settled", id, now: now() })
-      })
-    },
-    // Bun's fetch type carries preconnect; the browser never calls it.
-    { preconnect: () => {} },
-  )
+        const denial = refused()
+
+        if (denial) {
+          dispatch({ type: "request.aborted", id, now: now() })
+          throw denial
+        }
+
+        const controller = new AbortController()
+        controllers.set(id, controller)
+        const abort = () => controller.abort(request.signal.reason)
+        request.signal.addEventListener("abort", abort, { once: true })
+
+        const timer = setTimeout(
+          () => controller.abort(new DOMException("Timed out waiting for the server to respond", "TimeoutError")),
+          kind.setup ? setupHeadersTimeoutMs : headersTimeoutMs,
+        )
+
+        return base(new Request(request, { signal: controller.signal })).finally(() => {
+          clearTimeout(timer)
+          request.signal.removeEventListener("abort", abort)
+          controllers.delete(id)
+          dispatch({ type: "request.settled", id, now: now() })
+        })
+      },
+      // Bun's fetch type carries preconnect; the browser never calls it.
+      { preconnect: () => {} },
+    )
 
   return {
-    fetch,
+    fetch: create(),
+    /** A fetch whose requests carry this exact epoch to actual dispatch; recovery cannot reactivate them. */
+    fetchFor: create,
     inflight: () => selectInflightCount(queue),
     queued: () => selectQueuedCount(queue),
     /** Cancels every queued and in-flight request; later requests reject at once. */

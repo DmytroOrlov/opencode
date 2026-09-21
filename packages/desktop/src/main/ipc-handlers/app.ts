@@ -25,8 +25,8 @@ export const appHandlers = AppRpcs.toLayer(
     const logging = yield* DesktopLogging.Service
 
     return AppRpcs.of({
-      AppAwaitInitialization: () => background.connection.pipe(Effect.map(SidecarCredentials.ready)),
-      AppReconnectService: () => background.reconnect.pipe(Effect.map(SidecarCredentials.ready)),
+      AppAwaitInitialization: () => background.connection.pipe(Effect.andThen(Effect.sync(() => publication()))),
+      AppReconnectService: () => background.reconnect.pipe(Effect.andThen(Effect.sync(() => publication()))),
       AppReadyDeepLinks: (_request, context) =>
         Effect.sync(() => {
           const contents = sender(handoff, context)
@@ -74,6 +74,16 @@ export const appHandlers = AppRpcs.toLayer(
     })
   }),
 )
+
+// Read the current publication at reply time: a denial that happened after the machine answered must
+// not be replaced by the accepted endpoint the caller was waiting for.
+function publication() {
+  const ready = SidecarCredentials.ready()
+
+  if (!ready) throw new Error("Background service admission is unavailable")
+
+  return ready
+}
 
 function promise<A>(evaluate: () => A | Promise<A>) {
   return Effect.tryPromise(async () => evaluate()).pipe(Effect.orDie)

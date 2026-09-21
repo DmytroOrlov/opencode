@@ -17,9 +17,20 @@ import {
   type StartupState,
 } from "./machine"
 
-const sidecar = { url: "http://127.0.0.1:4096" }
+const sidecar = {
+  url: "http://127.0.0.1:4096",
+  admission: { status: "accepted" as const, generation: 1 },
+}
 
-const moved = { url: "http://127.0.0.1:5096" }
+const moved = {
+  url: "http://127.0.0.1:5096",
+  admission: { status: "accepted" as const, generation: 2 },
+}
+
+const denied = {
+  url: sidecar.url,
+  admission: { status: "denied" as const, generation: 3, required: "bundled" as const, observed: "system" as const },
+}
 
 function start(input: { firstLaunch?: boolean; preview?: boolean; reducedMotion?: boolean; initialUrl?: string } = {}) {
   return createStartupState({
@@ -210,6 +221,29 @@ describe("desktop startup", () => {
     expect(selectSidecar(early.state)).toBe(moved)
     expect(late.state.status).toBe("fading")
     expect(selectSidecar(late.state)).toBe(moved)
+  })
+
+  test("applies ordered denial at the same address and ignores older accepted replies", () => {
+    const shown = replay([...mounted, { type: "tabs.ready" }])
+    const deniedAtSameAddress = replay([{ type: "sidecar.changed", data: denied }], shown.state)
+
+    const stale = replay(
+      [
+        { type: "sidecar.changed", data: sidecar },
+        { type: "sidecar.ready", data: moved },
+      ],
+      deniedAtSameAddress.state,
+    )
+
+    const recovered = replay(
+      [{ type: "sidecar.changed", data: { url: sidecar.url, admission: { status: "accepted", generation: 4 } } }],
+      deniedAtSameAddress.state,
+    )
+
+    expect(selectStartupRevealed(deniedAtSameAddress.state)).toBe(true)
+    expect(selectSidecar(deniedAtSameAddress.state)).toBe(denied)
+    expect(selectSidecar(stale.state)).toBe(denied)
+    expect(selectSidecar(recovered.state)).toMatchObject({ admission: { status: "accepted", generation: 4 } })
   })
 
   test.each([

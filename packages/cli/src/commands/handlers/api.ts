@@ -20,6 +20,7 @@ export default Runtime.handler(
   Effect.fn("cli.api")(function* (input) {
     const server = yield* ServerConnection.resolve({
       mismatch: "ignore",
+      diagnostic: isServerInfoDiagnostic(input.request),
     })
     const endpoint = server.endpoint
     const params = Option.getOrElse(input.param, () => ({}))
@@ -64,10 +65,18 @@ export function rawRequest(input: readonly string[]) {
   return { method: input[0].toUpperCase(), path: input[1] }
 }
 
+export function isServerInfoDiagnostic(input: readonly string[]) {
+  const raw = rawRequest(input)
+  if (raw) return raw.method === "GET" && raw.path === "/api/info"
+  return input.length === 1 && input[0] === "server.info"
+}
+
 function resolveRequest(endpoint: Endpoint, input: readonly string[], params: Record<string, string>) {
   const raw = rawRequest(input)
   if (raw) return Effect.succeed(raw)
   if (input.length !== 1) return Effect.fail(new Error("Expected an operation name or an HTTP method and path"))
+  // The built-in diagnostic identity is canonical; a remote OpenAPI map cannot redirect it.
+  if (input[0] === "server.info") return Effect.succeed({ method: "GET", path: "/api/info" })
   return Effect.tryPromise(async () => {
     const response = await fetch(new URL("/openapi.json", endpoint.url), { headers: Service.headers(endpoint) })
     if (!response.ok) throw new Error(`Failed to load OpenAPI document: HTTP ${response.status}`)

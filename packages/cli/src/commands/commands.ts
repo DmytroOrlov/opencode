@@ -1,9 +1,28 @@
 import { Argument, Flag, GlobalFlag } from "effect/cli"
-import { Schema } from "effect"
+import { Context, Effect, Schema } from "effect"
+import { getVerifiedTlsCaMode, type TlsCaSelection } from "@opencode/util/tls-ca"
 import { CliFlag } from "../framework/flag"
 import { Spec } from "../framework/spec"
 import { parseServerURL } from "../services/service-urls"
 import { Updater } from "../services/updater"
+
+export const TlsCaSelectionRef = Context.Reference<TlsCaSelection | undefined>("@opencode/cli/TlsCaSelection", {
+  defaultValue: () => undefined,
+})
+
+/**
+ * The verified TLS CA mode this CLI invocation must impose on every OpenCode-controlled local
+ * managed work operation. Selector origin is startup/recovery provenance, not admission authority.
+ */
+export const managedTlsCaRequirement = Effect.fnUntraced(function* () {
+  const mode = getVerifiedTlsCaMode()
+  const selection = yield* TlsCaSelectionRef
+
+  if (selection !== undefined && selection.mode !== mode)
+    return yield* Effect.fail(new Error("CLI TLS CA selection does not match verified mode"))
+
+  return mode
+})
 
 export const PrintLogs = GlobalFlag.Setting("print-logs")({
   flag: Flag.Boolean("print-logs").pipe(

@@ -10,9 +10,9 @@ import {
   type HostState,
 } from "./host-machine"
 
-const a: HostEndpoint = { url: "http://127.0.0.1:4096", authorization: "Basic a" }
+const a: HostEndpoint = { url: "http://127.0.0.1:4096", authorization: "Basic a", generation: 1 }
 
-const b: HostEndpoint = { url: "http://127.0.0.1:4097", authorization: "Basic b" }
+const b: HostEndpoint = { url: "http://127.0.0.1:4097", authorization: "Basic b", generation: 2 }
 
 // Folds events through the machine and keeps the commands of each step.
 function replay(events: readonly HostEvent<string, string>[], from: HostState<string> = createHostState("en")) {

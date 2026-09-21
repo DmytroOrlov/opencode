@@ -148,12 +148,23 @@ export namespace ServerConnection {
   // Regular web connections
   export type Http = typeof ServerHttp.Type
 
+  export type SidecarAdmission =
+    | { readonly status: "accepted"; readonly generation: number }
+    | {
+        readonly status: "denied"
+        readonly generation: number
+        readonly required: "bundled" | "system"
+        readonly observed: "bundled" | "system" | "unknown"
+      }
+
   // Regular desktop server
   export type Sidecar = {
     type: "sidecar"
     variant: "base"
     http: HttpBase
     reconnect?: (signal: AbortSignal) => Promise<HttpBase>
+    /** Ordered admission published by the desktop main process; absent for independent servers. */
+    admission?: () => SidecarAdmission | undefined
   } & Base
 
   // A server a GUI plugin contributes (e.g. SSH or WSL), keyed `${plugin}:${id}`

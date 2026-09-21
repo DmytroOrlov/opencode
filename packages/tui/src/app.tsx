@@ -3,7 +3,12 @@ import path from "path"
 import { render, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import "./component/spinner-renderable"
 import { Effect, Latch } from "effect"
-import { Service, type Endpoint } from "@opencode/client/effect/service"
+import {
+  Service,
+  createManagedClientAdmission,
+  type Endpoint,
+  type ServiceTlsCaMode,
+} from "@opencode/client/effect/service"
 import { OpenCode, type SessionInfo } from "@opencode/client"
 import { Global } from "@opencode/util/global"
 import { noTimeoutFetch } from "@opencode/util/no-timeout-fetch"
@@ -193,6 +198,8 @@ export type TuiInput = {
   server: {
     endpoint: Endpoint
     local?: boolean
+    /** Explicit TLS CA mode required for this local managed connection. */
+    requiredTlsCaMode?: ServiceTlsCaMode
     service?: {
       reconnect: (signal: AbortSignal) => Promise<Endpoint>
       restart: () => Promise<void>
@@ -221,10 +228,11 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
     terminalSuspend: process.platform !== "win32",
   })
   const headers = Service.headers(input.server.endpoint)
+  const admission = input.server.requiredTlsCaMode === undefined ? undefined : createManagedClientAdmission()
   const options = {
     baseUrl: input.server.endpoint.url,
     headers,
-    fetch: noTimeoutFetch,
+    fetch: admission?.accept(noTimeoutFetch) ?? noTimeoutFetch,
   }
   const api = OpenCode.make(options)
   const location = yield* Effect.tryPromise(() => api.file.list({ location: { directory: process.cwd() } })).pipe(
@@ -237,12 +245,9 @@ export const run = Effect.fn("Tui.run")(function* (input: TuiInput) {
   const managed = input.server.service
   const service = managed
     ? {
-        reconnect: async (signal: AbortSignal) => {
-          const endpoint = await managed.reconnect(signal)
-          const next = { baseUrl: endpoint.url, headers: Service.headers(endpoint), fetch: noTimeoutFetch }
-          return { api: OpenCode.make(next), url: endpoint.url, headers: next.headers }
-        },
+        reconnect: managed.reconnect,
         restart: managed.restart,
+        admission,
       }
     : undefined
   const exit = {

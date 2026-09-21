@@ -14,6 +14,7 @@ import { hasMcpClientTicketURL } from "@opencode/protocol/groups/mcp"
 import { isMachineLinkUpgrade } from "@opencode/protocol/groups/machine"
 import { isPairingConnectURL } from "@opencode/protocol/groups/server"
 import { Global } from "@opencode/util/global"
+import { assertTlsCaAdmission, getVerifiedTlsCaMode } from "@opencode/util/tls-ca"
 import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Scope } from "effect"
 import { HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { NetAddress } from "effect/net"
@@ -58,6 +59,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
   transform?: Transform,
   remoteURLs?: () => ReadonlyArray<string>,
 ) {
+  yield* guardTlsCaAdmission(getVerifiedTlsCaMode)
   const password = options.password
   if (!password) return yield* Effect.fail(new Error("Missing server password"))
   const hostname = options.hostname ?? "127.0.0.1"
@@ -187,6 +189,7 @@ function bind(hostname: string, port: number) {
     const serverScope = yield* Scope.fork(parentScope)
     const server = createServer()
     return yield* Effect.gen(function* () {
+      yield* guardTlsCaAdmission(assertTlsCaAdmission)
       const http = yield* NodeHttpServer.make(() => server, { port, host: hostname })
       yield* Effect.addFinalizer(() => Effect.sync(() => server.closeAllConnections()))
       return { http, server, scope: serverScope }
@@ -194,6 +197,13 @@ function bind(hostname: string, port: number) {
       Effect.provideService(Scope.Scope, serverScope),
       Effect.onError((cause) => Scope.close(serverScope, Exit.failCause(cause))),
     )
+  })
+}
+
+function guardTlsCaAdmission(check: () => unknown) {
+  return Effect.try({
+    try: check,
+    catch: (cause) => new Error("Server cannot listen before effective TLS CA policy is verified", { cause }),
   })
 }
 
@@ -249,7 +259,7 @@ const infoResponse = Effect.fnUntraced(function* (
 ) {
   const state = yield* status.current
   return HttpServerResponse.jsonUnsafe(
-    { version, pid: process.pid, urls: urls(), paths: { tmp } },
+    { version, pid: process.pid, urls: urls(), paths: { tmp }, ...ServerInfo.reportTlsCaMode() },
     {
       status: state.type === "ready" ? 200 : state.type === "failed" ? 500 : 503,
       headers: state.type === "starting" || state.type === "stopping" ? { "retry-after": "1" } : undefined,

@@ -1,6 +1,23 @@
+export type SidecarTlsCaMode = "bundled" | "system"
+
+/**
+ * Ordered admission for the app's controlled local sidecar. A denial retires the accepted generation;
+ * a later accepted generation is fresh even when the endpoint is the same.
+ */
+export type SidecarAdmission =
+  | { readonly status: "accepted"; readonly generation: number }
+  | {
+      readonly status: "denied"
+      readonly generation: number
+      readonly required: SidecarTlsCaMode
+      readonly observed: SidecarTlsCaMode | "unknown"
+    }
+
 // The sidecar password never crosses into the renderer; the main process adds it to sidecar requests.
+// A denied publication keeps the last origin for display identity but never carries work authority.
 export type ServerReadyData = {
   url: string
+  admission: SidecarAdmission
 }
 
 export type TitlebarTheme = {

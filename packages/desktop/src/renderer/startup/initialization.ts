@@ -28,12 +28,21 @@ export function createSidecarResolver(input: {
 
     if (signal.aborted) throw signal.reason
 
-    if (!sameSidecar(input.current(), next)) input.update(next)
+    const current = input.current()
+
+    // An accepted reply for an older generation cannot undo a newer denial or recovery.
+    if (current && next.admission.generation < current.admission.generation) return sidecarHttp(current)
+
+    if (!sameSidecar(current, next)) input.update(next)
 
     return sidecarHttp(next)
   }
 }
 
 function sameSidecar(current: SidecarData | undefined, next: SidecarData) {
-  return current?.url === next.url
+  return (
+    current?.url === next.url &&
+    current.admission.generation === next.admission.generation &&
+    current.admission.status === next.admission.status
+  )
 }

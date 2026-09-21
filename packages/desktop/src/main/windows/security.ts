@@ -9,6 +9,19 @@ const allowedBySession = new WeakMap<Session, Set<number>>()
 
 const wiredHeaderSessions = new WeakSet<Session>()
 
+// Chromium reports a WebSocket handshake to these hooks as the WS(S) URL, so both schemes need
+// their own filters alongside ordinary direct work.
+const directRequestFilters = [
+  "http://127.0.0.1/*",
+  "http://localhost/*",
+  "https://127.0.0.1/*",
+  "https://localhost/*",
+  "ws://127.0.0.1/*",
+  "ws://localhost/*",
+  "wss://127.0.0.1/*",
+  "wss://localhost/*",
+]
+
 // App windows share Electron's default session, where setPermission*Handler replaces the previous
 // handler. One pair of handlers per session evaluates against the live renderer WebContents set.
 export function allowRendererPermissions(win: BrowserWindow) {
@@ -75,7 +88,10 @@ function registerPermissionHandlers(session: Session) {
  * Whether the window's document may receive the plugin port. A port carries no sender frame, so only the app's own
  * document may: a page the window was navigated to, or a document of another origin, gets none.
  */
-export function receivesPluginPort(win: { isDestroyed(): boolean; webContents: { isDestroyed(): boolean; mainFrame: { url: string } } }) {
+export function receivesPluginPort(win: {
+  isDestroyed(): boolean
+  webContents: { isDestroyed(): boolean; mainFrame: { url: string } }
+}) {
   return !win.isDestroyed() && !win.webContents.isDestroyed() && isRendererUrl(win.webContents.mainFrame.url)
 }
 
@@ -102,23 +118,38 @@ export function wireRendererHeaders(win: BrowserWindow) {
   // preflight. Electron applies these listeners in Chromium's extraHeaders mode, after the CORS
   // decision, so adding Authorization here does not reintroduce one.
   //
+  // The renderer learns about a denial asynchronously. A direct sidecar URL carries its own admission
+  // generation, so cancel work from a denied or retired generation here before any credential or
+  // request can leave. Independent clients carry no marker and keep their own loopback access.
+  session.webRequest.onBeforeRequest({ urls: directRequestFilters }, (details, callback) => {
+    const frame = details.frame
+    const renderer = !!frame && frame.parent === null && isRendererUrl(frame.url)
+
+    callback({ cancel: renderer && !SidecarCredentials.directAllowed(details.url) })
+  })
   // Only the renderer's own top-level frame is credentialed. Other content in this session (web views,
   // embedded pages) can reach the same loopback origin and must not inherit its access. Requests with
   // no frame, such as from a service worker, are not credentialed either; the renderer registers none.
-  session.webRequest.onBeforeSendHeaders(
-    { urls: ["http://127.0.0.1/*", "http://localhost/*"] },
-    (details, callback) => {
-      const frame = details.frame
-      const renderer = !!frame && frame.parent === null && isRendererUrl(frame.url)
-      const authorization = renderer && SidecarCredentials.authorization(SidecarCredentials.get(), details.url)
+  session.webRequest.onBeforeSendHeaders({ urls: directRequestFilters }, (details, callback) => {
+    const frame = details.frame
+    const renderer = !!frame && frame.parent === null && isRendererUrl(frame.url)
 
-      if (authorization && !hasHeader(details.requestHeaders, "Authorization")) {
-        upsertHeader(details.requestHeaders, "Authorization", authorization)
-      }
+    // Main can deny between the two hooks. Recheck the marker here so a request that passed
+    // `onBeforeRequest` before the denial cannot proceed or pick up a recovered credential.
+    if (renderer && !SidecarCredentials.directAllowed(details.url)) {
+      callback({ cancel: true })
 
-      callback({ requestHeaders: details.requestHeaders })
-    },
-  )
+      return
+    }
+
+    const authorization = renderer && SidecarCredentials.authorization(SidecarCredentials.get(), details.url)
+
+    if (authorization && !hasHeader(details.requestHeaders, "Authorization")) {
+      upsertHeader(details.requestHeaders, "Authorization", authorization)
+    }
+
+    callback({ requestHeaders: details.requestHeaders })
+  })
   session.webRequest.onHeadersReceived((details, callback) => {
     const responseHeaders = details.responseHeaders ?? {}
     addRendererHeaders(responseHeaders, { document: isRendererUrl(details.url, true) })
