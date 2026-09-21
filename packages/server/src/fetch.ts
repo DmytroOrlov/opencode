@@ -8,6 +8,7 @@ import { type CorsOptions, isAllowedCorsOrigin } from "./cors"
 import { etagMiddleware } from "./middleware/etag"
 import { RequestSite } from "./request-site"
 import { withoutParentSpan } from "./request-tracing"
+import { getVerifiedTlsCaModeIfAvailable, verifyTlsCaMode } from "@opencode/util/tls-ca"
 import { createRoutes } from "./routes"
 import type { ServerOptions } from "./options"
 
@@ -24,6 +25,11 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
   options: ServerOptions = {},
   boot: BootOptions = {},
 ) {
+  // This harness builds CLI-controlled routes (not embedded ones), so it owns the same
+  // admission establishment the CLI bootstrap runs before protected initialization:
+  // selector-free bundled verification, once per process. Without it the server-info
+  // layer's assert fails depending on which test file happened to verify first.
+  if (getVerifiedTlsCaModeIfAvailable() === undefined) verifyTlsCaMode("bundled")
   const context = yield* build(createRoutes(options, () => [], boot.overrides ?? []))
   const handler = yield* serve(context, middleware(options))
   return { handler, context }

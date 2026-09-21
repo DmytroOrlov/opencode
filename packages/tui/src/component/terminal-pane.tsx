@@ -1,4 +1,5 @@
 import { EmbeddedTerminalRenderable, type RGBA } from "@opentui/core"
+import { isManagedClientAuthorityRetiredError, isManagedTlsPolicyError } from "@opencode/client/promise"
 import { decodePersistentPtyMessage, persistentPtyFrame } from "@opencode/client/solid"
 import { rgbToOklch, type ResolvedThemeTokens } from "@opencode/theme/tui"
 import { extend, useRenderer } from "@opentui/solid"
@@ -45,6 +46,7 @@ export function TerminalPane(props: {
   const pendingInput: Uint8Array[] = []
   let terminal: EmbeddedTerminalRenderable | undefined
   let socket: WebSocket | undefined
+  let sendFrame: ((data: Uint8Array<ArrayBuffer>) => boolean) | undefined
   let attached = false
   let controller = false
   let restored = false
@@ -70,7 +72,17 @@ export function TerminalPane(props: {
   }
 
   const send = (data: Uint8Array<ArrayBuffer>) => {
-    if (attached && socket?.readyState === WebSocket.OPEN) socket.send(data)
+    if (!attached || !sendFrame) return
+
+    try {
+      sendFrame(data)
+    } catch (error) {
+      if (!isManagedTlsPolicyError(error) && !isManagedClientAuthorityRetiredError(error)) throw error
+      sendFrame = undefined
+      const focused = terminal?.focused
+      setFailure(errorMessage(error))
+      if (focused) props.onDisconnect?.()
+    }
   }
 
   const interact = () => {
@@ -174,19 +186,22 @@ export function TerminalPane(props: {
     disposed = true
     waitingSize?.resolve()
     socket?.close()
+    sendFrame = undefined
     offKeys()
     props.onFocusRequest?.(undefined)
   })
 
   async function connect() {
-    const snapshot = await client.api.experimental.persistentPty.snapshot({ ptyID: props.ptyID })
+    const api = client.api
+    const pty = client.persistentPty
+    const snapshot = await api.experimental.persistentPty.snapshot({ ptyID: props.ptyID })
     if (disposed) return
     setCanonicalSize(snapshot.info.size)
     await waitForTerminalSize(snapshot.info.size)
     if (disposed) return
     terminal?.write(Buffer.from(snapshot.checkpoint, "base64"))
     applyTerminalTheme()
-    const next = await client.persistentPty.connect({
+    const next = await pty.connect({
       ptyID: props.ptyID,
       cursor: snapshot.info.output.tail,
       attachmentID,
@@ -259,6 +274,7 @@ export function TerminalPane(props: {
       if (focused) props.onDisconnect?.()
     })
     socket = next
+    sendFrame = (data) => pty.send(next, data)
   }
 
   return (

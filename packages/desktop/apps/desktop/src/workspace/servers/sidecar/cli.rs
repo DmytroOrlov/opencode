@@ -148,17 +148,6 @@ pub(super) fn resolve_version_fast(isolated: bool) -> Option<String> {
         .clone()
 }
 
-/// Synchronous read of opencode-cli.version beside a bundled CLI for the fast initial probe
-/// (packages/desktop/src/main/service/sidecar-probe.ts:18-36). Returns None when no bundled
-/// CLI is present or when running on the beta channel.
-pub(super) fn bundled_probe_version() -> Option<String> {
-    if build_channel() == "beta" {
-        return None;
-    }
-    let bundled = find_bundled_cli(false)?;
-    read_bundled_version_file(&bundled)
-}
-
 fn build_channel() -> &'static str {
     option_env!("OPENCODE_RUNE_BUILD_CHANNEL").unwrap_or("dev")
 }

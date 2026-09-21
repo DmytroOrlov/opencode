@@ -200,7 +200,28 @@ pub fn initial_server() -> Server {
     // This connection is also cloned by restore, prefetch and reconnect. Negotiating media
     // references can initialize a server location and count it as a project visit. A shared
     // reader must therefore take ordinary message payloads, including for the initial page.
-    let server = Server::new(&explicit.unwrap_or_else(opencode_kit::client::default_server));
+    let base = explicit.unwrap_or_else(opencode_kit::client::default_server);
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::servers::sidecar::managed() {
+        let checked = if deferred() {
+            crate::servers::sidecar::current()
+        } else {
+            crate::servers::sidecar::connection().ok()
+        };
+        return checked.unwrap_or_else(|| Server::anonymous(&base).pending_admission());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if !crate::servers::has_explicit_server() {
+        let server = Server::anonymous(&base);
+        if crate::servers::local_server_disabled() || deferred() { return server; }
+        let candidate = opencode_kit::local_service::discover_standalone(&server).0;
+        // A registration that arrived during standalone discovery must acquire
+        // its own grant before the synchronous first reads.
+        return if crate::servers::sidecar::managed() {
+            crate::servers::sidecar::connection().unwrap_or_else(|_| server.pending_admission())
+        } else { candidate };
+    }
+    let server = Server::new(&base);
     if !crate::servers::has_explicit_server() && !crate::servers::local_server_disabled() && !deferred() {
         opencode_kit::local_service::discover_local_server(&server)
     } else {
@@ -365,59 +386,10 @@ fn ask_page(server: &Server, page: Option<String>) -> Option<session_pages::Earl
     page.and_then(|path| session_pages::Early::ask(server, path))
 }
 
-/// What the head start finds, as it finds it.
-#[cfg(not(target_arch = "wasm32"))]
-struct Head {
-    /// The registered service (endpoint + credentials) once it took a connection: none when no
-    /// service is registered, it failed the bundled-version check, or nothing accepts there.
-    reach: Receiver<Option<Server>>,
-    /// Its first reads, when it took the connection.
-    first: Receiver<Result<First, String>>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-static HEAD: std::sync::Mutex<Option<Head>> = std::sync::Mutex::new(None);
-
-/// From the top of `main`, for a window that will find its server through `service.json`: the
-/// registered service is asked for the first reads now, on a thread, while the app's state
-/// loads, its plugins start and its window is made (about 19 ms of a warm launch). The launch's
-/// first probe takes the answers up (`spawn_probe_waking`); nothing here needs the app's state.
-/// The service's answers to them are the proof that it is OpenCode's: `/api/info` isn't asked
-/// first, which was a round trip of its own.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn head_start() {
-    // As `App::load` decides a live window, and `spawn_probe_waking` that it discovers its server.
-    if crate::servers::has_explicit_server()
-        || crate::servers::local_server_disabled()
-        || crate::arg("--fixture").is_some()
-        || crate::demo::requested()
-    {
-        return;
-    }
-    let (reached, reach) = std::sync::mpsc::channel();
-    let (read, first) = std::sync::mpsc::channel();
-    let work = move || {
-        procwatch::alloc::tag_thread("desktop.server_sse");
-        let default = Server::new(&opencode_kit::client::default_server());
-        let candidate = opencode_kit::local_service::registered(&default)
-            .filter(|c| !crate::servers::sidecar::managed() || crate::servers::sidecar::head_start_matches(c))
-            .filter(Server::reachable);
-        reached.send(candidate.clone()).ok();
-        let Some(candidate) = candidate else { return };
-        REACHED.store(true, Ordering::Relaxed);
-        rune::marks::mark("reads.head.asked");
-        read.send(opencode_kit::async_task::block_on_fast(First::fetch_with_tier1(&candidate, false))).ok();
-        rune::marks::mark("reads.head.in");
-    };
-    if std::thread::Builder::new().name("opencode-first-head".into()).spawn(work).is_ok() {
-        *HEAD.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Head { reach, first });
-    }
-}
-
 /// When the probe's thread found the server taking connections, set once from that thread.
 pub type Accepted = std::sync::Arc<std::sync::OnceLock<Instant>>;
 
-/// Whether a server took this launch's connection: the head start's, or a probe's.
+/// Whether a server took this launch's connection: reported by the launch probe.
 static REACHED: AtomicBool = AtomicBool::new(false);
 
 /// Whether a server took a connection of this launch's (it may not have answered yet): what
@@ -435,17 +407,16 @@ pub const FIRST_PATIENCE: Duration = Duration::from_millis(1500);
 /// check settles on its first answer.
 pub const GRACE: Duration = Duration::from_secs(5);
 
-/// The server `server` stands for (`service.json` when `discover`), probed until it answers or
-/// `grace` runs out; true when it answered. `registered_up`: what the caller has just found at
-/// the registered service's address, for the first try.
+/// The server `server` stands for from standalone configuration, probed until it answers or
+/// `grace` runs out; true when it answered.
 #[cfg(not(target_arch = "wasm32"))]
-fn probe(server: &Server, discover: bool, grace: Duration, mut registered_up: Option<bool>) -> (Server, bool) {
+fn probe(server: &Server, grace: Duration) -> (Server, bool) {
     let start = Instant::now();
     let mut pause = Duration::from_millis(250);
     loop {
         let tried = Instant::now();
         // Finding the server tried its address: it isn't tried again here.
-        let (actual, up) = if discover { opencode_kit::local_service::discover_local_reach(server, registered_up.take()) } else { (server.clone(), None) };
+        let (actual, up) = opencode_kit::local_service::discover_standalone(server);
         if up.unwrap_or_else(|| actual.reachable()) { return (actual, true); }
         let left = grace.saturating_sub(start.elapsed());
         if left.is_zero() { return (actual, false); }
@@ -467,8 +438,12 @@ pub(super) fn supersede_stale_sidecar(s: &mut App, ready: &Ready, grace: Duratio
     if !crate::servers::runtime::active(s).is_sidecar() || crate::servers::local_server_disabled() || !crate::servers::sidecar::managed() {
         return None;
     }
-    let published = crate::servers::sidecar::current()?;
-    if ready.server.as_ref().is_some_and(|a| a.base == published.base && a.auth_header() == published.auth_header()) {
+    let Some(published) = crate::servers::sidecar::current() else {
+        s.launch.early_page = None;
+        return (ready.page.is_some() || ready.first.as_ref().is_some_and(Result::is_ok))
+            .then(|| spawn_probe(s, false, false, grace, false));
+    };
+    if ready.server.as_ref().is_some_and(|a| a.base == published.base && crate::servers::runtime::same_admission(a, &published) && !a.admission_retired()) {
         return None;
     }
     s.launch.early_page = None;
@@ -535,59 +510,25 @@ pub(super) fn spawn_probe_waking(s: &App, beta_tabs: bool, fallback_fixture: boo
             Route::Session { id, server } if server == crate::servers::runtime::active(s) && own => Some(newest_page(id)),
             _ => None,
         };
-        // The launch's first probe takes up what `head_start` asked for from the top of `main`.
-        let head = if discover_local { HEAD.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() } else { None };
         let work = move || {
             let notify = || { if let Some(w) = &wake { w(); } };
-            let mut registered_up = None;
-            if let Some(head) = head && let Ok(reach) = head.reach.recv() {
-                let managed = crate::servers::sidecar::managed();
-                if !managed { registered_up = Some(reach.is_some()); }
-                let candidate = reach.and_then(|head_srv| {
-                    opencode_kit::local_service::registered(&server)
-                        .filter(|c| c.base == head_srv.base && c.auth_header() == head_srv.auth_header())
-                        .filter(|c| !managed || crate::servers::sidecar::head_start_matches(c))
-                });
-                if let Some(candidate) = candidate {
-                    took.set(Instant::now()).ok();
-                    notify();
-                    let early = ask_page(&candidate, page.clone());
-                    if let Ok(first @ Ok(_)) = head.first.recv()
-                        && (!managed || crate::servers::sidecar::head_start_matches(&candidate))
-                    {
-                        let beta_tabs = beta_tabs.then(crate::tabs::from_beta).flatten();
-                        out.send(Ready { server: Some(candidate), beta_tabs, first: Some(first), page: early }).ok();
-                        notify();
-                        return;
-                    }
-                }
-            }
-            let sidecar_result = if discover_local && crate::servers::sidecar::managed() {
-                Some(if retry { crate::servers::sidecar::reconnect() } else { crate::servers::sidecar::connection() })
-            } else {
+            // The registration can appear during the no-server grace period.
+            // Check managed ownership again before adopting a standalone result.
+            let standalone = if !discover_local {
+                Some((server.clone(), true))
+            } else if crate::servers::sidecar::managed() {
                 None
+            } else {
+                let found = probe(&server, grace);
+                (!crate::servers::sidecar::managed()).then_some(found)
             };
-            let (actual, reached, start_err) = match sidecar_result {
-                Some(Ok(actual)) => (actual, true, None),
-                Some(Err(err)) => {
-                    if crate::servers::sidecar::bundled_probe_version().is_none() {
-                        let mut plain = Server::anonymous(opencode_kit::client::DEFAULT_SERVER);
-                        if let Some(pw) = std::env::var_os("OPENCODE_SERVER_PASSWORD")
-                            .and_then(|v| v.into_string().ok())
-                            .filter(|p| !p.is_empty())
-                        {
-                            plain = plain.with_password(&pw);
-                        }
-                        let (actual, reached) = probe(&plain, false, Duration::ZERO, None);
-                        (actual, reached, Some(err))
-                    } else {
-                        (server.clone(), false, Some(err))
-                    }
-                }
-                None if !discover_local => (server.clone(), true, None),
-                None => {
-                    let (actual, reached) = probe(&server, discover_local, grace, registered_up);
-                    (actual, reached, None)
+            let (actual, reached, start_err) = if let Some((actual, reached)) = standalone {
+                (actual, reached, None)
+            } else {
+                let checked = if retry { crate::servers::sidecar::reconnect() } else { crate::servers::sidecar::connection() };
+                match checked {
+                    Ok(actual) => (actual, true, None),
+                    Err(err) => (server.clone().pending_admission(), false, Some(err)),
                 }
             };
             let ready = if !reached {
