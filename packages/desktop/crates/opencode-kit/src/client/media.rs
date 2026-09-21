@@ -317,6 +317,9 @@ impl Server {
     ) -> Result<TempMediaFile, String> {
         use std::io::Read as _;
 
+        if self.admission_retired() {
+            return Err(WireError::new("GET", path, crate::wire_error::WireKind::AuthorityRetired).to_string());
+        }
         let agent = self.agent();
         let url = format!("{}{path}", self.base);
         let mut resp = super::http::call_idempotent(None, || {

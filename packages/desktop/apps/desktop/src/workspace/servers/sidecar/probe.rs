@@ -8,6 +8,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use base64::Engine as _;
+use opencode_kit::servers::probe::TlsCaMode;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -47,6 +48,9 @@ pub(super) struct LocalService {
     pub(super) version: Option<String>,
     pub(super) state: ServiceState,
     pub(super) compatible: bool,
+    /// The CA trust set this incumbent attested on `/api/info` (`tlsCaMode`), when it
+    /// answered with usable authenticated evidence. `None` is unattested (`"unknown"`).
+    pub(super) tls_ca_mode: Option<TlsCaMode>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +66,34 @@ pub(super) enum Decision {
     Wait,
     Replace { pty: PtyMode },
     Fail(String),
+    /// A classified policy refusal: the incumbent is never adopted, replaced, stopped
+    /// or handed off by policy refusal — zero automatic work follows it.
+    Deny { required: TlsCaMode, observed: Option<TlsCaMode> },
+}
+
+/// Why an ensure failed, keeping a policy refusal distinct from every other failure
+/// (`ManagedTlsPolicyError` classification, contract: refusal is never absence).
+#[derive(Debug)]
+pub(super) enum EnsureError {
+    Denied { required: TlsCaMode, observed: Option<TlsCaMode> },
+    Message(String),
+}
+
+impl std::fmt::Display for EnsureError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EnsureError::Denied { required, observed } => {
+                write!(f, "{}", opencode_servers::sidecar::Denial::new(*required, *observed).error)
+            }
+            EnsureError::Message(message) => write!(f, "{message}"),
+        }
+    }
+}
+
+impl From<String> for EnsureError {
+    fn from(message: String) -> Self {
+        EnsureError::Message(message)
+    }
 }
 
 /// Normalizes a local service URL to `<scheme>://<host>[:<port>]`, matching
@@ -113,7 +145,12 @@ pub(super) const ERR_INCOMPATIBLE_PROTOCOL: &str =
 pub(super) const ERR_START_FAILED: &str = "Background service failed to start";
 
 /// decide() (`packages/client/src/service-probe.ts:22-32`).
-pub(super) fn decide(service: &LocalService, required_version: Option<&str>) -> Decision {
+pub(super) fn decide(service: &LocalService, required_version: Option<&str>, required_mode: TlsCaMode) -> Decision {
+    // Policy refusal first (`service-probe.ts` decide): an observed incumbent that does
+    // not attest the required mode is refused outright — never replaced, never handed off.
+    if service.tls_ca_mode != Some(required_mode) {
+        return Decision::Deny { required: required_mode, observed: service.tls_ca_mode };
+    }
     if !matches_version(service.version.as_deref(), required_version) {
         let pty = if service.state == ServiceState::Ready { PtyMode::Handoff } else { PtyMode::Clear };
         return Decision::Replace { pty };
@@ -214,6 +251,7 @@ pub(super) fn probe_result(info: &Info, agent: &mut ProbeAgent) -> ProbeOutcome 
             version: info.version.clone(),
             state: ServiceState::Ready,
             compatible: false,
+            tls_ca_mode: None,
         }));
     }
     if status == 401 && sent_auth.is_some() {
@@ -253,5 +291,6 @@ pub(super) fn probe_result(info: &Info, agent: &mut ProbeAgent) -> ProbeOutcome 
         version: Some(version),
         state,
         compatible: true,
+        tls_ca_mode: body.get("tlsCaMode").and_then(Value::as_str).and_then(TlsCaMode::parse),
     }))
 }

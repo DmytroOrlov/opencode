@@ -137,11 +137,15 @@ pub(crate) fn run_persistent_worker(
     waker: Waker,
 ) {
     let id = attachment_id();
+    let admission = server.admission_epoch();
     let (snapshot, url) = match opencode_kit::async_task::block_on_fast(fetch(&server, &pty_id, &id, observer)) {
         Ok(start) => start,
         Err(status) => return finish(&shared, &waker, status),
     };
-    let Some(mut worker) = Worker::new(&config, &snapshot, &shared, &waker, &id) else { return };
+    if admission.as_ref().is_some_and(|epoch| epoch.is_retired()) {
+        return finish(&shared, &waker, failed(Failure::Disconnected));
+    }
+    let Some(mut worker) = Worker::new(&config, &snapshot, &shared, &waker, &id, admission) else { return };
     let ws = match connect(&url) {
         Ok(socket) => socket,
         // Setting the socket up failed (`socket.errored`).
@@ -372,6 +376,9 @@ struct Worker<'a> {
     unflushed: bool,
     /// Latest pointer move held until [`Self::next_move_at`] elapses or a non-move command arrives.
     paced_move: Option<MouseInput>,
+    /// The managed admission epoch this attachment was minted under: once retired, no
+    /// further frame is sent on this socket (retired attachments never inherit authority).
+    admission: Option<std::sync::Arc<opencode_kit::client::AdmissionEpoch>>,
     /// Earliest instant the next mouse motion report may be encoded and sent.
     next_move_at: Option<Instant>,
     /// Unencoded input held until `replay_complete` when `head == 0` skips the checkpoint.
@@ -381,7 +388,7 @@ struct Worker<'a> {
 impl<'a> Worker<'a> {
     /// Restores the emulator with the snapshot's checkpoint (unless the whole output replays) at
     /// the server's size, published and ready to attach a socket; `None` when the emulator can't start.
-    fn new(config: &TerminalConfig, snapshot: &PersistentPtySnapshot, shared: &'a SharedState, waker: &'a Waker, id: &'a str) -> Option<Self> {
+    fn new(config: &TerminalConfig, snapshot: &PersistentPtySnapshot, shared: &'a SharedState, waker: &'a Waker, id: &'a str, admission: Option<std::sync::Arc<opencode_kit::client::AdmissionEpoch>>) -> Option<Self> {
         let core = build_core(config, None).ok()?;
         let mut screen = Screen::new(core, false);
         let mut grid = Grid { cell_px: (config.cell_w_px.max(1), config.cell_h_px.max(1)), size: (config.cols.max(1), config.rows.max(1)) };
@@ -408,6 +415,7 @@ impl<'a> Worker<'a> {
             unflushed: false,
             paced_move: None,
             next_move_at: None,
+            admission,
             deferred: replays.then(DeferredInput::default),
         })
     }
@@ -478,6 +486,13 @@ impl<'a> Worker<'a> {
                         core.feed(&checkpoint);
                     }
                     let _ = core.take_pty_writes();
+                }
+                Effect::Send { .. } if self.admission.as_ref().is_some_and(|epoch| epoch.is_retired()) => {
+                    // Denied authority ends this attachment at the next frame: nothing
+                    // further is sent, whatever the socket still holds.
+                    self.deferred = None;
+                    self.screen.last(self.shared, self.waker);
+                    return Some(Flow::End(Some(failed(Failure::Disconnected))));
                 }
                 Effect::Send { size, input } => match ws.send_binary(frame(size, input.as_deref())) {
                     Ok(()) => {}

@@ -13,6 +13,7 @@
 
 #![deny(unsafe_code)]
 
+pub(crate) mod admission;
 mod cli;
 pub mod host;
 mod probe;
@@ -68,6 +69,7 @@ struct Inner {
     waiters: HashMap<ReplyId, mpsc::Sender<WaiterReply>>,
     published: Option<HttpBase>,
     published_version: u64,
+    admission: admission::Admission,
     cancel: Arc<AtomicBool>,
     active: bool,
 }
@@ -118,7 +120,7 @@ pub fn start() {
             inner.cancel.clone()
         };
         for (attempt, mode) in connects {
-            spawn_connect(attempt, mode, VersionPolicy::Standard, cancel.clone());
+            admission::spawn_connect(attempt, mode, VersionPolicy::Standard, cancel.clone());
         }
         return;
     }
@@ -261,7 +263,8 @@ pub(crate) fn is_starting() -> bool {
 pub fn current() -> Option<Server> {
     let m = MANAGER.get()?;
     let inner = m.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    inner.published.as_ref().map(server_from_http)
+    let http = inner.published.clone()?;
+    Some(admission::stamped_server(&inner, &http))
 }
 
 /// Monotonic version bumped whenever Effect::Publish updates the active sidecar endpoint.
@@ -378,7 +381,7 @@ fn restart_bundled() {
         tx.send(Err(err)).ok();
     }
     for (attempt, mode) in connects {
-        spawn_connect(attempt, mode, VersionPolicy::RequireBundled, cancel.clone());
+        admission::spawn_connect(attempt, mode, VersionPolicy::RequireBundled, cancel.clone());
     }
 }
 
@@ -424,8 +427,8 @@ pub fn shutdown_on_quit(stop_service: bool) {
     }
 }
 
-fn server_from_http(http: &HttpBase) -> Server {
-    http.apply_auth(Server::anonymous(&http.url))
+fn server_from_http(m: &Manager, http: &HttpBase) -> Server {
+    admission::stamped(m, http)
 }
 
 fn manager() -> &'static Manager {
@@ -444,6 +447,7 @@ fn manager() -> &'static Manager {
                 waiters: HashMap::new(),
                 published: None,
                 published_version: 0,
+                admission: admission::Admission::default(),
                 cancel: Arc::new(AtomicBool::new(false)),
                 active: true,
             }),
@@ -459,7 +463,7 @@ fn manager() -> &'static Manager {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .unwrap_or((Attempt(1), ConnectMode::Initial));
         let cancel = mgr.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).cancel.clone();
-        spawn_connect(attempt, mode, VersionPolicy::Standard, cancel);
+        admission::spawn_connect(attempt, mode, VersionPolicy::Standard, cancel);
     });
     mgr
 }
@@ -482,7 +486,7 @@ fn request(is_reconnect: bool) -> Result<(Server, (u64, u64)), String> {
     dispatch(m, event);
     rx.recv()
         .unwrap_or_else(|_| Err(machine::DISPOSED_ERROR.into()))
-        .map(|(http, tokens)| (server_from_http(&http), tokens))
+        .map(|(http, tokens)| (server_from_http(m, &http), tokens))
 }
 
 fn dispatch(m: &Manager, event: Event) {
@@ -505,11 +509,22 @@ fn dispatch_with(m: &Manager, event: Event, meta: DispatchMeta) {
                 Effect::Connect { attempt, mode } => connects.push((attempt, mode)),
                 Effect::Verify { attempt } => verifies.push(attempt),
                 Effect::Publish(data) => {
+                    inner.admission.accept();
                     inner.published = Some(data);
                     let next_ver = inner.published_version.wrapping_add(1);
                     inner.published_version = next_ver;
                     m.published_version.store(next_ver, Ordering::Release);
                     published_now = true;
+                    should_wake = true;
+                }
+                Effect::Deny(denial) => {
+                    // Synchronous revocation before any waiter is rejected below: the
+                    // accepted generation dies now, whoever still holds its clients.
+                    inner.admission.deny(denial);
+                    inner.published = None;
+                    let next_ver = inner.published_version.wrapping_add(1);
+                    inner.published_version = next_ver;
+                    m.published_version.store(next_ver, Ordering::Release);
                     should_wake = true;
                 }
                 Effect::Resolve { replies, data } => {
@@ -578,77 +593,11 @@ fn dispatch_with(m: &Manager, event: Event, meta: DispatchMeta) {
         wake_all();
     }
     for (attempt, mode) in connects {
-        spawn_connect(attempt, mode, VersionPolicy::Standard, cancel.clone());
+        admission::spawn_connect(attempt, mode, VersionPolicy::Standard, cancel.clone());
     }
     for attempt in verifies {
-        spawn_verify(attempt, cancel.clone());
+        admission::spawn_verify(attempt, cancel.clone());
     }
-}
-
-fn spawn_connect(attempt: Attempt, mode: ConnectMode, policy: VersionPolicy, cancel: Arc<AtomicBool>) {
-    let _ = std::thread::Builder::new().name("opencode-sidecar".into()).spawn(move || {
-        procwatch::alloc::tag_thread("desktop.server_sse");
-        let Some(m) = MANAGER.get() else { return };
-        // Wait for any in-flight `disable()` stop to finish before probing or spawning.
-        drop(STOP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-        if cancel.load(Ordering::Acquire) || m.disposed.load(Ordering::Acquire) {
-            return;
-        }
-        if mode == ConnectMode::Initial
-            && policy == VersionPolicy::Standard
-            && let Some(connected) = probe_initial()
-        {
-            if cancel.load(Ordering::Acquire) || m.disposed.load(Ordering::Acquire) {
-                return;
-            }
-            let data = connected.http.clone();
-            dispatch_with(m, Event::ProbeSucceeded { attempt, data }, DispatchMeta::Connected(connected));
-            return;
-        }
-        match ensure_service(mode, policy, &cancel) {
-            Ok(connected) => {
-                if !cancel.load(Ordering::Acquire) && !m.disposed.load(Ordering::Acquire) {
-                    let data = connected.http.clone();
-                    dispatch_with(m, Event::ConnectSucceeded { attempt, data }, DispatchMeta::Connected(connected));
-                }
-            }
-            Err(error) => {
-                if !cancel.load(Ordering::Acquire) && !m.disposed.load(Ordering::Acquire) {
-                    eprintln!("opencode-rune: local background service failed: {error}");
-                    let meta = if policy == VersionPolicy::RequireBundled {
-                        DispatchMeta::RestartFailed(version_notice::classify_restart_error(&error))
-                    } else {
-                        DispatchMeta::None
-                    };
-                    dispatch_with(m, Event::ConnectFailed { attempt, error }, meta);
-                }
-            }
-        }
-    });
-}
-
-fn spawn_verify(attempt: Attempt, cancel: Arc<AtomicBool>) {
-    let _ = std::thread::Builder::new().name("opencode-sidecar-verify".into()).spawn(move || {
-        procwatch::alloc::tag_thread("desktop.server_sse");
-        let Some(m) = MANAGER.get() else { return };
-        if cancel.load(Ordering::Acquire) || m.disposed.load(Ordering::Acquire) {
-            return;
-        }
-        match ensure_service(ConnectMode::Initial, VersionPolicy::Standard, &cancel) {
-            Ok(connected) => {
-                if !cancel.load(Ordering::Acquire) && !m.disposed.load(Ordering::Acquire) {
-                    let data = connected.http.clone();
-                    dispatch_with(m, Event::VerifySucceeded { attempt, data }, DispatchMeta::Connected(connected));
-                }
-            }
-            Err(error) => {
-                if !cancel.load(Ordering::Acquire) && !m.disposed.load(Ordering::Acquire) {
-                    eprintln!("opencode-rune: local background service verification failed: {error}");
-                    dispatch(m, Event::VerifyFailed { attempt, error });
-                }
-            }
-        }
-    });
 }
 
 /// Fast non-spawning initial probe (packages/desktop/src/main/service/sidecar-probe.ts,
@@ -694,7 +643,7 @@ fn registration_file(reuse: bool, isolated: bool, env: Option<&BTreeMap<String, 
 }
 
 /// BackgroundService.ensure (packages/desktop/src/main/service/background-service.ts:52-156).
-fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBool) -> Result<ConnectedService, String> {
+fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBool) -> Result<ConnectedService, probe::EnsureError> {
     let (reuse, isolated) = server_flags();
     let mut env = shell_env::service_env(isolated);
     let resolved = cli::resolve(&env, isolated)?;
@@ -721,7 +670,7 @@ fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBoo
                 None
             } else {
                 let Some(v) = bundled_version.as_deref() else {
-                    return Err(version_notice::ERR_NO_BUNDLED.to_owned());
+                    return Err(probe::EnsureError::Message(version_notice::ERR_NO_BUNDLED.to_owned()));
                 };
                 Some(v.to_owned())
             }
@@ -745,6 +694,7 @@ fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBoo
             &service::EnsureOptions {
                 file: &file,
                 version: req_version,
+                required_tls_ca_mode: opencode_kit::servers::probe::TlsCaMode::Bundled,
                 command: &command,
                 env: &env,
                 timing: service::DEFAULT_TIMING,
@@ -756,7 +706,9 @@ fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBoo
 
     let discovered = match run(version.as_deref()) {
         Ok(found) => found,
-        Err(err)
+        // A policy refusal authorizes zero automatic replacement: never retry past it.
+        Err(denied @ probe::EnsureError::Denied { .. }) => return Err(denied),
+        Err(probe::EnsureError::Message(err))
             if resolved.bundled
                 && cli::should_retry_ensure(version.as_deref(), &err)
                 && resolved.version.is_some() =>

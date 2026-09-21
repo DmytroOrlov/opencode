@@ -220,7 +220,7 @@ pub fn loopback_origin(url: &str) -> Option<String> {
 /// The answer of one `/api/info` probe (`ServerProbeResult`, `health-machine.ts:7-11`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ProbeResult {
-    Healthy { version: Option<String>, hostname: Option<String> },
+    Healthy { version: Option<String>, hostname: Option<String>, tls_ca_mode: Option<TlsCaMode> },
     Unauthorized,
     Unreachable,
 }
@@ -233,6 +233,25 @@ pub const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 pub const PROBE_RETRIES: u32 = 2;
 pub const PROBE_RETRY_DELAY: Duration = Duration::from_millis(100);
 
+/// The CA trust set the server verified at startup (`tlsCaMode` on `/api/info`), exactly as
+/// the server attests it. The client never infers it from the connection: unattested or
+/// unrecognized values stay `None` (the titlebar badge's unknown state).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TlsCaMode {
+    Bundled,
+    System,
+}
+
+impl TlsCaMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "bundled" => Some(Self::Bundled),
+            "system" => Some(Self::System),
+            _ => None,
+        }
+    }
+}
+
 /// `ServerInfo` (`/api/info`'s answer).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ServerInfo {
@@ -242,6 +261,7 @@ pub struct ServerInfo {
     pub urls: Vec<String>,
     pub tmp: Option<String>,
     pub persistent_pty: bool,
+    pub tls_ca_mode: Option<TlsCaMode>,
 }
 
 impl ServerInfo {
@@ -254,6 +274,7 @@ impl ServerInfo {
             urls: v["urls"].as_array().into_iter().flatten().filter_map(text).collect(),
             tmp: text(&v["paths"]["tmp"]),
             persistent_pty: v["capabilities"]["persistentPty"].as_bool().unwrap_or(false),
+            tls_ca_mode: v["tlsCaMode"].as_str().and_then(TlsCaMode::parse),
         })
     }
 
@@ -361,6 +382,7 @@ impl ServerInfo {
                         let mut urls = Vec::new();
                         let mut tmp = None;
                         let mut persistent_pty = false;
+                        let mut tls_ca_mode: Option<TlsCaMode> = None;
                         while let Some(k) = map.next_key::<KeyStr<'de>>()? {
                             match &*k {
                                 "version" => version = map.next_value::<StrictLenientString>()?.0,
@@ -369,6 +391,7 @@ impl ServerInfo {
                                 "urls" => urls = map.next_value::<StringSeq>()?.0,
                                 "paths" => tmp = map.next_value::<PathsTmp>()?.0,
                                 "capabilities" => persistent_pty = map.next_value::<Capabilities>()?.0,
+                                "tlsCaMode" => tls_ca_mode = map.next_value::<StrictLenientString>()?.0.and_then(|m| TlsCaMode::parse(&m)),
                                 _ => {
                                     map.next_value::<StrictIgnored>()?;
                                 }
@@ -384,6 +407,7 @@ impl ServerInfo {
                             urls,
                             tmp,
                             persistent_pty,
+                            tls_ca_mode,
                         })))
                     }
                 }
@@ -451,7 +475,8 @@ impl From<crate::wire_error::WireError> for RequestError {
             WireKind::NotOpenCode { .. }
             | WireKind::TooLarge { .. }
             | WireKind::PartialOutput { .. }
-            | WireKind::Shape(_) => RequestError::body(e.to_string()),
+            | WireKind::Shape(_)
+            | WireKind::AuthorityRetired => RequestError::body(e.to_string()),
         }
     }
 }
@@ -477,7 +502,7 @@ pub async fn probe_with(http: &HttpBase, timeout: Duration, retries: u32, delay:
         match fetch_info(http, left).await {
             Ok(Some(info)) => {
                 clear_intercepted(&http.url);
-                return ProbeResult::Healthy { version: Some(info.version), hostname: info.hostname };
+                return ProbeResult::Healthy { version: Some(info.version), hostname: info.hostname, tls_ca_mode: info.tls_ca_mode };
             }
             Ok(None) => return ProbeResult::Unreachable,
             Err(RequestError::Intercepted(_)) => {

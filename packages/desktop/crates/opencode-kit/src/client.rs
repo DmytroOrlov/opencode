@@ -56,7 +56,7 @@ pub mod web;
 mod wire;
 mod worker;
 
-pub use automations::{AutomationEndpoint, is_automation_endpoint_unsupported};
+pub use automations::{AutomationEndpoint, is_automation_endpoint_unsupported}; pub use http::AdmissionEpoch;
 pub use downloads::{DownloadError, MAX_DOWNLOAD_BYTES, export_filename, save_download, save_download_bytes, set_download_dir};
 #[cfg(not(target_arch = "wasm32"))] pub use downloads::save_download_file;
 pub use hub::{CoalesceOutcome, EventHub, EventReceiver, EventTryIter, HUB_AT, SseStreamFilter, connect_workers, heard_at, heard_at_us, try_coalesce_delta, try_coalesce_stream_event};
@@ -289,6 +289,9 @@ pub struct Server {
     pub(crate) agent: std::sync::Arc<std::sync::OnceLock<(String, ureq::Agent)>>,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) transport: std::sync::Arc<flight::TransportState>,
+    /// Managed admission epoch (sidecar generations only): shared with every `Server`
+    /// minted from one publication; once retired, this client never sends again.
+    pub(crate) admission: Option<std::sync::Arc<http::AdmissionEpoch>>,
 }
 
 impl std::fmt::Debug for Server {
@@ -324,13 +327,13 @@ impl Server {
         let auth = password
             .filter(|p| !p.is_empty())
             .map(|p| format!("Basic {}", base64(format!("opencode:{p}").as_bytes())));
-        Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), transport: std::sync::Arc::default(), base: clean, auth, media_refs: false, remote_files: false, scope: None }
+        Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), transport: std::sync::Arc::default(), base: clean, auth, media_refs: false, remote_files: false, scope: None, admission: None }
     }
 
     /// `base` with no password (not even the environment's), for a caller that brings its own.
     pub fn anonymous(base: &str) -> Server {
         let clean = base.trim_end_matches('/').to_owned();
-        Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), transport: std::sync::Arc::default(), base: clean, auth: None, media_refs: false, remote_files: false, scope: None }
+        Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), transport: std::sync::Arc::default(), base: clean, auth: None, media_refs: false, remote_files: false, scope: None, admission: None }
     }
 
     /// Joins `self.base` (without surrounding whitespace, `#fragment`, or trailing `/`) with

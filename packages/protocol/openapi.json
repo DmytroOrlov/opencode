@@ -29044,6 +29044,17 @@
             "required": ["tmp"],
             "additionalProperties": false
           },
+          "tlsCaMode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["bundled", "system"]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "capabilities": {
             "anyOf": [
               {
