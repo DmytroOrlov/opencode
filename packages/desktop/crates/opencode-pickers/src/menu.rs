@@ -45,6 +45,7 @@ pub enum Gesture {
 pub enum MenuKind {
     Agent,
     Effort,
+    FallbackEffort,
     Speed,
     Project,
 }
@@ -53,6 +54,7 @@ impl MenuKind {
     pub fn kind(self) -> Kind {
         match self {
             Self::Agent => Kind::Agent,
+            Self::FallbackEffort => Kind::FallbackEffort,
             Self::Effort => Kind::Effort,
             Self::Speed => Kind::Speed,
             Self::Project => Kind::Project,
@@ -62,10 +64,11 @@ impl MenuKind {
     pub fn from_kind(kind: Kind) -> Option<Self> {
         match kind {
             Kind::Agent => Some(Self::Agent),
+            Kind::FallbackEffort => Some(Self::FallbackEffort),
             Kind::Effort => Some(Self::Effort),
             Kind::Speed => Some(Self::Speed),
             Kind::Project => Some(Self::Project),
-            Kind::Model => None,
+            Kind::Model | Kind::Fallback => None,
         }
     }
 }
@@ -76,7 +79,7 @@ impl MenuKind {
 pub enum State {
     #[default]
     Closed,
-    Model,
+    Model(Kind),
     Menu {
         kind: MenuKind,
         modality: Modality,
@@ -88,7 +91,7 @@ impl State {
     pub fn kind(&self) -> Option<Kind> {
         match self {
             Self::Closed => None,
-            Self::Model => Some(Kind::Model),
+            Self::Model(kind) => Some(*kind),
             Self::Menu { kind, .. } => Some(kind.kind()),
         }
     }
@@ -161,7 +164,7 @@ pub fn step(state: &mut State, event: Event<'_>) -> Effect {
             }
             match MenuKind::from_kind(kind) {
                 None => {
-                    *state = State::Model;
+                    *state = State::Model(kind);
                     Effect::FocusModelSearch
                 }
                 Some(mk) => {
@@ -188,7 +191,7 @@ pub fn step(state: &mut State, event: Event<'_>) -> Effect {
             let prev = std::mem::take(state);
             match prev {
                 State::Closed => Effect::None,
-                State::Model => match reason {
+                State::Model(_) => match reason {
                     CloseReason::Replaced => Effect::LeaveFocus,
                     CloseReason::Picked | CloseReason::Escape | CloseReason::Tab | CloseReason::Outside => Effect::FocusComposer,
                 },
