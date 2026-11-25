@@ -1442,7 +1442,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UnknownErrorEncoded"
+                  "$ref": "#/components/schemas/UnknownErrorEncoded_c4f29c80427d"
                 }
               }
             }
@@ -2954,7 +2954,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UnknownErrorEncoded"
+                  "$ref": "#/components/schemas/UnknownErrorEncoded_c4f29c80427d"
                 }
               }
             }
@@ -3062,7 +3062,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UnknownErrorEncoded"
+                  "$ref": "#/components/schemas/UnknownErrorEncoded_c4f29c80427d"
                 }
               }
             }
@@ -3205,7 +3205,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UnknownErrorEncoded"
+                  "$ref": "#/components/schemas/UnknownErrorEncoded_c4f29c80427d"
                 }
               }
             }
@@ -3335,7 +3335,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UnknownErrorEncoded"
+                  "$ref": "#/components/schemas/UnknownErrorEncoded_c4f29c80427d"
                 }
               }
             }
@@ -4967,7 +4967,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UnknownErrorEncoded"
+                  "$ref": "#/components/schemas/UnknownErrorEncoded_c4f29c80427d"
                 }
               }
             }
@@ -10601,6 +10601,7 @@
                     "session.compaction.started",
                     "session.compaction.delta",
                     "session.compaction.ended",
+                    "session.compaction.published",
                     "session.compaction.failed",
                     "session.revert.staged",
                     "session.revert.cleared",
@@ -10714,6 +10715,7 @@
                           "session.compaction.started",
                           "session.compaction.delta",
                           "session.compaction.ended",
+                          "session.compaction.published",
                           "session.compaction.failed",
                           "session.revert.staged",
                           "session.revert.cleared",
@@ -16959,7 +16961,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UnknownErrorEncoded"
+                  "$ref": "#/components/schemas/UnknownErrorEncoded_c4f29c80427d"
                 }
               }
             }
@@ -17773,6 +17775,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LocationNotFoundErrorEncoded"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "UnknownError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnknownErrorEncoded_e307db54c7af"
                 }
               }
             }
@@ -18749,6 +18761,16 @@
               }
             ]
           },
+          "fallback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Config.ModelSelectionEncoded"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "default_agent": {
             "type": "string"
           },
@@ -19579,6 +19601,33 @@
         },
         "additionalProperties": false
       },
+      "Config.ModelSelectionEncoded": {
+        "anyOf": [
+          {
+            "type": "string",
+            "pattern": "^[^/#]+\\/[^#]+(?:#[^#]+)?$"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "providerID": {
+                "type": "string",
+                "pattern": "^[^/#]+$"
+              },
+              "model": {
+                "type": "string",
+                "pattern": "^[^#]+$"
+              },
+              "variant": {
+                "type": "string",
+                "pattern": "^[^#]+$"
+              }
+            },
+            "required": ["providerID", "model"],
+            "additionalProperties": false
+          }
+        ]
+      },
       "Config.Patch": {
         "type": "object",
         "properties": {
@@ -19591,9 +19640,31 @@
                 "type": "null"
               }
             ]
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "providerID": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "variant": {
+                    "type": "string"
+                  }
+                },
+                "required": ["providerID", "model"],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
-        "required": ["shell"],
         "additionalProperties": false
       },
       "Config.Plugin.EntryEncoded": {
@@ -19644,6 +19715,9 @@
                 "enum": [false]
               }
             ]
+          },
+          "splashAdaptiveSseTimeout": {
+            "type": "boolean"
           },
           "compaction": {
             "$ref": "#/components/schemas/Provider.Compaction"
@@ -25019,6 +25093,9 @@
               }
             ]
           },
+          "splashAdaptiveSseTimeout": {
+            "type": "boolean"
+          },
           "compaction": {
             "$ref": "#/components/schemas/Provider.Compaction"
           },
@@ -25773,6 +25850,9 @@
             "$ref": "#/components/schemas/session.compaction.ended"
           },
           {
+            "$ref": "#/components/schemas/session.compaction.published"
+          },
+          {
             "$ref": "#/components/schemas/session.compaction.failed"
           },
           {
@@ -26525,6 +26605,15 @@
             "required": ["created"],
             "additionalProperties": false
           },
+          "candidateID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "summaryID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "published": {
+            "type": "boolean"
+          },
           "status": {
             "type": "string",
             "enum": ["completed"]
@@ -26575,6 +26664,15 @@
             "required": ["created"],
             "additionalProperties": false
           },
+          "candidateID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "summaryID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "published": {
+            "type": "boolean"
+          },
           "status": {
             "type": "string",
             "enum": ["failed"]
@@ -26618,6 +26716,15 @@
             },
             "required": ["created"],
             "additionalProperties": false
+          },
+          "candidateID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "summaryID": {
+            "$ref": "#/components/schemas/Session.Message.ID"
+          },
+          "published": {
+            "type": "boolean"
           },
           "status": {
             "type": "string",
@@ -28102,7 +28209,7 @@
         "required": ["_tag", "message"],
         "additionalProperties": false
       },
-      "UnknownErrorEncoded": {
+      "UnknownErrorEncoded_c4f29c80427d": {
         "type": "object",
         "properties": {
           "_tag": {
@@ -28116,6 +28223,41 @@
             "anyOf": [
               {
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["_tag", "message"],
+        "additionalProperties": false
+      },
+      "UnknownErrorEncoded_e307db54c7af": {
+        "type": "object",
+        "properties": {
+          "_tag": {
+            "type": "string",
+            "enum": ["UnknownError"]
+          },
+          "message": {
+            "type": "string"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["CONFIG_COMMITTED_BUT_UNPUBLISHED", "CONFIG_COMMITTED_WITH_POSTPUBLICATION_FAILURE"]
               },
               {
                 "type": "null"
@@ -28469,6 +28611,9 @@
           },
           {
             "$ref": "#/components/schemas/session.compaction.ended"
+          },
+          {
+            "$ref": "#/components/schemas/session.compaction.published"
           },
           {
             "$ref": "#/components/schemas/session.compaction.failed"
@@ -30672,6 +30817,15 @@
               },
               "tokens": {
                 "$ref": "#/components/schemas/TokenUsage.Info"
+              },
+              "candidateID": {
+                "$ref": "#/components/schemas/Session.Message.ID"
+              },
+              "summaryID": {
+                "$ref": "#/components/schemas/Session.Message.ID"
+              },
+              "checkpointMetadata": {
+                "type": "object"
               }
             },
             "required": ["sessionID", "reason", "text"],
@@ -30732,6 +30886,9 @@
               "inputID": {
                 "$ref": "#/components/schemas/Session.Message.ID"
               },
+              "candidateID": {
+                "$ref": "#/components/schemas/Session.Message.ID"
+              },
               "cost": {
                 "$ref": "#/components/schemas/Money.USD"
               },
@@ -30740,6 +30897,61 @@
               }
             },
             "required": ["sessionID", "reason", "error"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "durable", "data"],
+        "additionalProperties": false
+      },
+      "session.compaction.published": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["session.compaction.published"]
+          },
+          "durable": {
+            "type": "object",
+            "properties": {
+              "aggregateID": {
+                "type": "string"
+              },
+              "seq": {
+                "$ref": "#/components/schemas/Event.Seq"
+              },
+              "version": {
+                "$ref": "#/components/schemas/Event.VersionEncoded_c77c5abcb68d"
+              }
+            },
+            "required": ["aggregateID", "seq", "version"],
+            "additionalProperties": false
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "candidateID": {
+                "$ref": "#/components/schemas/Session.Message.ID"
+              },
+              "summaryID": {
+                "$ref": "#/components/schemas/Session.Message.ID"
+              }
+            },
+            "required": ["sessionID", "candidateID", "summaryID"],
             "additionalProperties": false
           }
         },
@@ -30792,6 +31004,9 @@
                 "enum": ["auto", "manual"]
               },
               "inputID": {
+                "$ref": "#/components/schemas/Session.Message.ID"
+              },
+              "candidateID": {
                 "$ref": "#/components/schemas/Session.Message.ID"
               }
             },

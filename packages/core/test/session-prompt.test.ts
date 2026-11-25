@@ -287,6 +287,56 @@ const forkInlineParent = Effect.fnUntraced(function* (id: string, directory: str
 })
 
 describe("Session.prompt", () => {
+  it.effect("starts execution when resume is explicitly true", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* Session.Service
+      executionCalls.length = 0
+      wakeCalls.length = 0
+
+      yield* session.prompt({
+        sessionID,
+        text: "Run explicitly",
+        resume: true,
+      })
+
+      expect(executionCalls).toEqual([])
+      expect(wakeCalls).toEqual([sessionID])
+    }),
+  )
+
+  it.effect("returns the original recorded message when the ID is retried", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* Session.Service
+      const input = {
+        sessionID,
+        id: messageID,
+        text: "Fix the failing tests",
+        resume: false,
+      }
+
+      const first = yield* session.prompt(input)
+      const retried = yield* session.prompt(input)
+
+      expect(retried).toEqual(first)
+      expect(yield* session.messages({ sessionID })).toEqual([])
+      expect(yield* admittedCount).toBe(1)
+    }),
+  )
+
+  it.effect("delegates execution continuation through SessionExecution", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* Session.Service
+      executionCalls.length = 0
+      wakeCalls.length = 0
+      yield* session.resume(sessionID)
+      expect(executionCalls).toEqual([sessionID])
+      expect(wakeCalls).toEqual([])
+    }),
+  )
+
   it.effect("exposes the execution registry", () =>
     Effect.gen(function* () {
       const session = yield* Session.Service

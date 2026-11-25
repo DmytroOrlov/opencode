@@ -24,6 +24,8 @@ export interface WebSocketChannelExchange {
   }
   readonly fallback: () => Stream.Stream<string, AIError>
   readonly driver: WebSocketChannelDriver
+  /** The owning physical generation, asked immediately before the actual frame send. */
+  readonly dispatch?: import("../generation.js").GenerationDispatch
 }
 
 export interface WebSocketChannelDriver {

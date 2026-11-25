@@ -1327,18 +1327,22 @@ export function createData(config: CreateDataInput) {
         result.session.invalidate(event.data.sessionID)
         refresh(() => result.session.sync(event.data.sessionID))
         return
-      case "session.compaction.started":
+      case "session.compaction.started": {
         if (event.data.inputID) removePending(event.data.sessionID, event.data.inputID)
+        const candidateID = event.data.candidateID
         message.insert(event.data.sessionID, {
-          id: event.data.inputID ?? SessionMessage.ID.fromEvent(event.id),
+          id: candidateID ?? event.data.inputID ?? SessionMessage.ID.fromEvent(event.id),
           type: "compaction",
           status: "running",
           reason: event.data.reason,
           summary: "",
+          candidateID,
+          published: candidateID === undefined ? undefined : false,
           time: { created: event.created },
         })
         if (event.data.inputID) compacting.get(event.data.sessionID)?.observed.add(event.data.inputID)
         return
+      }
       case "session.execution.succeeded":
       case "session.execution.failed":
       case "session.execution.interrupted":
@@ -1416,9 +1420,66 @@ export function createData(config: CreateDataInput) {
           if (current?.status === "running") current.summary += event.data.text
         })
         return
-      case "session.compaction.ended":
+      case "session.compaction.ended": {
+        const refreshCompaction = () => {
+          sync.invalidate(`session.message:${event.data.sessionID}`)
+          refresh(() => result.session.message.sync(event.data.sessionID))
+        }
         message.update(event.data.sessionID, (draft, index) => {
-          const position = draft.findLastIndex((item) => item.type === "compaction" && item.status === "running")
+          const candidateID = event.data.candidateID
+          const metadata =
+            event.data.checkpointMetadata === undefined
+              ? event.metadata
+              : { ...(event.metadata ?? {}), ...event.data.checkpointMetadata }
+          if (candidateID) {
+            // A replayed historical candidate without durable evidence has no locally provable retained range.
+            // Refresh the authoritative stored row instead of guessing that its summary is usable.
+            if (event.data.checkpointMetadata === undefined) {
+              refreshCompaction()
+              return
+            }
+            const position = draft.findIndex((item) => item.type === "compaction" && item.id === candidateID)
+            const current = draft[position]
+            if (
+              current?.type !== "compaction" ||
+              current.id !== candidateID ||
+              event.data.summaryID === undefined ||
+              event.data.summaryID === candidateID
+            ) {
+              refreshCompaction()
+              return
+            }
+            if (current.status === "completed") {
+              // Re-delivery is idempotent; never downgrade a row the Published event already promoted.
+              if (current.candidateID !== candidateID || current.summaryID !== event.data.summaryID) refreshCompaction()
+              return
+            }
+            if (current.status !== "running" || current.candidateID !== candidateID) {
+              refreshCompaction()
+              return
+            }
+            Object.assign(current, {
+              status: "completed",
+              reason: event.data.reason,
+              model: event.data.model,
+              native: event.data.native,
+              summary: event.data.text,
+              cost: event.data.cost,
+              tokens: event.data.tokens,
+              metadata: { ...current.metadata, ...metadata },
+              summaryID: event.data.summaryID,
+              published: false,
+            })
+            return
+          }
+          // A summary identity without a candidate is malformed, never a legacy completion.
+          if (event.data.summaryID !== undefined) {
+            refreshCompaction()
+            return
+          }
+          const position = draft.findLastIndex(
+            (item) => item.type === "compaction" && item.status === "running" && item.candidateID === undefined,
+          )
           const current = draft[position]
           if (current?.type === "compaction") {
             Object.assign(current, {
@@ -1429,6 +1490,7 @@ export function createData(config: CreateDataInput) {
               summary: event.data.text,
               cost: event.data.cost,
               tokens: event.data.tokens,
+              metadata: { ...current.metadata, ...metadata },
             })
             return
           }
@@ -1442,14 +1504,78 @@ export function createData(config: CreateDataInput) {
             summary: event.data.text,
             cost: event.data.cost,
             tokens: event.data.tokens,
+            metadata,
             time: { created: event.created },
           })
         })
         return
-      case "session.compaction.failed":
+      }
+      case "session.compaction.published": {
+        const refreshCompaction = () => {
+          sync.invalidate(`session.message:${event.data.sessionID}`)
+          refresh(() => result.session.message.sync(event.data.sessionID))
+        }
+        message.update(event.data.sessionID, (draft) => {
+          const position = draft.findIndex((item) => item.type === "compaction" && item.id === event.data.candidateID)
+          const current = draft[position]
+          if (
+            current?.type !== "compaction" ||
+            current.status !== "completed" ||
+            current.candidateID !== event.data.candidateID ||
+            current.summaryID !== event.data.summaryID
+          ) {
+            refreshCompaction()
+            return
+          }
+          if (current.metadata?.checkpointEvidence === "legacy-replay-unproven") {
+            refreshCompaction()
+            return
+          }
+          if (current.published === true) return
+          if (current.published !== false) {
+            refreshCompaction()
+            return
+          }
+          current.published = true
+        })
+        return
+      }
+      case "session.compaction.failed": {
         if (event.data.inputID) removePending(event.data.sessionID, event.data.inputID)
+        const refreshCompaction = () => {
+          sync.invalidate(`session.message:${event.data.sessionID}`)
+          refresh(() => result.session.message.sync(event.data.sessionID))
+        }
         message.update(event.data.sessionID, (draft, index) => {
-          const position = draft.findLastIndex((item) => item.type === "compaction" && item.status === "running")
+          const candidateID = event.data.candidateID
+          if (candidateID) {
+            const position = draft.findIndex((item) => item.type === "compaction" && item.id === candidateID)
+            const current = draft[position]
+            if (current?.type !== "compaction" || current.id !== candidateID) {
+              refreshCompaction()
+              return
+            }
+            // A terminal successful pair is never downgraded by late cancellation cleanup.
+            if (current.status === "completed" || current.status === "failed") return
+            if (current.status !== "running" || current.candidateID !== candidateID) {
+              refreshCompaction()
+              return
+            }
+            Object.assign(current, {
+              status: "failed",
+              reason: event.data.reason,
+              error: event.data.error,
+              cost: event.data.cost,
+              tokens: event.data.tokens,
+              candidateID,
+              summaryID: undefined,
+              published: false,
+            })
+            return
+          }
+          const position = draft.findLastIndex(
+            (item) => item.type === "compaction" && item.status === "running" && item.candidateID === undefined,
+          )
           const current = draft[position]
           const failed: Extract<SessionMessageInfo, { type: "compaction"; status: "failed" }> = {
             id: current?.id ?? event.data.inputID ?? SessionMessage.ID.fromEvent(event.id),
@@ -1470,6 +1596,7 @@ export function createData(config: CreateDataInput) {
         })
         if (event.data.inputID) compacting.get(event.data.sessionID)?.observed.add(event.data.inputID)
         return
+      }
       case "permission.asked":
         if (store.session.permission[event.data.sessionID]?.some((request) => request.id === event.data.id)) return
         setStore("session", "permission", event.data.sessionID, [

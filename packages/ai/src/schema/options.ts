@@ -98,6 +98,9 @@ export interface HttpOptions {
   readonly encoding?: RequestEncoding
   /** Client certificate presented to HTTPS endpoints that request one (mutual TLS). */
   readonly tls?: ClientTls
+  /** Explicit opt-in to per-response adaptive SSE timing for a verified loopback origin. */
+  readonly splashAdaptiveSseTimeout?: boolean
+  readonly splashAdaptiveEndpoint?: string
 }
 
 /** HTTP settings for one request. */
@@ -142,6 +145,8 @@ export const mergeTransport = (...items: ReadonlyArray<TransportOptions | undefi
       body: mergeJsonRecords(...http.map((item) => item?.body)),
       encoding: last(http.map((item) => item?.encoding)),
       tls: last(http.map((item) => item?.tls)),
+      splashAdaptiveSseTimeout: last(http.map((item) => item?.splashAdaptiveSseTimeout)),
+      splashAdaptiveEndpoint: last(http.map((item) => item?.splashAdaptiveEndpoint)),
     }),
   }
 }

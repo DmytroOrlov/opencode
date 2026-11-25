@@ -25,8 +25,8 @@ import { SessionStore } from "@opencode/core/session/store"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
-import { asc, eq, sql } from "drizzle-orm"
-import { Effect, Schema } from "effect"
+import { and, asc, eq, sql } from "drizzle-orm"
+import { Cause, Effect, Exit, Schema } from "effect"
 import { testEffect } from "./lib/effect"
 import legacyMedia from "./fixture/native/2.0.14-media.json"
 
@@ -346,14 +346,47 @@ it.effect("skips a malformed native window and replays the history before it", (
   Effect.gen(function* () {
     const s = yield* setup
     yield* s.prompt("before")
-    yield* s.compact({ messages: [{ role: "invalid", content: [] }] })
+    yield* s.compact(native)
+    const store = yield* SessionStore.Service
+    expect((yield* store.context(sessionID)).map((message) => message.type)).toEqual(["compaction"])
+
+    // Simulate a malformed native window already persisted by an older version.
+    // The current projector must not publish this invalid completion itself.
+    const malformed = { messages: [{ role: "invalid", content: [] }] }
+    yield* s.db
+      .update(SessionMessageTable)
+      .set({ data: sql`json_set(${SessionMessageTable.data}, '$.native', json(${JSON.stringify(malformed)}))` })
+      .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "compaction")))
+      .run()
+    expect(
+      (yield* s.db
+        .select()
+        .from(SessionMessageTable)
+        .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "compaction")))
+        .get())?.data,
+    ).toMatchObject({ native: malformed })
     yield* s.prompt("after")
     const history = yield* SessionHistory.load(s.db, sessionID, target)
     expect(toLLMMessages(history, model.ref).map((message) => message.content)).toEqual([
       [Message.text("before")],
       [Message.text("after")],
     ])
+    expect((yield* store.context(sessionID)).map((message) => message.type)).toEqual(["user", "user"])
+  }),
+)
+
+it.effect("rejects a newly published malformed native window without hiding the transcript", () =>
+  Effect.gen(function* () {
+    const s = yield* setup
+    yield* s.prompt("before")
+    const result = yield* Effect.exit(s.compact({ messages: [{ role: "invalid", content: [] }] }))
+    expect(Exit.isFailure(result)).toBe(true)
+    if (Exit.isFailure(result)) {
+      expect(Cause.prettyErrors(result.cause).map((error) => error.message)).toContain(
+        "Compaction completion has no usable summary content",
+      )
+    }
     const store = yield* SessionStore.Service
-    expect((yield* store.context(sessionID)).map((message) => message.type)).toEqual(["compaction", "user"])
+    expect((yield* store.context(sessionID)).map((message) => message.type)).toEqual(["user"])
   }),
 )

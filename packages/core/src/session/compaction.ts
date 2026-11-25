@@ -33,7 +33,7 @@ import { SessionCompactionSubagents } from "./compaction-subagents.js"
 import type { SessionContext } from "./context.js"
 import { SessionEvent } from "./event.js"
 import { SessionHistory } from "./history.js"
-import type { SessionMessage } from "./message.js"
+import { SessionMessage } from "./message.js"
 import { SessionModelRequest } from "./model-request.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { SessionRunnerRetry } from "./runner/retry.js"
@@ -62,9 +62,23 @@ export type Estimate = { readonly measured: number; readonly estimated: number }
 
 export type Trigger =
   /** `overflow`: the provider just rejected this context as too long. `estimate` is `estimatePrompt(context)`. */
-  | { readonly reason: "auto" | "overflow"; readonly context: SessionContext.Loaded; readonly estimate?: Estimate }
+  | {
+      readonly reason: "auto" | "overflow"
+      readonly context: SessionContext.Loaded
+      readonly estimate?: Estimate
+      /** Set when the caller already published Started for this candidate. */
+      readonly candidateID?: SessionMessage.ID
+      readonly started?: boolean
+    }
   /** `inputID` is the `/compact` inbox item, whose message shows the outcome. */
-  | { readonly reason: "manual"; readonly context: SessionContext.Loaded; readonly inputID: SessionMessage.ID }
+  | {
+      readonly reason: "manual"
+      readonly context: SessionContext.Loaded
+      readonly inputID: SessionMessage.ID
+      readonly candidateID?: SessionMessage.ID
+      /** The runner atomically publishes InboxDelivered and Started before invoking compaction. */
+      readonly started?: boolean
+    }
 
 export type Outcome =
   /** Only `auto` skips: the context fits, or automatic compaction is off. */
@@ -86,6 +100,8 @@ export interface Interface extends State.Transformable<Editor> {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionCompaction") {}
 
+export const manualCandidateID = (inputID: SessionMessage.ID) => inputID
+
 /**
  * A summary fills `text`, and references the messages it keeps verbatim with `metadata.keepID`; history
  * rebuilds their text from that. A native compaction fills `native.messages` with its replacement window.
@@ -104,6 +120,7 @@ type Prepared = Effect.Success<ReturnType<SessionModelRequest.Interface["compact
 
 type Streamed = {
   readonly text: string
+  readonly successful: boolean
 }
 
 /** A summary run off the critical path: it covers only `messages`, streams no deltas, and bills into `usage`. */
@@ -317,29 +334,69 @@ export const layer = Layer.effect(
         return { status: "skipped" }
       const held = precomputed.get(context.session.id)
       precomputed.delete(context.session.id)
-      const native = context.model.compaction?.type === "native"
-      const model = yield* selectModel(context, settings.buffer, native)
-      // The provider just rejected this context, so the estimate ran low; the first attempt already aims below it.
-      const budget =
-        trigger.reason === "overflow"
-          ? Math.min(model.cap, Math.floor(total(trigger.estimate ?? estimatePrompt(context)) * SHRINK_STEPS[0]))
-          : model.cap
+      // One candidate identity per compaction: manual reuses the inbox item, automatic allocates a fresh one, and
+      // every later event names that same candidate.
+      const candidateID =
+        trigger.candidateID ??
+        (trigger.reason === "manual" ? manualCandidateID(trigger.inputID) : SessionMessage.ID.create())
+      const owned: Trigger = { ...trigger, candidateID }
+      // Opening the candidate's row and installing the interruption handler below are one uninterruptible step, so an
+      // interrupt cannot land between them and leave a running row nothing settles. A skipped candidate never gets
+      // here, so it never gets a failure of its own.
+      return yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          // The runner opened the manual compaction's message when it delivered the `/compact` item. An automatic
+          // one opens here, before any wait, so a background summary still being written shows as a running compaction.
+          if (trigger.started !== true)
+            yield* bus.publish(SessionEvent.Compaction.Started, {
+              sessionID: context.session.id,
+              reason: trigger.reason === "manual" ? "manual" : "auto",
+              ...(trigger.reason === "manual" ? { inputID: trigger.inputID } : {}),
+              candidateID,
+            })
+          // Model selection, waiting for a background summary and streaming stay interruptible; the handler names the
+          // candidate this call started, so it can only ever settle that row. The manual candidate's outcome is the
+          // runner's to publish, so no duplicate failure comes from here.
+          return yield* restore(
+            Effect.gen(function* () {
+              const native = context.model.compaction?.type === "native"
+              const model = yield* selectModel(context, settings.buffer, native)
+              // The provider just rejected this context, so the estimate ran low; the first attempt already aims below it.
+              const budget =
+                trigger.reason === "overflow"
+                  ? Math.min(
+                      model.cap,
+                      Math.floor(total(trigger.estimate ?? estimatePrompt(context)) * SHRINK_STEPS[0]),
+                    )
+                  : model.cap
 
-      const selected = model.context === context ? trigger : { ...trigger, context: model.context }
-      // The runner opened the manual compaction's message when it delivered the `/compact` item. An automatic one
-      // opens here, before any wait, so a background summary still being written shows as a running compaction.
-      if (trigger.reason !== "manual")
-        yield* bus.publish(SessionEvent.Compaction.Started, { sessionID: context.session.id, reason: "auto" })
-      const swapped = held ? yield* usePrecomputed(selected, held, budget, native) : undefined
-      const compaction = swapped
-        ? Effect.succeed(swapped)
-        : native
-          ? compactNatively(selected, budget, settings.keep)
-          : summarize(selected, budget, settings.keep)
-      return yield* compaction.pipe(
-        Effect.matchEffect({
-          onSuccess: (result) => publish(selected, result),
-          onFailure: (failure) => publish(selected, failure),
+              const selected: Trigger = model.context === context ? owned : { ...owned, context: model.context }
+              const swapped = held ? yield* usePrecomputed(selected, held, budget, native) : undefined
+              const compaction = swapped
+                ? Effect.succeed(swapped)
+                : native
+                  ? compactNatively(selected, budget, settings.keep)
+                  : summarize(selected, budget, settings.keep)
+              return yield* compaction.pipe(
+                Effect.matchEffect({
+                  onSuccess: (result) => publish(selected, result),
+                  onFailure: (failure) => publish(selected, failure),
+                }),
+              )
+            }),
+          ).pipe(
+            Effect.onInterrupt(() =>
+              trigger.reason === "manual"
+                ? Effect.void
+                : publish(owned, {
+                    error: { type: "compaction.interrupted", message: "Compaction was interrupted" },
+                  }).pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("automatic compaction interruption settlement failed", { cause }),
+                    ),
+                  ),
+            ),
+          )
         }),
       )
     })
@@ -532,7 +589,7 @@ export const layer = Layer.effect(
             size && { ...size, estimated: size.estimated + Token.estimate(prompt) },
           )
           const reply = yield* stream(context, prompted, prepared.options, background)
-          if (filled(reply.text)) return reply
+          if (reply.successful && filled(reply.text)) return reply
 
           const nudged = fitOutput(
             { ...prompted, messages: [...prompted.messages, Message.user(NUDGE)] },
@@ -540,7 +597,7 @@ export const layer = Layer.effect(
             size && { ...size, estimated: size.estimated + Token.estimate(prompt) + Token.estimate(NUDGE) },
           )
           const retry = yield* stream(context, nudged, prepared.options, background)
-          if (filled(retry.text)) return retry
+          if (retry.successful && filled(retry.text)) return retry
           return yield* Effect.fail<Failure>({
             error: {
               type: "compaction.failed",
@@ -603,14 +660,23 @@ export const layer = Layer.effect(
         Effect.fail<Failure>({ error: { type: "provider.unsupported-operation", message } })
       const prepared = yield* prepare(context, context.messages, budget, "session")
 
-      const toResult = (window: ReadonlyArray<Message>, usage: Usage | undefined) =>
-        spend(context.session.id, usage && SessionUsage.record(usage, context.model.cost)).pipe(
-          Effect.as<Result>({
-            text: "",
-            // Plain JSON, not the schema encoder: provider metadata can hold undefined entries, which it rejects.
-            native: { messages: JSON.parse(JSON.stringify(window)) },
-          }),
+      const toResult = (window: ReadonlyArray<Message>, usage: Usage | undefined) => {
+        // Plain JSON, not the schema encoder: provider metadata can hold undefined entries, which it rejects.
+        const result: Result = {
+          text: "",
+          native: { messages: JSON.parse(JSON.stringify(window)) },
+        }
+        if (!SessionHistory.isUsableCompactionContent(result))
+          return Effect.fail<Failure>({
+            error: {
+              type: "compaction.failed",
+              message: "Native compaction produced no usable replacement window",
+            },
+          })
+        return spend(context.session.id, usage && SessionUsage.record(usage, context.model.cost)).pipe(
+          Effect.as(result),
         )
+      }
 
       const send = (request: LLMRequest) => {
         if (ai.canCompact(request, { mechanism: "trigger" })) {
@@ -829,7 +895,7 @@ export const layer = Layer.effect(
 
       return llm.stream(request, options).pipe(
         Stream.runFoldEffect(
-          (): Streamed => ({ text: "" }),
+          (): Streamed => ({ text: "", successful: false }),
           (streamed, event): Effect.Effect<Streamed, AIError | Failure> => {
             if (LLMEvent.is.textDelta(event)) {
               const next = { ...streamed, text: streamed.text + event.text }
@@ -861,12 +927,22 @@ export const layer = Layer.effect(
                     })
                   case "content-filter":
                     return unusable(contentFilterError("Compaction summary was blocked by the provider", event.detail))
-                  default:
-                    return Effect.succeed(streamed)
+                  case "tool-calls":
+                    return Effect.succeed({ ...streamed, successful: false })
+                  case "stop":
+                    return Effect.succeed({ ...streamed, successful: true })
                 }
               }),
             )
           },
+        ),
+        Effect.flatMap((streamed) =>
+          streamed.successful || streamed.text.trim() === ""
+            ? Effect.succeed(streamed)
+            : unusable({
+                type: "compaction.failed",
+                message: "Compaction response ended without a successful summary finish",
+              }),
         ),
       )
     }
@@ -904,13 +980,19 @@ export const layer = Layer.effect(
         tokens: supplied.tokens,
         cost: SessionUsage.calculateCost(context.model.cost, supplied.tokens),
       }
-      return spend(context.session.id, usage, background?.usage).pipe(
-        Effect.as<Result>({
-          text: supplied.summary,
-          native: supplied.native,
-          metadata: supplied.metadata,
-        }),
-      )
+      const result: Result = {
+        text: supplied.summary,
+        native: supplied.native,
+        metadata: supplied.metadata,
+      }
+      if (!SessionHistory.isUsableCompactionContent(result))
+        return Effect.fail<Failure>({
+          error: {
+            type: "compaction.failed",
+            message: "Compaction hook supplied no usable summary",
+          },
+        })
+      return spend(context.session.id, usage, background?.usage).pipe(Effect.as(result))
     }
 
     /**
@@ -948,11 +1030,30 @@ export const layer = Layer.effect(
           sessionID,
           reason,
           inputID: trigger.reason === "manual" ? trigger.inputID : undefined,
+          candidateID: trigger.candidateID,
           error: outcome.error,
           ...usage,
         })
         return { status: "failed", error: outcome.error }
       }
+
+      const usable = SessionHistory.isUsableCompactionContent(outcome)
+      if (!usable) {
+        const error = { type: "compaction.failed", message: "Compaction produced no usable summary" } as const
+        yield* bus.publish(SessionEvent.Compaction.Failed, {
+          sessionID,
+          reason,
+          inputID: trigger.reason === "manual" ? trigger.inputID : undefined,
+          candidateID: trigger.candidateID,
+          error,
+          ...usage,
+        })
+        return { status: "failed", error }
+      }
+
+      const candidateID = trigger.candidateID
+      if (!candidateID) return yield* Effect.die(new Error("Compaction candidate identity was not established"))
+      const summaryID = SessionMessage.ID.create()
 
       // Read when the compaction lands, not when its summary was written: a background summary may predate them.
       const lists = (yield* flags.enabled("compaction_jobs"))
@@ -964,34 +1065,34 @@ export const layer = Layer.effect(
       const listed = Object.fromEntries(Object.entries(lists).filter(([, items]) => items.length > 0))
       const metadata = Object.keys(listed).length > 0 ? { ...listed, ...outcome.metadata } : outcome.metadata
 
-      yield* bus.publish(
-        SessionEvent.Compaction.Ended,
-        {
-          sessionID,
-          reason,
-          model: context.model.ref,
-          native: outcome.native,
-          text: outcome.text,
-          ...usage,
-        },
-        { metadata },
-      )
+      yield* bus.publishAll([
+        [
+          SessionEvent.Compaction.Ended,
+          {
+            sessionID,
+            reason,
+            model: context.model.ref,
+            native: outcome.native,
+            text: outcome.text,
+            candidateID,
+            summaryID,
+            checkpointMetadata: metadata ?? {},
+            ...usage,
+          },
+          { metadata },
+        ],
+        [SessionEvent.Compaction.Published, { sessionID, candidateID, summaryID }],
+      ])
       return { status: "completed" }
     })
 
     return Service.of({
       transform: state.transform,
       reload: state.reload,
-      // A manual compaction settles through its `/compact` inbox item, which the runner owns.
+      // A manual compaction settles through its `/compact` inbox item, which the runner owns. An automatic one
+      // settles through the candidate its own interrupt handler names.
       compact: (trigger) =>
-        compact(trigger).pipe(
-          Effect.onInterrupt(() =>
-            trigger.reason === "manual"
-              ? Effect.void
-              : publish(trigger, { error: { type: "compaction.interrupted", message: "Compaction was interrupted" } }),
-          ),
-          Effect.ensuring(Effect.sync(() => spent.delete(trigger.context.session.id))),
-        ),
+        compact(trigger).pipe(Effect.ensuring(Effect.sync(() => spent.delete(trigger.context.session.id)))),
       precompute,
     })
   }),

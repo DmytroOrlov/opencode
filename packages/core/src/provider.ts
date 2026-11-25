@@ -267,12 +267,14 @@ export function timeout(value: unknown) {
  * `family` (`gemini-pro`, `deepseek-flash`, ...) picks the `headerTimeout` default.
  */
 export function timeouts(settings: Readonly<Record<string, unknown>>, family?: string) {
+  const chunk = timeout(settings.chunkTimeout)
   return {
     timeout: timeout(settings.timeout),
     headerTimeout:
       timeout(settings.headerTimeout) ??
       (longHeaderFamilies.some((prefix) => family?.startsWith(prefix)) ? LONG_HEADER_TIMEOUT_MS : DEFAULT_TIMEOUT_MS),
-    chunkTimeout: timeout(settings.chunkTimeout) ?? DEFAULT_CHUNK_TIMEOUT_MS,
+    chunkTimeout: chunk ?? DEFAULT_CHUNK_TIMEOUT_MS,
+    splashAdaptiveSseTimeout: settings.splashAdaptiveSseTimeout === true && chunk === undefined,
   }
 }
 

@@ -2,12 +2,7 @@ import { createEffect, createSignal, on, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createComposerEditor } from "@/composer/editor/interaction"
 import type { ComposerPersistedState } from "@/composer/types"
-import {
-  DialogStoryRuntime,
-  STORY_DIRECTORY,
-  STORY_PROJECTS,
-  STORY_SERVER,
-} from "@/lab/dialog-story-runtime"
+import { DialogStoryRuntime, STORY_DIRECTORY, STORY_PROJECTS, STORY_SERVER } from "@/lab/dialog-story-runtime"
 import { useLocal } from "@/providers/models/selection"
 import { useLanguage } from "@/runtime/i18n/language"
 import { useDirectoryPicker } from "@/workspaces/selection/picker"
@@ -172,7 +167,17 @@ function DraftLanding(props: DraftArgs & { directory: string; setDirectory: (dir
     },
   })
 
-  const composer = { ...editor, model: { selection: local.model, paid: true, loading: false } }
+  const composer = {
+    ...editor,
+    model: {
+      selection: local.model,
+      fallback: { ...local.model, enabled: () => true },
+      fallbackStatus: "model" as const,
+      exchange: () => false,
+      paid: true,
+      loading: false,
+    },
+  }
 
   const openLocation = useNewSessionLocationDialog({ project, workspace, onDone: editor.restoreFocus })
 

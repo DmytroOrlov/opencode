@@ -1,4 +1,4 @@
-import { Cause, Clock, Duration, Effect, Layer, Stream } from "effect"
+import { Cause, Clock, Context, Duration, Effect, Layer, Option, Scope, Stream } from "effect"
 import {
   FetchHttpClient,
   Headers,
@@ -20,6 +20,8 @@ import {
   type RequestTimeout,
 } from "../schema/index.js"
 import { classifyProviderFailure, providerErrorMessage } from "../provider-error.js"
+import { CurrentFetchTransform, type Fetch as PlatformFetch } from "@opencode/util/effect/fetch-transform"
+import { CurrentGenerationDispatch, generationSuperseded, type GenerationDispatch } from "./generation.js"
 import {
   composeMiddleware,
   CurrentMiddleware,
@@ -34,6 +36,22 @@ import {
   type HttpOperation,
   type Interface,
 } from "./executor-service.js"
+import {
+  adaptiveBasis,
+  adaptiveTimeout,
+  CurrentSenderEvidence,
+  CurrentSsePolicy,
+  makeSseObservation,
+  preserveResponseProvenance,
+  senderOriginProven,
+  senderResponseProven,
+  type ReadDeadline,
+  type SenderEvidence,
+  type SseObservation,
+  type SsePolicy,
+} from "./sse.js"
+
+export { preserveResponseProvenance } from "./sse.js"
 
 export {
   composeMiddleware,
@@ -51,6 +69,20 @@ export type { HttpHandler, HttpMiddleware, Interface, RequestExecutorService } f
 
 const normalizedHeaders = (headers: Headers.Headers) =>
   Object.fromEntries(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]))
+
+/** Wrap the already-selected platform fetch with this generation's late acceptance. */
+const generationFetch =
+  (dispatch: GenerationDispatch, context: Context.Context<never>) =>
+  (fetch: PlatformFetch): PlatformFetch =>
+  async (input, init) => {
+    if (!(await Effect.runPromiseWith(context)(dispatch.accept))) throw generationSuperseded()
+    return fetch(input, init)
+  }
+
+/** Inside a middleware call, a recursive executor request must not inherit the outer generation. */
+const CurrentExecutorSend = Context.Reference<boolean>("@opencode/AI/RequestExecutor/CurrentExecutorSend", {
+  defaultValue: () => false,
+})
 
 const clampRetryAfterMs = (millis: number) => Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.ceil(millis)))
 
@@ -206,24 +238,42 @@ const NO_BODY = new Set([101, 204, 205, 304])
 
 /**
  * Re-wraps the body behind the chunk and whole-request limits, so every way of reading it (`stream`, `text`, `json`,
- * `formData`, ...) fails cleanly once it stalls.
+ * `formData`, ...) fails cleanly once it stalls. For an applicable SSE response, calibration and fixed-read observation
+ * happen inside the source pull boundary, before the Web-stream bridge.
  */
 const withBodyTimeouts = (
   raw: HttpClientResponse.HttpClientResponse,
-  limits: { readonly chunk: Duration.Duration; readonly deadline: number | undefined },
+  limits: {
+    readonly chunk: HttpTimeout | undefined
+    readonly deadline: number | undefined
+    readonly observation: SseObservation | undefined
+    readonly adaptive: boolean
+  },
+  scope: Scope.Scope | undefined,
 ): Effect.Effect<HttpClientResponse.HttpClientResponse> => {
-  if (NO_BODY.has(raw.status) || (!Duration.isFinite(limits.chunk) && limits.deadline === undefined))
+  if (NO_BODY.has(raw.status)) return Effect.succeed(raw)
+  const chunkDuration = timeoutDuration(limits.chunk, DEFAULT_CHUNK_TIMEOUT_MS)
+  if (limits.observation === undefined && !Duration.isFinite(chunkDuration) && limits.deadline === undefined)
     return Effect.succeed(raw)
-  const chunked = raw.stream.pipe(
+
+  const idleTimeout = () => {
+    const error = bodyTimeoutError(raw, "Timed out waiting for response data")
+    return limits.observation?.timeoutError(error, "read_idle") ?? error
+  }
+  const source = raw.stream.pipe(
     Stream.catchIf(
       (error) => error.reason._tag === "EmptyBodyError",
       () => Stream.empty,
     ),
-    Stream.timeoutOrElse({
-      duration: limits.chunk,
-      orElse: () => Stream.fail(bodyTimeoutError(raw, "Timed out waiting for response data")),
-    }),
   )
+  const chunked = limits.adaptive
+    ? adaptiveReadTimeout(source, ADAPTIVE_READ_TIMEOUT_MS, idleTimeout, limits.observation)
+    : (limits.observation === undefined ? source : observeFixedReads(source, limits.observation, limits.chunk)).pipe(
+        Stream.timeoutOrElse({
+          duration: chunkDuration,
+          orElse: () => Stream.fail(idleTimeout()),
+        }),
+      )
   const deadline = limits.deadline
   const body =
     deadline === undefined
@@ -233,18 +283,128 @@ const withBodyTimeouts = (
             chunked.pipe(
               Stream.interruptWhen(
                 Effect.sleep(Duration.millis(Math.max(0, deadline - now))).pipe(
-                  Effect.andThen(Effect.fail(bodyTimeoutError(raw, "Timed out waiting for the response to complete"))),
+                  Effect.andThen(
+                    Effect.suspend(() => {
+                      const error = bodyTimeoutError(raw, "Timed out waiting for the response to complete")
+                      return Effect.fail(limits.observation?.timeoutError(error, "whole_request") ?? error)
+                    }),
+                  ),
                 ),
               ),
             ),
           ),
         )
-  return Stream.toReadableStreamEffect(body).pipe(
-    Effect.map((readable) =>
-      HttpClientResponse.fromWeb(raw.request, new Response(readable, { status: raw.status, headers: raw.headers })),
+  // The Web bridge starts channel setup before the first pull, even at highWaterMark: 0.
+  // Defer the timed SSE channel itself until actual downstream demand, so abandoning an
+  // unread response cannot leave an acquired source reader waiting for a read that never starts.
+  const demandDriven = limits.observation === undefined ? body : Stream.make(body).pipe(Stream.flatten)
+  const wrap = Stream.toReadableStreamEffect(
+    demandDriven,
+    limits.observation === undefined ? undefined : { strategy: { highWaterMark: 0 } },
+  ).pipe(
+    Effect.flatMap((readable) =>
+      Effect.gen(function* () {
+        const response = preserveResponseProvenance(
+          raw,
+          HttpClientResponse.fromWeb(raw.request, new Response(readable, { status: raw.status, headers: raw.headers })),
+        )
+        // An acquired but unconsumed SSE body bridge is owned by the transport scope. Cancel it there so the
+        // underlying stream fiber and its reader lock are released before diagnostics are classified.
+        if (scope !== undefined && limits.observation !== undefined) {
+          yield* Scope.addFinalizer(
+            scope,
+            Effect.gen(function* () {
+              const body = Option.getOrUndefined(HttpClientResponse.toWeb(raw))?.body
+              // The Web bridge starts a detached fiber even before its first downstream pull. Stop it
+              // regardless of whether it has acquired the source reader, then release any unowned body.
+              yield* Effect.promise(() => readable.cancel()).pipe(Effect.catchCause(() => Effect.void))
+              if (body !== null && body !== undefined && !body.locked) {
+                yield* Effect.promise(() => body.cancel()).pipe(Effect.catchCause(() => Effect.void))
+              }
+            }),
+          )
+        }
+        return response
+      }),
     ),
   )
+  // Creating the bridge and registering its release must not be separated by interruption.
+  return scope !== undefined && limits.observation !== undefined ? Effect.uninterruptible(wrap) : wrap
 }
+
+// Initial per-read idle limit for adaptive calibration. Distinct from the fixed chunk default: it only seeds the first
+// read until samples calibrate a tighter deadline.
+const ADAPTIVE_READ_TIMEOUT_MS = 300_000
+
+const observeFixedReads = <E, R>(
+  source: Stream.Stream<Uint8Array, E, R>,
+  observation: SseObservation,
+  limit: HttpTimeout | undefined,
+) =>
+  Stream.transformPull(source, (pull) =>
+    Effect.gen(function* () {
+      const clock = yield* Clock.Clock
+      const deadline: ReadDeadline =
+        limit === false
+          ? { source: "disabled" }
+          : {
+              source: limit === undefined ? "fixed_default" : "explicit",
+              milliseconds: limit ?? DEFAULT_CHUNK_TIMEOUT_MS,
+            }
+
+      return Effect.suspend(() => {
+        observation.beginRead(clock.currentTimeMillisUnsafe(), deadline)
+        return pull.pipe(Effect.onExit((exit) => Effect.sync(() => observation.finishRead(exit))))
+      })
+    }),
+  )
+
+/**
+ * Replaces the fixed per-read idle limit with a calibrated one. Qualifying nonempty reads of at least 100ms are
+ * sampled (most recent five); the slowest sample is excluded from the basis, and the deadline becomes ten times that
+ * basis, clamped to 30-300 seconds. State is created per stream, so retries and fallback attempts calibrate
+ * independently, and the deadline selected for a read stays fixed while that read is pending.
+ */
+const adaptiveReadTimeout = <E, R>(
+  source: Stream.Stream<Uint8Array, E, R>,
+  initial: number,
+  onTimeout: () => HttpClientError.HttpClientError,
+  observation?: SseObservation,
+) =>
+  Stream.transformPull(source, (pull) =>
+    Effect.sync(() => {
+      const samples: Array<number> = []
+      let current = initial
+      return Effect.gen(function* () {
+        const started = yield* Clock.currentTimeMillis
+        const selected = current
+
+        observation?.beginRead(started, {
+          source: samples.length === 5 ? "adaptive_calibrated" : "adaptive_initial",
+          milliseconds: selected,
+          basisWaitMs: samples.length === 5 ? adaptiveBasis(samples) : undefined,
+        })
+
+        const chunk = yield* pull.pipe(
+          Effect.timeoutOrElse({
+            duration: Duration.millis(selected),
+            orElse: () => Effect.fail(onTimeout()),
+          }),
+          Effect.onExit((exit) => Effect.sync(() => observation?.finishRead(exit))),
+        )
+
+        const elapsed = (yield* Clock.currentTimeMillis) - started
+        if (elapsed >= 100 && chunk.some((bytes) => bytes.byteLength > 0)) {
+          samples.push(elapsed)
+          if (samples.length > 5) samples.shift()
+          if (samples.length === 5) current = adaptiveTimeout(samples)
+          observation?.sampleCount(samples.length)
+        }
+
+        return chunk
+      })
+    }),
+  )
 
 export const stream = (
   executor: Interface,
@@ -258,6 +418,47 @@ export const stream = (
     }),
   )
 
+const captureSenderResponse = (
+  input: HttpClientRequest.HttpClientRequest,
+  response: HttpClientResponse.HttpClientResponse,
+  recorder: { record(evidence: SenderEvidence): void },
+  ownsWeb: boolean,
+  scope: Scope.Scope | undefined,
+): Effect.Effect<HttpClientResponse.HttpClientResponse> =>
+  Effect.gen(function* () {
+    if (!ownsWeb) {
+      recorder.record({ requestUrl: input.url, responseUrl: response.url, response })
+      return response
+    }
+    if (response.status >= 400) {
+      recorder.record({ requestUrl: input.url, responseUrl: "", response })
+      return response
+    }
+    const web = HttpClientResponse.toWeb(response)
+    if (Option.isNone(web)) {
+      recorder.record({ requestUrl: input.url, responseUrl: "", response })
+      return response
+    }
+    // Transfer the actual Web body to this owner; the bridge below is the only reader.
+    const owned = HttpClientResponse.fromWeb(response.request, web.value)
+    recorder.record({ requestUrl: input.url, responseUrl: web.value.url, response: owned })
+    if (scope !== undefined) {
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.promise(async () => {
+          try {
+            // The bridge may still own the reader here; only cancel an unlocked body. The bridge finalizer
+            // releases its reader first, and this finalizer runs after it.
+            if (!web.value.body?.locked) await web.value.body?.cancel()
+          } catch {
+            // The bridge already released or closed the owned body.
+          }
+        }),
+      )
+    }
+    return owned
+  })
+
 export const layer: Layer.Layer<Service, never, HttpClient.HttpClient> = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -266,31 +467,87 @@ export const layer: Layer.Layer<Service, never, HttpClient.HttpClient> = Layer.e
       request: HttpClientRequest.HttpClientRequest,
       middleware: HttpMiddleware | undefined,
       timeout: RequestTimeout | undefined,
+      policy: SsePolicy | undefined,
+      dispatch: GenerationDispatch | undefined,
     ) =>
       Effect.gen(function* () {
+        const clock = yield* Clock.Clock
         const started = yield* Clock.currentTimeMillis
         const limits = timeoutConfig(timeout)
         // Unlike the header and chunk limits, the whole-request budget has no default.
         const total = limits.total ? Duration.millis(limits.total) : Duration.infinity
         const headersLimit = Duration.min(timeoutDuration(limits.headers), total)
-        const send = !middleware
-          ? http.execute(request).pipe(Effect.mapError((error) => httpError({ error, request, operation: "request" })))
-          : middleware(request, (input) =>
-              http
-                .execute(input)
-                .pipe(Effect.mapError((cause) => (cause instanceof Error ? cause : new Error(String(cause))))),
-            ).pipe(Effect.mapError((error) => httpError({ error, request, operation: "request" })))
+        const evidence: SenderEvidence[] = []
+        // SSE owns the actual terminal response through the transport scope. Other requests keep the upstream client.
+        const scope = Option.getOrUndefined(yield* Effect.serviceOption(Scope.Scope))
+        const ownsWeb = policy !== undefined && scope !== undefined
+        const recorder = {
+          scope: ownsWeb ? scope : undefined,
+          record: (item: SenderEvidence) => evidence.push(item),
+        }
+        // The actual configured fetch owner applies the late generation gate. A custom HttpClient that does not
+        // consume the platform transform is not claimed as physical dispatch.
+        const context = yield* Effect.context<never>()
+        const execute = (
+          input: HttpClientRequest.HttpClientRequest,
+        ): Effect.Effect<HttpClientResponse.HttpClientResponse, Error> =>
+          Effect.gen(function* () {
+            const actual =
+              ownsWeb && scope !== undefined
+                ? HttpClient.withScope(http).execute(input).pipe(Effect.provideService(Scope.Scope, scope))
+                : http.execute(input)
+            return yield* dispatch === undefined
+              ? actual
+              : actual.pipe(Effect.provideService(CurrentFetchTransform, generationFetch(dispatch, context)))
+          })
+        const capture = <E, R>(
+          input: HttpClientRequest.HttpClientRequest,
+          effect: Effect.Effect<HttpClientResponse.HttpClientResponse, E, R>,
+        ) => effect.pipe(Effect.flatMap((response) => captureSenderResponse(input, response, recorder, ownsWeb, scope)))
+        const forwarded = (input: HttpClientRequest.HttpClientRequest) => capture(input, execute(input))
+        const send: Effect.Effect<HttpClientResponse.HttpClientResponse, AIError> = !middleware
+          ? forwarded(request).pipe(Effect.mapError((error) => httpError({ error, request, operation: "request" })))
+          : middleware(request, forwarded).pipe(
+              Effect.provideService(CurrentGenerationDispatch, dispatch),
+              Effect.provideService(CurrentExecutorSend, true),
+              Effect.mapError((error) => httpError({ error, request, operation: "request" })),
+            )
         const raw = yield* send.pipe(
+          Effect.provideService(CurrentSenderEvidence, recorder),
           Effect.timeoutOrElse({
             duration: headersLimit,
             orElse: () => Effect.fail(timeoutError(request.url, "request", "Timed out waiting for response headers")),
           }),
         )
+        const established = yield* Clock.currentTimeMillis
+        const adaptive =
+          policy !== undefined &&
+          policy.adaptive &&
+          raw.status < 400 &&
+          limits.chunk === undefined &&
+          senderResponseProven({ evidence, response: raw }) &&
+          senderOriginProven({
+            endpoint: policy.endpoint,
+            evidence,
+            responseUrl: raw.url,
+            responseRequestUrl: raw.request.url,
+          })
+        const observation =
+          policy !== undefined && raw.status < 400
+            ? makeSseObservation(clock, started, established, adaptive)
+            : undefined
+        if (observation !== undefined) policy?.establish(observation)
         const deadline = Duration.isFinite(total) ? started + Duration.toMillis(total) : undefined
-        const response = yield* withBodyTimeouts(raw, {
-          chunk: timeoutDuration(limits.chunk, DEFAULT_CHUNK_TIMEOUT_MS),
-          deadline,
-        })
+        const response = yield* withBodyTimeouts(
+          raw,
+          {
+            chunk: limits.chunk,
+            deadline,
+            observation,
+            adaptive,
+          },
+          scope,
+        )
         return yield* statusError(response)
       })
     return Service.of({
@@ -298,11 +555,17 @@ export const layer: Layer.Layer<Service, never, HttpClient.HttpClient> = Layer.e
       // isn't wrapped again and starts with default timeouts.
       execute: (request, next) =>
         Effect.gen(function* () {
+          const inherited = yield* CurrentGenerationDispatch
+          const dispatch = (yield* CurrentExecutorSend) ? undefined : inherited
           const middleware = composeMiddleware(yield* CurrentMiddleware, next)
           const timeout = yield* CurrentTimeout
-          return yield* executeOnce(request, middleware, timeout).pipe(
+          const policy = yield* CurrentSsePolicy
+          return yield* executeOnce(request, middleware, timeout, policy, dispatch).pipe(
             Effect.provideService(CurrentMiddleware, undefined),
             Effect.provideService(CurrentTimeout, undefined),
+            Effect.provideService(CurrentSsePolicy, undefined),
+            Effect.provideService(CurrentGenerationDispatch, undefined),
+            Effect.provideService(CurrentSenderEvidence, undefined),
           )
         }),
     })
@@ -337,12 +600,62 @@ export const withFetch = (
 ): HttpMiddleware | undefined => {
   if (fetch === undefined) return middleware
   const send = (request: HttpClientRequest.HttpClientRequest) =>
-    HttpClient.execute(request).pipe(
-      Effect.provide(FetchHttpClient.layer),
-      Effect.provideService(FetchHttpClient.Fetch, fetch),
-    )
+    Effect.gen(function* () {
+      const evidence = yield* CurrentSenderEvidence
+      const dispatch = yield* CurrentGenerationDispatch
+      const context = yield* Effect.context<never>()
+      const scope = evidence?.scope
+      const ownsWeb = scope !== undefined
+      // The terminal `fetch` boundary is after FetchHttpClient converted the body. A stale generation must be
+      // rejected here, not at middleware entry, so a paused/recursive middleware cannot claim the physical send.
+      const selected = (
+        dispatch === undefined ? fetch : generationFetch(dispatch, context)(fetch)
+      ) as typeof globalThis.fetch
+      const client = yield* HttpClient.HttpClient.pipe(
+        Effect.provide(Layer.fresh(FetchHttpClient.layer)),
+        Effect.provideService(FetchHttpClient.Fetch, selected),
+      )
+      const response = yield* ownsWeb && scope !== undefined
+        ? HttpClient.withScope(client).execute(request).pipe(Effect.provideService(Scope.Scope, scope))
+        : client.execute(request)
+      return yield* captureSenderResponse(
+        request,
+        response,
+        { record: (item) => evidence?.record(item) },
+        ownsWeb,
+        scope,
+      )
+    })
   return middleware === undefined ? send : (request) => middleware(request, send)
 }
+
+/** Capture the RequestInit visible to the current executor execution. */
+export const currentRequestInit: Effect.Effect<RequestInit | undefined> = Effect.map(
+  Effect.serviceOption(FetchHttpClient.RequestInit),
+  Option.getOrUndefined,
+)
+
+/** Supply a captured RequestInit across an execution boundary without losing mandatory option merges. */
+export const withRequestInit = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  init: RequestInit | undefined,
+): Effect.Effect<A, E, R> => Effect.provideService(effect, FetchHttpClient.RequestInit, init ?? {})
+
+/** Reject redirects without discarding existing transport options. */
+export const withoutRedirects = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.gen(function* () {
+    const init = Option.getOrElse(yield* Effect.serviceOption(FetchHttpClient.RequestInit), () => ({}))
+    return yield* effect.pipe(Effect.provideService(FetchHttpClient.RequestInit, { ...init, redirect: "error" }))
+  })
+
+/** Disable Bun's built-in request timeout without discarding existing transport options. */
+export const withoutBunTimeout = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.gen(function* () {
+    const init = Option.getOrElse(yield* Effect.serviceOption(FetchHttpClient.RequestInit), () => ({}))
+    return yield* effect.pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { ...init, timeout: false } as BunFetchRequestInit),
+    )
+  })
 
 /**
  * Run `fn` on every request: it sees the raw response before status classification, inside middleware already on

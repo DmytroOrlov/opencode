@@ -20,6 +20,9 @@ import { AbsolutePath } from "@opencode/schema/schema"
 export type Subscriber<D extends Event.Definition = Event.Definition> = (event: Event.Payload<D>) => Effect.Effect<void>
 export type Unsubscribe = Effect.Effect<void>
 
+/** True only while the existing replay path is applying a stored event through its projectors. */
+export const Replay = Context.Reference<boolean>("@opencode/Bus/Replay", { defaultValue: () => false })
+
 export const latestSequence = Effect.fn("Bus.latestSequence")(function* (
   db: Database.Interface["db"],
   aggregateID: string,
@@ -691,7 +694,7 @@ export function configured(options?: Options) {
                   aggregateID: event.aggregateID,
                   ownerID: options?.ownerID,
                   strictOwner: options?.strictOwner,
-                })
+                }).pipe(Effect.provideService(Replay, true))
                 if (committed && options?.publish) {
                   yield* notify(committed.event, true)
                 }

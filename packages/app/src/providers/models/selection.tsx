@@ -2,7 +2,7 @@ import { createSimpleContext } from "@opencode/ui/context"
 import { base64Encode } from "@opencode/util/encode"
 import { useParams } from "@solidjs/router"
 import { batch, createEffect, createMemo, createRoot, createSignal, onCleanup, untrack } from "solid-js"
-import { Predicate, Schema, SchemaGetter } from "effect"
+import { Option, Predicate, Schema, SchemaGetter } from "effect"
 import { useModels } from "@/providers/models/models"
 import { useSettings } from "@/settings/model"
 import { useProviders } from "@/providers/catalog/providers"
@@ -43,6 +43,14 @@ import { normalizeAgentList } from "@/runtime/server/global-sync/utils"
 import { useServerSDK } from "@/runtime/server/client"
 import { ScopedKey, type ServerScope } from "@/runtime/server/scope"
 import { useConfiguredModel } from "./configured"
+import { ConfigModel } from "@opencode/schema/config/model"
+import { Model } from "@opencode/schema/model"
+import { Provider } from "@opencode/schema/provider"
+import { useServer } from "@/runtime/server/current"
+import { useLanguage } from "@/runtime/i18n/language"
+import { showToast } from "@/shell/notifications/toast"
+import { formatServerError } from "@/runtime/server/errors"
+import { fallbackUpdateState } from "./fallback-update"
 
 const ModelKeySchema = Schema.Struct({
   providerID: Schema.String,
@@ -569,6 +577,10 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
       key,
       preview,
       current,
+      /** The guard this slot answers for itself: a model the catalog lacks cannot be selected. */
+      valid: validModel,
+      /** The full catalog lookup, including speed siblings that `list()` deliberately omits. */
+      find: models.find,
       /** The current model at its standard speed: the entry that stands for it in a list of models. */
       standard() {
         const item = currentKey()
@@ -647,12 +659,17 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
         if (!entry) return
         model.set({ providerID: entry.provider.id, modelID: entry.id })
       },
-      set(picked: ModelKey | undefined, options?: { recent?: boolean }) {
+      set(picked: ModelKey | undefined, options?: { recent?: boolean; variant?: string | null; exact?: boolean }) {
         batch(() => {
           if (picked && !validModel(picked)) return
-          // A model runs at the speed last used with it.
-          const item = picked && models.speed.remembered(picked)
+          // A model runs at the speed last used with it, unless the caller already resolved an exact pair target.
+          const item = picked && (options?.exact ? picked : models.speed.remembered(picked))
+
+          if (item && !validModel(item)) return
           const previous = currentKey()
+          // The key's presence is the boundary: naming a variant says so with `variant` (an explicit `null` is the
+          // user's own `Default`), and that write belongs to the model write, not to a later action.
+          const named = options !== undefined && Object.hasOwn(options, "variant")
 
           // Another speed of the same model keeps its variant.
           const same =
@@ -667,10 +684,19 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
             return
           }
 
-          choose(item, same ? durableVariantSelection(model.variant.current()) : INHERIT_VARIANT)
+          choose(
+            item,
+            named
+              ? durableVariantSelection(options.variant ?? undefined)
+              : same
+                ? durableVariantSelection(model.variant.current())
+                : INHERIT_VARIANT,
+          )
 
           // A session selection owns its variant even when preferences change in another session.
-          if (id() && !same) choose(item, durableVariantSelection(model.variant.current()))
+          if (id() && !same && !named) choose(item, durableVariantSelection(model.variant.current()))
+
+          if (named) models.variant.set(item, options.variant ?? undefined)
           models.setVisibility(item, true)
 
           if (!options?.recent) return
@@ -781,7 +807,202 @@ export const { use: useLocal, provider: LocalProvider } = createSimpleContext({
   },
 })
 
-type OptionalSelection = "trackSessionCommit" | "preview" | "standard" | "speed"
+// A config without `fallback` still falls back: this model was the shipped default before the field existed, mirroring
+// ConfigFallback.LEGACY_MODEL_FALLBACK in the core package, which the browser cannot import.
+const LEGACY_FALLBACK: ConfigModel.Selection = {
+  providerID: Provider.ID.make("mlx"),
+  model: Model.ID.make("qwen3.8-27b"),
+  variant: Model.VariantID.make("xhigh"),
+}
+
+export type FallbackSelection = ModelSelection & {
+  /** False only when fallback is explicitly disabled; absent or unparseable config still offers the legacy model. */
+  enabled: () => boolean
+  /**
+   * Unlike the primary selection, `undefined` persists an explicit null so the field disables instead of clearing.
+   * `failed` replaces the default toast for one write, which is how a pair owner learns its fallback half was rejected.
+   */
+  set: (
+    item: ModelKey | undefined,
+    options?: { recent?: boolean; variant?: string | null; failed?: (cause: unknown) => void; exact?: boolean },
+  ) => void
+}
+
+/** The global fallback lives in config, beside every composer, not inside a Session's model selection. */
+export function createFallbackModelSelection(): FallbackSelection {
+  const models = useModels()
+  const server = useServer()
+  const language = useLanguage()
+
+  const fallbackUpdate = fallbackUpdateState<ConfigModel.Selection | null>(
+    server.ctx.sync,
+    (value) => server.ctx.sync.updateConfig({ fallback: value }),
+    // The sync layer's own config read: what a durable-but-unconfirmed write answers from.
+    () => server.ctx.sync.refreshConfig(),
+  )
+
+  const optimistic = fallbackUpdate.optimistic
+
+  const raw = () => {
+    const update = optimistic()
+
+    return update ? update.value : server.ctx.sync.data.config.fallback
+  }
+
+  const configured = () => {
+    const value = raw()
+
+    if (value === null) return undefined
+
+    if (value === undefined) return LEGACY_FALLBACK
+
+    return Option.getOrUndefined(Schema.decodeUnknownOption(ConfigModel.Selection)(value))
+  }
+
+  const key = createMemo<ModelKey | undefined>(() => {
+    const item = configured()
+
+    return item ? { providerID: item.providerID, modelID: item.model } : undefined
+  })
+
+  const current = createMemo(() => {
+    const item = key()
+
+    if (!item) return
+
+    return models.find(item)
+  })
+
+  const reported = (cause: unknown) =>
+    showToast({
+      title: language.t("common.requestFailed"),
+      description: formatServerError(cause, language.t),
+    })
+
+  /** One config write and its outcome. Callers that act on a pair pass their own `failed`; the default tells the user. */
+  const save = (value: ConfigModel.Selection | null, failed: (cause: unknown) => void = reported) =>
+    fallbackUpdate.save(value, failed)
+
+  const recent = createMemo(() =>
+    models.recent
+      .list()
+      .map(models.find)
+      .filter((item): item is NonNullable<typeof item> => !!item),
+  )
+
+  const favorite = createMemo(() =>
+    models.favorite
+      .list()
+      .map(models.find)
+      .filter((item): item is NonNullable<typeof item> => !!item),
+  )
+
+  // The config names a variant outright, so there is nothing to inherit: an unknown name resolves to no variant.
+  const variant = {
+    configured: () => configured()?.variant,
+    current(item?: ModelKey) {
+      const model = item ? models.find(item) : current()
+
+      return resolveModelVariant({
+        variants: Object.keys(model?.variants ?? {}),
+        selected: durableVariantSelection(configured()?.variant),
+        configured: undefined,
+      })
+    },
+    list() {
+      const model = current()
+
+      if (!model?.variants) return []
+
+      return Object.keys(model.variants)
+    },
+    set(value: string | undefined, failed?: (cause: unknown) => void) {
+      const item = configured()
+
+      if (!item) return
+      // Rebuilt without the `variant` key rather than written as `undefined`: the schema's optional `variant` rejects an
+      // explicit `undefined`, which would make the optimistic value fail its own decode and read as unconfigured
+      // until the write lands. The optional `failed` is the same per-write outcome `set` offers, needed on both of a
+      // pair's saves because this owner reports only the newest revision's rejection.
+      save(
+        value
+          ? { providerID: item.providerID, model: item.model, variant: Model.VariantID.make(value) }
+          : { providerID: item.providerID, model: item.model },
+        failed,
+      )
+    },
+    cycle() {
+      const items = this.list()
+
+      if (items.length === 0) return
+      this.set(
+        cycleModelVariant({
+          variants: items,
+          selected: durableVariantSelection(this.current()),
+          configured: undefined,
+        }),
+      )
+    },
+  }
+
+  return {
+    enabled: () => raw() !== null,
+    ready: Object.assign(() => models.ready(), { promise: models.ready.promise }),
+    key,
+    current,
+    // The config owner holds no session-speed record: its model identity is the configured one.
+    standard: current,
+    recent,
+    favorite: { list: favorite, toggle: models.favorite.toggle },
+    list: models.listed,
+    cycle(direction: 1 | -1) {
+      const items = recent()
+      const item = current()
+
+      if (!item) return
+      const index = items.findIndex((entry) => entry?.provider.id === item.provider.id && entry?.id === item.id)
+      const next = items[((index === -1 ? 0 : index) + direction + items.length) % items.length]
+
+      if (!next) return
+      this.set({ providerID: next.provider.id, modelID: next.id }, { recent: true })
+    },
+    set(
+      item: ModelKey | undefined,
+      options?: { recent?: boolean; variant?: string | null; failed?: (cause: unknown) => void; exact?: boolean },
+    ) {
+      if (item && !models.find(item)) return
+      const previous = configured()
+      const same = item && previous?.providerID === item.providerID && previous.model === item.modelID
+      const named = options !== undefined && Object.hasOwn(options, "variant")
+      const selectedVariant = named ? options.variant : same ? previous?.variant : undefined
+
+      const record = item ? { providerID: Provider.ID.make(item.providerID), model: Model.ID.make(item.modelID) } : null
+
+      // The key is omitted rather than written as `undefined`: `ConfigModel.Selection`'s optional `variant` rejects an
+      // explicit `undefined`, which would make the optimistic value fail its own decode and read as unconfigured until
+      // the write lands. A named variant rides along with the model write; no key leaves the record's variant unset.
+      save(
+        record && selectedVariant ? { ...record, variant: Model.VariantID.make(selectedVariant) } : record,
+        options?.failed,
+      )
+
+      if (item) {
+        models.setVisibility(item, true)
+
+        if (options?.recent) models.recent.push(item)
+      }
+    },
+    /** The guard this slot answers for itself: a model the catalog lacks cannot be the fallback, connected or not. */
+    valid: (item: ModelKey) => !!models.find(item),
+    /** The full catalog lookup, including speed siblings that `list()` deliberately omits. */
+    find: models.find,
+    visible: models.visible,
+    setVisibility: models.setVisibility,
+    variant,
+  }
+}
+
+type OptionalSelection = "trackSessionCommit" | "preview" | "standard" | "speed" | "valid" | "find"
 
 export type ModelSelection = Omit<ReturnType<typeof useLocal>["model"], OptionalSelection> &
   Partial<Pick<ReturnType<typeof useLocal>["model"], OptionalSelection>>

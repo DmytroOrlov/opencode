@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm"
 import { Message } from "@opencode/ai/effect"
 import { Effect, Option, Schema } from "effect"
 import type { Model } from "@opencode/schema/model"
@@ -31,16 +31,150 @@ export const encodePart = Schema.encodeSync(SessionMessage.AssistantContent)
  */
 export type Boundary = "latest" | "local" | Model.Ref
 
-/** A completed provider compaction, which replays `native.messages` instead of a summary. */
-export const isNativeCompaction = (
-  message: SessionMessage.Info,
-): message is SessionMessage.CompactionCompleted & { readonly native: { readonly messages: unknown } } =>
-  message.type === "compaction" && message.status === "completed" && message.native?.messages !== undefined
-
 /** A native compaction's window: canonical AI messages, stored as JSON. */
 export const NativeWindow = Schema.toCodecJson(Schema.Array(Message))
 const decodeNativeWindow = Schema.decodeUnknownOption(NativeWindow)
 const decodesWindow = (messages: unknown) => Option.isSome(decodeNativeWindow(messages))
+
+/** Only a nonempty textual summary or a valid native window can become a checkpoint. */
+export const isUsableCompactionContent = (input: {
+  readonly text: string
+  readonly native?: SessionMessage.Native | undefined
+}) => {
+  const window = input.native?.messages
+  return window === undefined ? input.text.trim() !== "" : decodesWindow(window)
+}
+
+/** Local projection evidence written only when an old event-only replay cannot prove its retained range. */
+export const UNPROVEN_LEGACY_EVIDENCE = "legacy-replay-unproven"
+
+/**
+ * Decoded-object authority. Raw rows are classified before decoding as well, because an optional decoder
+ * must not turn an explicitly persisted null into an absent marker.
+ */
+export const isAuthoritativeCompaction = (
+  message: SessionMessage.Info,
+): message is SessionMessage.CompactionCompleted => {
+  if (message.type !== "compaction" || message.status !== "completed") return false
+  if (message.metadata?.checkpointEvidence === UNPROVEN_LEGACY_EVIDENCE) return false
+  const legacy = message.candidateID === undefined && message.summaryID === undefined && message.published === undefined
+  if (legacy) return true
+  return (
+    message.candidateID !== undefined &&
+    message.summaryID !== undefined &&
+    message.candidateID !== message.summaryID &&
+    message.candidateID === message.id &&
+    message.published === true
+  )
+}
+
+/** A completed provider compaction, which replays `native.messages` instead of a summary. */
+export const isNativeCompaction = (
+  message: SessionMessage.Info,
+): message is SessionMessage.CompactionCompleted & { readonly native: { readonly messages: unknown } } =>
+  isAuthoritativeCompaction(message) &&
+  message.native?.messages !== undefined &&
+  isUsableCompactionContent({ text: message.summary, native: message.native })
+
+type RecordValue = Record<string, unknown>
+const isRecord = (value: unknown): value is RecordValue =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+const hasOwn = (value: RecordValue, key: string) => Object.prototype.hasOwnProperty.call(value, key)
+
+type RawCompaction =
+  | { readonly kind: "legacy" }
+  | { readonly kind: "published"; readonly candidateID: SessionMessage.ID; readonly summaryID: SessionMessage.ID }
+  | { readonly kind: "nonauthoritative" }
+
+const rawCompaction = (value: unknown): RawCompaction => {
+  if (!isRecord(value)) return { kind: "nonauthoritative" }
+  const hasCandidate = hasOwn(value, "candidateID")
+  const hasSummary = hasOwn(value, "summaryID")
+  const hasPublished = hasOwn(value, "published")
+  if (!hasCandidate && !hasSummary && !hasPublished) return { kind: "legacy" }
+  if (!hasCandidate || !hasSummary || value.published !== true) return { kind: "nonauthoritative" }
+  const candidateID = value.candidateID
+  const summaryID = value.summaryID
+  if (!Schema.is(SessionMessage.ID)(candidateID) || !Schema.is(SessionMessage.ID)(summaryID))
+    return { kind: "nonauthoritative" }
+  if (candidateID === summaryID) return { kind: "nonauthoritative" }
+  return { kind: "published", candidateID, summaryID }
+}
+
+const rawMetadata = (value: unknown) => {
+  if (!isRecord(value) || !isRecord(value.metadata)) return undefined
+  return value.metadata
+}
+
+const keepID = (metadata: RecordValue | undefined) => {
+  if (!metadata || !hasOwn(metadata, "keepID")) return { present: false } as const
+  const value = metadata.keepID
+  return Schema.is(SessionMessage.ID)(value)
+    ? ({ present: true, id: value } as const)
+    : ({ present: true, id: undefined } as const)
+}
+
+const decodeMessageRowOption = (row: typeof SessionMessageTable.$inferSelect) =>
+  Schema.decodeUnknownOption(SessionMessage.Info)(rowInput(row))
+
+/** True when the referenced retained range exists, is earlier, and is not another checkpoint. */
+export const retainedRangeEligible = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  beforeSeq: number,
+  metadata: RecordValue | undefined,
+) {
+  if (!metadata) return true
+  if (metadata.checkpointEvidence === UNPROVEN_LEGACY_EVIDENCE) return false
+  const kept = keepID(metadata)
+  if (!kept.present) return true
+  if (kept.id === undefined) return false
+  const row = yield* db
+    .select({ seq: SessionMessageTable.seq, type: SessionMessageTable.type })
+    .from(SessionMessageTable)
+    .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.id, kept.id)))
+    .get()
+    .pipe(Effect.orDie)
+  return row !== undefined && row.seq < beforeSeq && row.type !== "compaction"
+})
+
+/**
+ * The single compaction eligibility rule used by history, runner selection and direct readers. A genuine
+ * legacy row has none of the three markers. An authoritative new row has the exact published pair whose
+ * candidate is the row itself. Every other marker shape is nonauthoritative, including explicit nulls.
+ */
+export const eligibleCompactionRow = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  row: typeof SessionMessageTable.$inferSelect,
+  boundary?: Boundary,
+) {
+  if (row.type !== "compaction") return Option.none<SessionMessage.CompactionCompleted>()
+  if (isRecord(row.data) && hasOwn(row.data, "metadata") && !isRecord(row.data.metadata))
+    return Option.none<SessionMessage.CompactionCompleted>()
+  const markers = rawCompaction(row.data)
+  if (markers.kind === "nonauthoritative") return Option.none<SessionMessage.CompactionCompleted>()
+  const message = Option.getOrUndefined(decodeMessageRowOption(row))
+  if (message?.type !== "compaction" || message.status !== "completed")
+    return Option.none<SessionMessage.CompactionCompleted>()
+  if (markers.kind === "legacy") {
+    if (message.candidateID !== undefined || message.summaryID !== undefined || message.published !== undefined)
+      return Option.none<SessionMessage.CompactionCompleted>()
+  } else {
+    if (
+      message.candidateID !== markers.candidateID ||
+      message.summaryID !== markers.summaryID ||
+      message.candidateID !== row.id ||
+      message.published !== true
+    )
+      return Option.none<SessionMessage.CompactionCompleted>()
+  }
+  if (!isUsableCompactionContent({ text: message.summary, native: message.native }))
+    return Option.none<SessionMessage.CompactionCompleted>()
+  if (!(yield* retainedRangeEligible(db, row.session_id, row.seq, rawMetadata(row.data))))
+    return Option.none<SessionMessage.CompactionCompleted>()
+  if (boundary && !replayable(message, boundary)) return Option.none<SessionMessage.CompactionCompleted>()
+  return Option.some(message)
+})
 
 // Like other native data, a window only replays on the model that made it. One that no longer decodes, for example
 // a malformed one from a compaction hook, is skipped the same way instead of failing the session.
@@ -58,33 +192,32 @@ const latestCompaction = Effect.fnUntraced(function* (
   boundary: Boundary,
   before?: number,
 ) {
-  return yield* db
-    .select({ seq: SessionMessageTable.seq })
-    .from(SessionMessageTable)
-    .where(
-      and(
-        eq(SessionMessageTable.session_id, sessionID),
-        eq(SessionMessageTable.type, "compaction"),
-        sql`json_extract(${SessionMessageTable.data}, '$.status') = 'completed'`,
-        before === undefined ? undefined : lt(SessionMessageTable.seq, before),
-        boundary === "latest"
-          ? undefined
-          : or(
-              // Rows written before v2.1 hold the window in `providerContext`.
-              sql`coalesce(json_extract(${SessionMessageTable.data}, '$.native.messages'), json_extract(${SessionMessageTable.data}, '$.providerContext')) is null`,
-              boundary === "local"
-                ? undefined
-                : and(
-                    sql`json_extract(${SessionMessageTable.data}, '$.model.providerID') = ${boundary.providerID}`,
-                    sql`json_extract(${SessionMessageTable.data}, '$.model.id') = ${boundary.id}`,
-                  ),
-            ),
-      ),
-    )
-    .orderBy(desc(SessionMessageTable.seq))
-    .limit(1)
-    .get()
-    .pipe(Effect.orDie)
+  // Only compaction rows are inspected, newest first. A malformed or unpublished candidate cannot hide an
+  // earlier valid checkpoint, and the scan stays bounded by the number of checkpoints rather than transcript size.
+  let cursor = before
+  while (true) {
+    const rows = yield* db
+      .select()
+      .from(SessionMessageTable)
+      .where(
+        and(
+          eq(SessionMessageTable.session_id, sessionID),
+          eq(SessionMessageTable.type, "compaction"),
+          cursor === undefined ? undefined : lt(SessionMessageTable.seq, cursor),
+        ),
+      )
+      .orderBy(desc(SessionMessageTable.seq))
+      .limit(32)
+      .all()
+      .pipe(Effect.orDie)
+    if (rows.length === 0) return
+    for (const row of rows) {
+      const message = yield* eligibleCompactionRow(db, row, boundary)
+      if (Option.isSome(message)) return { seq: row.seq, message: message.value }
+    }
+    cursor = rows.at(-1)!.seq
+    if (rows.length < 32) return
+  }
 })
 
 /**
@@ -212,15 +345,26 @@ const messageEntries = Effect.fnUntraced(function* (
     .orderBy(asc(SessionMessageTable.seq))
     .all()
     .pipe(Effect.orDie)
-  const decoded = yield* Effect.forEach(
-    yield* SessionBlob.hydrate(db, yield* withParts(db, rows)),
-    (row) => decodeMessageRow(row).pipe(Effect.map((message) => ({ seq: row.seq, message }))),
-    { concurrency: 1 },
-  )
-  // A window that cannot replay leaves nothing to start from, so read from the compaction before it.
+  const decoded: Array<{ readonly seq: number; readonly message: SessionMessage.Info }> = []
+  for (const row of yield* SessionBlob.hydrate(db, yield* withParts(db, rows))) {
+    if (row.type === "compaction") {
+      // Physical history may hold a completed but unpublished, failed or malformed candidate. A completed
+      // nonauthoritative row is skipped so it cannot suppress an earlier checkpoint; unsettled/failed rows stay
+      // visible as non-summary entries, and malformed rows are skipped instead of breaking the whole read.
+      const eligible = yield* eligibleCompactionRow(db, row)
+      if (Option.isSome(eligible)) {
+        decoded.push({ seq: row.seq, message: eligible.value })
+        continue
+      }
+      const message = Option.getOrUndefined(decodeMessageRowOption(row))
+      if (message?.type === "compaction" && message.status !== "completed") decoded.push({ seq: row.seq, message })
+      continue
+    }
+    decoded.push({ seq: row.seq, message: yield* decodeMessageRow(row) })
+  }
+  // A boundary that cannot actually supply model content is not a boundary: fall back to the checkpoint before it.
   const start = decoded[0]
-  if (compaction && start && !replayable(start.message, boundary))
-    return yield* messageEntries(db, sessionID, boundary, compaction.seq)
+  if (compaction && start?.seq !== compaction.seq) return yield* messageEntries(db, sessionID, boundary, compaction.seq)
   const entries = compaction ? yield* withRecentText(db, sessionID, decoded) : decoded
   // Re-expansion may cross a native checkpoint whose completion already advanced the instruction
   // epoch: the baseline supersedes the chronological updates before it. Forks seed their baseline
@@ -273,8 +417,16 @@ const withRecentText = Effect.fnUntraced(function* (
     .orderBy(asc(SessionMessageTable.seq))
     .all()
     .pipe(Effect.orDie)
-  // The recent text names attachments by mime and name only, so their bytes are never read.
-  const kept = yield* Effect.forEach(yield* withParts(db, rows), decodeStoredRow, { concurrency: 1 })
+  // The recent text names attachments by mime and name only, so their bytes are never read. Compactions
+  // contribute no recent text, and a malformed one between the kept row and the checkpoint must not break it.
+  const kept = yield* Effect.forEach(
+    yield* withParts(
+      db,
+      rows.filter((row) => row.type !== "compaction"),
+    ),
+    decodeStoredRow,
+    { concurrency: 1 },
+  )
   const recent = kept.map(SessionRecentText.messageToText).filter(Boolean).join("\n\n")
   return [{ ...first, message: { ...compaction, metadata: { ...compaction.metadata, recent } } }, ...entries.slice(1)]
 })

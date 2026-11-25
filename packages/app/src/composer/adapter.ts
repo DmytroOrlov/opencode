@@ -1,12 +1,13 @@
 import type { Data } from "@opencode/client/solid"
 import type { SessionMessageUser } from "@opencode/client/promise"
 import type { Accessor } from "solid-js"
-import type { ModelSelection } from "@/providers/models/selection"
+import type { ModelKey, ModelSelection } from "@/providers/models/selection"
 import type { ServerSDK } from "@/runtime/server/client"
 import type { SessionMessageHandoff } from "@/session/handoff"
 import type { ComposerStateTarget } from "./submission-state"
 import type { ComposerModelLabel } from "./model-label"
 import type { ModelBadge } from "@/usage/limits"
+import type { ComposerFallbackStatus } from "@/session/composer/selection"
 
 export type ComposerControls = {
   agents: {
@@ -17,7 +18,13 @@ export type ComposerControls = {
     select: (name: string | undefined) => void
   }
   model: {
+    /** Both slots are the composer's wrapped objects, so every composer write path obeys the pair rule. */
     selection: ModelSelection
+    fallback: ModelSelection & { enabled: () => boolean }
+    /** Recomputed from the two owners and never stored: what the fallback chip names (FR-029/FR-030). */
+    fallbackStatus: ComposerFallbackStatus
+    /** Whether the pair was applied, which is how a refusal stays observable without an event (FR-020). */
+    exchange: (target: ModelKey, from: "primary" | "fallback") => boolean
     providerName?: string
     label?: ComposerModelLabel
     paid: boolean
@@ -98,9 +105,7 @@ export type ComposerSession = {
     }
   }
   file: {
-    list: (
-      input: Parameters<ServerSDK["api"]["file"]["list"]>[0],
-    ) => Promise<{ data: readonly { path: string }[] }>
+    list: (input: Parameters<ServerSDK["api"]["file"]["list"]>[0]) => Promise<{ data: readonly { path: string }[] }>
   }
   data: {
     location: { command: Pick<Data["location"]["command"], "list"> }

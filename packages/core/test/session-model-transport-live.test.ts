@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { ai, AIError, Message } from "@opencode/ai/effect"
+import { ai, AIError, Message, TransportError } from "@opencode/ai/effect"
 import {
   LLMClient,
   RequestExecutor,
   WebSocketTransport,
+  generationSuperseded,
   type ChannelObservation,
   type WebSocketChannelExchange,
 } from "@opencode/ai/route"
@@ -419,4 +420,128 @@ describe("SessionModelTransport local WebSocket server", () => {
       }),
     )
   })
+
+  test("does not send a stale generation after queue and handshake suspension", async () => {
+    await withServer({ message: () => {} }, (server) =>
+      Effect.gen(function* () {
+        const transport = yield* SessionModelTransport.Service
+        let accepts = 0
+        const result = yield* Effect.result(
+          collect(transport, {
+            ...exchange(server, "stale"),
+            dispatch: {
+              accept: Effect.sync(() => {
+                accepts++
+                return false
+              }),
+            },
+          }),
+        )
+
+        expect(accepts).toBe(1)
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { reason: { _tag: "Transport", code: "generation-superseded", delivery: "not-sent" } },
+        })
+        expect(server.state.messages).toEqual([])
+      }),
+    )
+  })
+
+  test("revalidates one generation before a definitive not-sent HTTP replacement", () =>
+    Effect.gen(function* () {
+      let accepts = 0
+      let fallbacks = 0
+      const dispatch = {
+        accept: Effect.sync(() => {
+          accepts++
+          return true
+        }),
+      }
+      const transport = yield* SessionModelTransport.Service
+      const result = yield* collect(transport, {
+        ...exchange({ url: "http://never.invalid", state: { messages: [] } } as never, "not-sent"),
+        dispatch,
+        fallback: () => {
+          fallbacks++
+          return Stream.fromEffect(dispatch.accept).pipe(
+            Stream.flatMap((accepted) => (accepted ? Stream.make("http") : Stream.fail(generationSuperseded()))),
+          )
+        },
+      })
+
+      expect(result).toEqual(["http"])
+      expect(accepts).toBe(2)
+      expect(fallbacks).toBe(1)
+    }).pipe(
+      Effect.provide(
+        SessionModelTransport.makeLayer({
+          open: () =>
+            Effect.succeed({
+              sendText: () =>
+                Effect.fail(
+                  new AIError({
+                    reason: new TransportError({
+                      message: "WebSocket is not open",
+                      transport: "websocket",
+                      operation: "write",
+                      phase: "send",
+                      delivery: "not-sent",
+                    }),
+                  }),
+                ),
+              messages: Stream.never,
+              close: Effect.void,
+            }),
+        }),
+      ),
+      Effect.scoped,
+      Effect.runPromise,
+    ))
+
+  test("never replays an ambiguous WebSocket delivery", () =>
+    Effect.gen(function* () {
+      let fallbacks = 0
+      const transport = yield* SessionModelTransport.Service
+      const result = yield* Effect.result(
+        collect(transport, {
+          ...exchange({ url: "http://never.invalid", state: { messages: [] } } as never, "ambiguous"),
+          dispatch: { accept: Effect.succeed(true) },
+          fallback: () => {
+            fallbacks++
+            return Stream.make("http")
+          },
+        }),
+      )
+
+      expect(fallbacks).toBe(0)
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { reason: { _tag: "Transport", delivery: "ambiguous" } },
+      })
+    }).pipe(
+      Effect.provide(
+        SessionModelTransport.makeLayer({
+          open: () =>
+            Effect.succeed({
+              sendText: () =>
+                Effect.fail(
+                  new AIError({
+                    reason: new TransportError({
+                      message: "delivery unknown",
+                      transport: "websocket",
+                      operation: "write",
+                      phase: "send",
+                      delivery: "ambiguous",
+                    }),
+                  }),
+                ),
+              messages: Stream.never,
+              close: Effect.void,
+            }),
+        }),
+      ),
+      Effect.scoped,
+      Effect.runPromise,
+    ))
 })

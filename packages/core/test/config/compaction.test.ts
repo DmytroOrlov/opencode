@@ -45,7 +45,11 @@ const it = testEffect(
       [
         llmClient.replace(
           Layer.mock(LLMClient.Service)({
-            stream: () => Stream.make(LLMEvent.textDelta({ id: "summary", text: "## Objective\n- summary" })),
+            stream: () =>
+              Stream.make(
+                LLMEvent.textDelta({ id: "summary", text: "## Objective\n- summary" }),
+                LLMEvent.finish({ reason: "stop" }),
+              ),
           }),
         ),
         Config.node.replace(config),

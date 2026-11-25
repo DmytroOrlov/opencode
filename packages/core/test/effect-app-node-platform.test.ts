@@ -1,12 +1,26 @@
 import { describe, expect, test } from "bun:test"
 import type { BunPlugin } from "bun"
 import { join } from "node:path"
-import { WebSocketTransport } from "@opencode/ai/route"
+import { ai } from "@opencode/ai/effect"
+import { OpenAI } from "@opencode/ai/providers"
+import { LLMClient, WebSocketTransport } from "@opencode/ai/route"
 import { WebSocketConstructor } from "@opencode/core/effect/websocket-constructor"
 import { Effect } from "effect"
 import { Headers } from "effect/http"
 import { Socket } from "effect/socket"
 import { layer } from "../src/effect/websocket-constructor/websocket-constructor.workerd.js"
+
+import { AppNodeBuilder } from "../src/effect/app-node-builder"
+import { LayerNodePlatform } from "../src/effect/app-node-platform"
+
+const chatChunk = (text: string) =>
+  `data: ${JSON.stringify({
+    id: "response-1",
+    object: "chat.completion.chunk",
+    created: 0,
+    model: "api-model",
+    choices: [{ index: 0, delta: { content: text }, finish_reason: "stop" }],
+  })}\n\ndata: [DONE]\n\n`
 
 const externalizeBare: BunPlugin = {
   name: "externalize-bare",
@@ -177,5 +191,41 @@ describe.skipIf(process.platform === "win32")("websocket-constructor bundle cond
     expect(output).toContain("@effect/platform-node/NodeWS")
     expect(output).toContain("http-proxy-agent")
     expect(output).toContain("https-proxy-agent")
+  })
+})
+
+describe("default inference transport", () => {
+  test("sends native inference through the production llmClient graph without an explicit fetch", async () => {
+    let requests = 0
+    let pathname = ""
+    let body = ""
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        requests++
+        pathname = new URL(request.url).pathname
+        body = await request.text()
+        return new Response(chatChunk("production-default"), {
+          headers: { "content-type": "text/event-stream" },
+        })
+      },
+    })
+    try {
+      const openai = OpenAI.configure({ apiKey: "test", baseURL: `${server.url}v1` })
+      const response = await Effect.runPromise(
+        LLMClient.generate(ai.request({ model: openai.chat("api-model"), prompt: "Say hello." })).pipe(
+          Effect.provide(AppNodeBuilder.build(LayerNodePlatform.llmClient)),
+        ),
+      )
+
+      expect(response.text).toBe("production-default")
+      expect(requests).toBe(1)
+      expect(pathname).toBe("/v1/chat/completions")
+      expect(JSON.parse(body)).toMatchObject({ model: "api-model" })
+      expect(body).toContain("Say hello.")
+    } finally {
+      server.stop(true)
+    }
   })
 })

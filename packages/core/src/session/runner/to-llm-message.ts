@@ -292,7 +292,12 @@ function toLLMMessage(message: SessionMessage.Info, model: Model.Ref, providerMe
     case "assistant":
       return assistant(message, model, providerMetadataKey)
     case "compaction": {
-      if (message.status !== "completed") return []
+      // Callers normally receive eligibility-filtered history; direct callers must apply the same authority rule.
+      if (
+        !SessionHistory.isAuthoritativeCompaction(message) ||
+        !SessionHistory.isUsableCompactionContent({ text: message.summary, native: message.native })
+      )
+        return []
       const lists = [
         { block: SessionCompactionSubagents.format(message), note: SessionCompactionSubagents.NOTE },
         { block: SessionCompactionBackground.format(message), note: SessionCompactionBackground.NOTE },

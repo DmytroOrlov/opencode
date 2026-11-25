@@ -94,7 +94,7 @@ const text = (content: string): ComposerPersistedState["prompt"] => [
   { type: "text", content, start: 0, end: content.length },
 ]
 
-function TouchComposer(props: { state: State }) {
+function TouchComposer(props: { state: State; dock?: boolean }) {
   const working = ["working", "steer", "queue", "editing"].includes(props.state)
 
   const [session, setSession] = createStore<{ working: boolean; fresh: boolean; log: string[]; variant: string }>({
@@ -192,7 +192,17 @@ function TouchComposer(props: { state: State }) {
     },
   } satisfies ModelSelection
 
-  const model = { ...editor, model: { selection, paid: true, loading: false } } satisfies ComposerModel
+  const model = {
+    ...editor,
+    model: {
+      selection,
+      fallback: { ...selection, enabled: () => true },
+      fallbackStatus: "model" as const,
+      exchange: () => false,
+      paid: true,
+      loading: false,
+    },
+  } satisfies ComposerModel
 
   onMount(() => {
     if (props.state === "suggestions") editor.openCommands()
@@ -232,7 +242,7 @@ function TouchComposer(props: { state: State }) {
   )
 }
 
-function TouchStates(props: { state: State }) {
+function TouchStates(props: { state: State; dock?: boolean }) {
   const [view, setView] = createStore({ state: props.state, generation: 0 })
   createEffect(
     on(
@@ -279,10 +289,12 @@ function TouchStates(props: { state: State }) {
         </span>
       </header>
       <Show keyed when={key()}>
-        <TouchComposer state={view.state} />
+        <TouchComposer state={view.state} dock={props.dock} />
       </Show>
       {/* Stands in for the shell's slot, so the touch bar docks to the bottom as it does in the app. */}
-      <div data-slot="composer-touch-bar-mount" class="shrink-0" />
+      <Show when={props.dock !== false}>
+        <div data-slot="composer-touch-bar-mount" class="shrink-0" />
+      </Show>
     </div>
   )
 }
@@ -290,9 +302,11 @@ function TouchStates(props: { state: State }) {
 export default {
   title: "OpenCode/Composer/Touch",
   parameters: { layout: "fullscreen" },
-  args: { state: "steer" },
-  argTypes: { state: { control: "select", options: states.map((state) => state.id) } },
-  render: (args: { state: State }) => <TouchStates state={args.state} />,
+  args: { state: "steer", dock: true },
+  argTypes: {
+    state: { control: "select", options: states.map((state) => state.id) },
+  },
+  render: (args: { state: State; dock?: boolean }) => <TouchStates state={args.state} dock={args.dock} />,
 }
 
 export const States = {}

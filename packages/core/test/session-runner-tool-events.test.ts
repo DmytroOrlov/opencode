@@ -34,6 +34,7 @@ const capture = (
   providerMetadataKey = "anthropic",
   options?: {
     readonly interruptProgress?: boolean
+    readonly failToolSuccess?: boolean
     readonly beforeTextDelta?: Effect.Effect<void>
     readonly pendingSnapshot?: Effect.Effect<Snapshot.ID | undefined>
   },
@@ -41,6 +42,8 @@ const capture = (
   const published: Array<{ readonly type: string; readonly data: unknown }> = []
   const bus: Pick<Bus.Interface, "publish"> = {
     publish: (definition, data) => {
+      if (definition.type === SessionEvent.Tool.Success.type && options?.failToolSuccess)
+        return Effect.die(new Error("tool output persistence failed"))
       const publish = Effect.sync(() => {
         const event = { id: Event.ID.create(), type: definition.type, data } as Event.Payload<typeof definition>
         published.push({
@@ -654,4 +657,67 @@ test("content-filter failure explains the refusal when the provider gives a reas
       message: "Provider blocked the response: This request was declined because it could enable cyber harm.",
     },
   })
+})
+
+test("durable-result evidence ignores uncalled partial input", async () => {
+  const { publisher } = capture()
+  await Effect.runPromise(publisher.publish(LLMEvent.toolInputStart({ id: "call-partial", name: "read" })))
+  await Effect.runPromise(
+    publisher.publish(LLMEvent.toolInputDelta({ id: "call-partial", name: "read", text: "{\"path\":" })),
+  )
+  expect(publisher.allCalledToolsHaveResults()).toBe(true)
+  expect(publisher.toolFacts()).toEqual({ local: { results: 0, failures: 0, unresolved: 0 }, hosted: { results: 0, unresolved: 0 } })
+})
+
+test("durable-result evidence is false for a called but unresolved tool", async () => {
+  const { publisher } = capture()
+  await Effect.runPromise(publisher.publish(call))
+  expect(publisher.allCalledToolsHaveResults()).toBe(false)
+})
+
+test("durable-result evidence counts a durably recorded provider-returned error", async () => {
+  const { publisher } = capture()
+  await Effect.runPromise(publisher.publish(LLMEvent.toolCall({ ...call, providerExecuted: true })))
+  await Effect.runPromise(
+    publisher.publish(
+      LLMEvent.toolResult({
+        id: call.id,
+        name: call.name,
+        result: { type: "error", value: "provider denied" },
+        providerExecuted: true,
+      }),
+    ),
+  )
+  expect(publisher.allCalledToolsHaveResults()).toBe(true)
+})
+
+test("durable-result evidence is true after a locally executed result publishes", async () => {
+  const { publisher } = capture()
+  await Effect.runPromise(publisher.publish(call))
+  await Effect.runPromise(publisher.toolExecution(call.id, call.name, { output: { text: "done" }, content: [{ type: "text", text: "done" }] }))
+  expect(publisher.allCalledToolsHaveResults()).toBe(true)
+})
+
+test("durable-result evidence is false after synthetic repair of an unrecorded settled call", async () => {
+  const { publisher } = capture("anthropic", { failToolSuccess: true })
+  await Effect.runPromise(publisher.publish(call))
+  const execution = await Effect.runPromiseExit(
+    publisher.toolExecution(call.id, call.name, { output: {}, content: [{ type: "text", text: "done" }] }),
+  )
+  expect(Exit.isFailure(execution)).toBe(true)
+  const repaired = await Effect.runPromise(
+    publisher.failUnrecordedTools({ type: "tool.result-missing", message: "Tool result could not be durably recorded" }),
+  )
+  expect(repaired).toBe(true)
+  expect(publisher.allCalledToolsHaveResults()).toBe(false)
+})
+
+test("durable-result evidence is false when result publication is rejected", async () => {
+  const { publisher } = capture("anthropic", { failToolSuccess: true })
+  await Effect.runPromise(publisher.publish(call))
+  const execution = await Effect.runPromiseExit(
+    publisher.toolExecution(call.id, call.name, { output: {}, content: [{ type: "text", text: "done" }] }),
+  )
+  expect(Exit.isFailure(execution)).toBe(true)
+  expect(publisher.allCalledToolsHaveResults()).toBe(false)
 })

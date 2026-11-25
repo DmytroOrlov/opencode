@@ -1,5 +1,6 @@
 /* oxlint-disable anti-slop/no-unsafe-dictionary-type -- option and settings bags are passed along as the server sends them */
 import type { ProjectListOutput, WorktreeDirectory } from "@opencode/client/promise"
+import type { ConfigModel } from "@opencode/schema/config/model"
 
 export type Project = Omit<ProjectListOutput[number], "canonical"> & {
   worktree: string
@@ -128,6 +129,13 @@ export type ProviderListResponse = {
 
 export type ProviderAuthResponse = Record<string, unknown>
 
+/** The config document carries the short string form too; the fallback owner decodes it into `ConfigModel.Selection`. */
+export type ConfigFallbackValue =
+  | ConfigModel.Selection
+  | { providerID: string; model: string; variant?: string }
+  | string
+  | null
+
 export type Config = {
   model?: string
   small_model?: string
@@ -147,5 +155,6 @@ export type Config = {
   permission?: string | Record<string, unknown>
   tools?: Record<string, boolean>
   experimental?: Record<string, unknown>
+  fallback?: ConfigFallbackValue
   [key: string]: unknown
 }

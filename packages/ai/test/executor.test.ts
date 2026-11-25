@@ -2,8 +2,10 @@ import { describe, expect } from "bun:test"
 import { Deferred, Effect, Fiber, Layer, Ref, Stream } from "effect"
 import { Headers, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Socket } from "effect/socket"
+import { httpClientLayer } from "@opencode/util/effect/app-node-platform"
 import { ai, AIError, HttpContext, InvalidProviderOutputError, isRetryable, TransportError } from "../src/effect.js"
 import {
+  CurrentGenerationDispatch,
   LLMClient,
   RequestExecutor,
   WebSocketTransport,
@@ -38,6 +40,170 @@ const expectAIError = (error: unknown) => {
 const largeProviderMessage = `Upstream request failed: ${"validation failed; ".repeat(1_000)}`
 
 describe("RequestExecutor", () => {
+  it.effect("rejects a stale generation at the injected fetch boundary after body conversion", () => {
+    let sends = 0
+    let accepts = 0
+    const fetch: typeof globalThis.fetch = Object.assign(
+      async () => {
+        sends++
+        return new Response("ok")
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    )
+    return Effect.gen(function* () {
+      const executor = yield* RequestExecutor.Service
+      const error = yield* executor.execute(sseRequest, RequestExecutor.withFetch(fetch)).pipe(
+        Effect.provideService(CurrentGenerationDispatch, {
+          accept: Effect.sync(() => {
+            accepts++
+            return false
+          }),
+        }),
+        Effect.flip,
+      )
+      expect(sends).toBe(0)
+      expect(accepts).toBe(1)
+      const reason = expectAIError(error).reason as { readonly code?: string; readonly delivery?: string }
+      expect(reason.code).toBe("generation-superseded")
+      expect(reason.delivery).toBe("not-sent")
+    }).pipe(Effect.provide(RequestExecutor.fetchLayer))
+  })
+
+  it.effect("pauses the configured production fetch and rejects a changed generation with zero sends", () => {
+    let sends = 0
+    let accepts = 0
+    const fetch = Object.assign(
+      async () => {
+        sends++
+        return new Response("configured")
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    )
+    const platform = RequestExecutor.layer.pipe(Layer.provide(httpClientLayer(fetch)))
+    return Effect.gen(function* () {
+      const executor = yield* RequestExecutor.Service
+      const paused = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      let current = true
+      const fiber = yield* executor
+        .execute(request, (input, next) =>
+          Deferred.succeed(paused, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+            Effect.andThen(next(input)),
+          ),
+        )
+        .pipe(
+          Effect.provideService(CurrentGenerationDispatch, {
+            accept: Effect.sync(() => {
+              accepts++
+              return current
+            }),
+          }),
+          Effect.exit,
+          Effect.forkChild({ startImmediately: true }),
+        )
+      yield* Deferred.await(paused)
+      current = false
+      yield* Deferred.succeed(release, undefined)
+      const result = yield* Fiber.join(fiber)
+
+      expect(sends).toBe(0)
+      expect(accepts).toBe(1)
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        cause: { reasons: [{ error: { reason: { code: "generation-superseded", delivery: "not-sent" } } }] },
+      })
+    }).pipe(Effect.provide(platform))
+  })
+
+  it.effect("sends through the configured production fetch when the generation is current", () => {
+    let sends = 0
+    let accepts = 0
+    const fetch = Object.assign(
+      async () => {
+        sends++
+        return new Response("configured")
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    )
+    const platform = RequestExecutor.layer.pipe(Layer.provide(httpClientLayer(fetch)))
+    return Effect.gen(function* () {
+      const executor = yield* RequestExecutor.Service
+      const response = yield* executor.execute(request).pipe(
+        Effect.provideService(CurrentGenerationDispatch, {
+          accept: Effect.sync(() => {
+            accepts++
+            return true
+          }),
+        }),
+      )
+      expect(yield* response.text).toBe("configured")
+      expect(sends).toBe(1)
+      expect(accepts).toBe(1)
+    }).pipe(Effect.provide(platform))
+  })
+
+  it.effect("does not mint dispatch when middleware returns a synthetic response", () => {
+    let sends = 0
+    let accepts = 0
+    const fetch = Object.assign(
+      async () => {
+        sends++
+        return new Response("configured")
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    )
+    const platform = RequestExecutor.layer.pipe(Layer.provide(httpClientLayer(fetch)))
+    return Effect.gen(function* () {
+      const executor = yield* RequestExecutor.Service
+      const response = yield* executor
+        .execute(request, () => Effect.succeed(HttpClientResponse.fromWeb(request, new Response("synthetic"))))
+        .pipe(
+          Effect.provideService(CurrentGenerationDispatch, {
+            accept: Effect.sync(() => {
+              accepts++
+              return true
+            }),
+          }),
+        )
+      expect(yield* response.text).toBe("synthetic")
+      expect(sends).toBe(0)
+      expect(accepts).toBe(0)
+    }).pipe(Effect.provide(platform))
+  })
+
+  it.effect("does not inherit generation ownership into recursive configured-fetch traffic", () => {
+    let sends = 0
+    let accepts = 0
+    const fetch = Object.assign(
+      async () => {
+        sends++
+        return new Response("configured")
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    )
+    const platform = RequestExecutor.layer.pipe(Layer.provide(httpClientLayer(fetch)))
+    return Effect.gen(function* () {
+      const executor = yield* RequestExecutor.Service
+      const recursive: HttpMiddleware = (input, next) =>
+        Effect.gen(function* () {
+          yield* executor.execute(sseRequest)
+          return yield* next(input)
+        })
+      yield* executor.execute(request).pipe(
+        RequestExecutor.withMiddleware(recursive),
+        Effect.provideService(CurrentGenerationDispatch, {
+          accept: Effect.sync(() => {
+            accepts++
+            return true
+          }),
+        }),
+      )
+      expect(accepts).toBe(1)
+      expect(sends).toBe(2)
+    }).pipe(Effect.provide(platform))
+  })
+
   it.effect("preserves externally captured HTTP errors without inventing response context", () =>
     Effect.sync(() => {
       const cause = new Error("upstream request failed")
@@ -865,7 +1031,9 @@ describe("WebSocket channel execution", () => {
       const cause = new Error("native send failed")
       class TestSocket extends EventTarget {
         readyState = globalThis.WebSocket.CONNECTING
+        sendCalls = 0
         send() {
+          this.sendCalls++
           throw cause
         }
         close() {}
@@ -888,6 +1056,8 @@ describe("WebSocket channel execution", () => {
       const sent = yield* connection.sendText("create").pipe(Effect.flip)
       expect(sent.reason.cause).toBe(cause)
       expect(sent.message).toBe(cause.message)
+      expect(sent.reason).toMatchObject({ _tag: "Transport", phase: "send", delivery: "ambiguous" })
+      expect(socket.sendCalls).toBe(1)
       yield* connection.close
     }),
   )

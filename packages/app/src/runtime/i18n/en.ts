@@ -1,6 +1,9 @@
 import { DESKTOP_NATIVE_ENGLISH } from "./desktop-native"
 
 export const dict = {
+  "ui.sessionTurn.status.fallback.none": "None",
+  "ui.sessionTurn.status.fallback.sameModel": "Same model",
+  "ui.sessionTurn.status.fallback.inactiveDescription": "Fallback inactive: it would repeat the primary model",
   "experiment.voiceCalls": "Voice calls",
   "automations.title": "Automations",
   "automations.new": "New automation",

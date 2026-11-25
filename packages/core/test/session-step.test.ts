@@ -109,7 +109,7 @@ for (const fixture of [
           agent: Agent.defaultID,
           model,
           prepared: {
-            retry: () => Effect.void,
+            retry: () => Effect.succeed({ retry: false as const }),
             request: ai.request({ model: model.model, prompt: "Run one tool", toolChoice: fixture.toolChoice }),
             options: {},
             executeTool: () =>
@@ -161,6 +161,60 @@ for (const fixture of [
   )
 }
 
+it.effect("discards a fresh-rejected generation without a request or attempt", () =>
+  Effect.gen(function* () {
+    const db = (yield* Database.Service).db
+    const llm = yield* TestLLM.Test
+    const sessionID = Session.ID.create()
+    const assistantMessageID = SessionMessage.ID.create()
+    const steps = yield* SessionStep.make.pipe(
+      Effect.provide(
+        Layer.mock(Snapshot.Service)({
+          capture: () => Effect.succeed(undefined),
+          files: () => Effect.succeed([]),
+        }),
+      ),
+    )
+    yield* db
+      .insert(ProjectTable)
+      .values({ id: Project.ID.global, worktree: AbsolutePath.make("/project"), sandboxes: [] })
+      .run()
+    yield* db
+      .insert(SessionTable)
+      .values({ id: sessionID, project_id: Project.ID.global, slug: "step", directory: "/project", version: "test" })
+      .run()
+    const model = SessionRunnerModel.resolved(
+      LanguageModel.make({ id: "test-model", provider: "test", route: OpenAIChat.route }),
+      {
+        capabilities: { tools: true, input: ["text"], output: ["text"] },
+        limit: { context: 100_000, output: 1_000 },
+        cost: [],
+      },
+    )
+    yield* llm.push(TestLLM.text("must not run", "fresh-rejected"))
+    const outcome = yield* steps.attempt({
+      isLocationClosed: () => false,
+      sessionID,
+      assistantMessageID,
+      agent: Agent.defaultID,
+      model,
+      prepared: {
+        retry: () => Effect.succeed({ retry: false as const }),
+        request: ai.request({ model: model.model, prompt: "Fresh rejected" }),
+        options: {},
+        executeTool: () => new Tool.Error({ message: "unexpected tool" }),
+      },
+      retry: () => Effect.succeed({ retry: false as const }),
+      fresh: Effect.succeed(false),
+      recoverContinuation: false,
+      recoverOverflow: Effect.succeed(false),
+    })
+    expect(outcome._tag).toBe("Superseded")
+    expect(yield* llm.requests()).toHaveLength(0)
+    expect(yield* db.select().from(EventTable).all()).toEqual([])
+  }),
+)
+
 it.effect("records the cost the endpoint reports instead of the catalog price", () =>
   Effect.gen(function* () {
     const db = (yield* Database.Service).db
@@ -210,7 +264,7 @@ it.effect("records the cost the endpoint reports instead of the catalog price", 
       agent: Agent.defaultID,
       model,
       prepared: {
-        retry: () => Effect.void,
+        retry: () => Effect.succeed({ retry: false as const }),
         request: ai.request({ model: model.model, prompt: "Hello" }),
         options: {},
         executeTool: () => Effect.die("no tools"),
@@ -291,7 +345,7 @@ const stopTwoTools = (how: {
         agent: Agent.defaultID,
         model,
         prepared: {
-          retry: () => Effect.void,
+          retry: () => Effect.succeed({ retry: false as const }),
           request: ai.request({ model: model.model, prompt: "Run two tools" }),
           options: {},
           executeTool: (input) =>

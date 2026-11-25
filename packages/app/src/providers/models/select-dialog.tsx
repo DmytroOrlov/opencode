@@ -17,7 +17,7 @@ import {
   untrack,
 } from "solid-js"
 import { createStore } from "solid-js/store"
-import { useLocal, type ModelSelection } from "@/providers/models/selection"
+import { useLocal, type ModelKey, type ModelSelection } from "@/providers/models/selection"
 import { isFreeModel } from "@/providers/models/models"
 import { useDialog } from "@opencode/ui/context/dialog"
 import { popularProviders } from "@/providers/catalog/providers"
@@ -325,6 +325,8 @@ type ModelSelectorTrigger = (props: ModelSelectorTriggerProps) => JSX.Element
 export function ModelSelectorDrawer(props: {
   provider?: string
   model?: ModelState
+  include?: () => ModelKey | undefined
+  none?: () => boolean
   trigger: ModelSelectorTrigger
   onClose?: () => void
 }) {
@@ -334,6 +336,8 @@ export function ModelSelectorDrawer(props: {
   const controller = createModelSelectorController({
     model: props.model,
     provider: () => props.provider,
+    include: props.include,
+    none: props.none,
     onSelect: () => props.onClose?.(),
   })
 
@@ -355,6 +359,7 @@ export function ModelSelectorDrawer(props: {
       onManage={manage}
       model={props.model}
       provider={props.provider}
+      none={controller.none}
       onConnect={connect}
       chatgptPlan={chatgptPlan()}
       onClose={() => props.onClose?.()}
@@ -366,6 +371,7 @@ function ModelDrawer(props: {
   trigger: ModelSelectorTrigger
   model?: ModelState
   provider?: string
+  none?: { current: () => boolean; select: () => void }
   chatgptPlan?: boolean
   onClose: () => void
   onManage: () => void
@@ -446,6 +452,22 @@ function ModelDrawer(props: {
                 />
               </div>
               <div data-slot="model-selector-actions" class="flex flex-col gap-2">
+                <Show when={props.none}>
+                  {(none) => (
+                    <Button
+                      data-option-key="none"
+                      variant="ghost"
+                      class="w-full !h-10 !justify-start"
+                      aria-current={none().current() ? "true" : undefined}
+                      onClick={() => {
+                        none().select()
+                        dispatch({ type: "action.selected", action: "select" })
+                      }}
+                    >
+                      {language.t("ui.sessionTurn.status.fallback.none")}
+                    </Button>
+                  )}
+                </Show>
                 <Button
                   variant="ghost"
                   class="w-full !h-10 !justify-start"
@@ -490,16 +512,42 @@ function createModelSelectorController(input: {
   provider: () => string | undefined
   model?: ModelState
   onSelect: () => void
+  /** The model held in the other slot, offered here as a normal row even when the user hid it (FR-024/FR-033). */
+  include?: () => ModelKey | undefined
+  /** Given to a picker acting on the fallback slot: it offers the "None" row, and this says whether fallback is off. */
+  none?: () => boolean
 }) {
   const model = input.model ?? useLocal().model
 
-  const allModels = createMemo(() =>
-    model
-      .list()
-      .filter((item) => model.visible({ modelID: item.id, providerID: item.provider.id }))
+  // Offered, not revealed: this changes nothing about the model's stored visibility, which is the composer's business
+  // only while it exchanges (FR-033).
+  const included = createMemo(() => {
+    const key = input.include?.()
+
+    if (!key) return
+
+    // `list()` deliberately omits speed siblings. The explicitly included opposite-slot identity is resolved through
+    // the owner's catalog lookup, and only added as an extra candidate when ordinary listing does not already carry it.
+    return (
+      model.list().find((item) => item.provider.id === key.providerID && item.id === key.modelID) ?? model.find?.(key)
+    )
+  })
+
+  const allModels = createMemo(() => {
+    const extra = included()
+
+    const listed = model.list()
+    const candidates = extra && !listed.some((item) => modelKey(item) === modelKey(extra)) ? [...listed, extra] : listed
+
+    return candidates
+      .filter(
+        (item) =>
+          (extra && item.provider.id === extra.provider.id && item.id === extra.id) ||
+          model.visible({ modelID: item.id, providerID: item.provider.id }),
+      )
       .filter((item) => (input.provider() ? item.provider.id === input.provider() : true))
-      .toSorted((a, b) => a.name.localeCompare(b.name)),
-  )
+      .toSorted((a, b) => a.name.localeCompare(b.name))
+  })
 
   return {
     all: () => model.list().filter((item) => (input.provider() ? item.provider.id === input.provider() : true)),
@@ -523,12 +571,31 @@ function createModelSelectorController(input: {
       // Close the picker before updating recent/visibility so the closing list does not reconcile and re-measure.
       input.onSelect()
       batch(() => {
-        model.set({ modelID: item.id, providerID: item.provider.id }, { recent: true })
-
-        if (variant !== undefined) model.variant.set(variant ?? undefined)
+        // One intent named at the call site: the row (and the flyout option that leads a row click) says which variant
+        // this model should wear, so the value travels WITH the model write rather than after it. A caller that names
+        // `Default` says so with an explicit null; a plain row click names nothing and leaves the variant to what that
+        // model has recorded.
+        model.set(
+          { modelID: item.id, providerID: item.provider.id },
+          variant === undefined ? { recent: true } : { recent: true, variant },
+        )
       })
     },
     variant: (item: ModelItem) => model.variant.current({ providerID: item.provider.id, modelID: item.id }),
+    // The "None" row's affordance, present only for a picker that was given one. It acts on this slot alone: the
+    // owner persists an explicit `fallback: null` for `set(undefined)`, the primary slot's model and variant stay
+    // untouched, and the picker closes exactly as a row click closes it. No model identity is manufactured, and the
+    // primary picker never gains the row (FR-012 read with FR-013).
+    none:
+      input.none === undefined
+        ? undefined
+        : {
+            current: input.none,
+            select: () => {
+              model.set(undefined)
+              input.onSelect()
+            },
+          },
     favorites: () => model.favorite.list().filter((item) => !input.provider() || item.provider.id === input.provider()),
     recent: () =>
       model
@@ -624,7 +691,12 @@ function ChatgptPlanFooter() {
   )
 }
 
-export function DialogSelectModel(props: { provider?: string; model?: ModelState }) {
+export function DialogSelectModel(props: {
+  provider?: string
+  model?: ModelState
+  include?: () => ModelKey | undefined
+  none?: () => boolean
+}) {
   const dialog = useDialog()
   const language = useLanguage()
   const data = useData()
@@ -635,6 +707,8 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
   const controller = createModelSelectorController({
     model: props.model,
     provider: () => props.provider,
+    include: props.include,
+    none: props.none,
     onSelect: () => {
       pendingPlace = undefined
       dispatch({ type: "dismissed" })
@@ -1228,6 +1302,19 @@ export function DialogSelectModel(props: { provider?: string; model?: ModelState
         <DialogTitle>{language.t("dialog.model.select.title")}</DialogTitle>
       </div>
       <DialogBody class="command-palette-body">
+        <Show when={controller.none}>
+          {(none) => (
+            <button
+              type="button"
+              data-option-key="none"
+              aria-current={none().current() ? "true" : undefined}
+              class="-mx-4 mb-1 w-[calc(100%+32px)] px-4 py-2 text-start text-[13px] leading-5 text-v2-text-text-base hover:bg-v2-overlay-simple-overlay-hover focus-visible:bg-v2-overlay-simple-overlay-hover focus-visible:outline-none"
+              onClick={() => none().select()}
+            >
+              {language.t("ui.sessionTurn.status.fallback.none")}
+            </button>
+          )}
+        </Show>
         {/* Scrolling moves the flyout's row away without a pointer event, which would leave it detached. */}
         {/* While the flyout's menu is highlighted, Escape leaves it instead of closing the dialog. */}
         <div

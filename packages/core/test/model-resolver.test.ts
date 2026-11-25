@@ -357,7 +357,10 @@ describe("ModelResolver", () => {
     const selected = model(Provider.aisdk("@ai-sdk/google"), {
       providerID: Provider.ID.make("gateway"),
       canonical: Provider.ID.google,
-      settings: { baseURL: "https://gateway.example.com/v1" },
+      settings: {
+        baseURL: "https://gateway.example.com/v1",
+        splashAdaptiveSseTimeout: true,
+      },
       headers: { "cf-access-token": "access-token" },
     })
     const selections = [
@@ -448,6 +451,7 @@ describe("ModelResolver", () => {
 
             expect(resolved.limit).toEqual(selection.limit)
             expect(resolved.ref.providerID).toBe(selection.providerID)
+            if (selection === selected) expect(resolved).toMatchObject({ splashAdaptiveSseTimeout: true })
             expect(String(resolved.model.provider)).toBe(selection.canonical ?? selection.providerID)
             expect(headers["cf-access-token"]).toBe("access-token")
             expect(headers.authorization).toBeUndefined()
@@ -1699,6 +1703,49 @@ describe("ModelResolver", () => {
       expect(image?.transport?.http?.timeout).toEqual(expected)
       expect(video?.transport?.http?.timeout).toEqual(expected)
       expect(decision?.transport?.http?.timeout).toEqual(expected)
+    }),
+  )
+
+  it.effect("applies the shared chunk timeout default to every provider and honors explicit overrides", () =>
+    Effect.gen(function* () {
+      const resolve = (providerID: Provider.ID, settings: Info["settings"] = {}) =>
+        ModelResolver.fromCatalogModel(
+          model("@opencode/ai/providers/openai-compatible", {
+            providerID,
+            settings: { baseURL: "https://provider.example/v1", ...settings },
+          }),
+          undefined,
+          {
+            loadPackage: () =>
+              Effect.succeed({
+                model: () => LanguageModel.make({ id: "test-model", provider: "test", route: OpenAIChat.route }),
+              }),
+          },
+        )
+      // Transport policy lands on the model's request timeout phases, never on provider-specific model defaults.
+      const chunk = (resolved: LanguageModel) => {
+        const timeout = resolved.options?.http?.timeout
+        return typeof timeout === "object" ? timeout.chunk : timeout
+      }
+
+      const opencodeGo = yield* resolve(Provider.ID.make("opencode-go"))
+      const generic = yield* resolve(Provider.ID.make("other-provider"))
+      const explicit = yield* resolve(Provider.ID.make("opencode-go"), { chunkTimeout: 12_345 })
+      const disabled = yield* resolve(Provider.ID.make("opencode-go"), { chunkTimeout: false })
+      const adaptive = yield* resolve(Provider.ID.make("opencode-go"), { splashAdaptiveSseTimeout: true })
+      const calibrated = yield* resolve(Provider.ID.make("opencode-go"), {
+        splashAdaptiveSseTimeout: true,
+        chunkTimeout: 12_345,
+      })
+
+      // Provider identity earns no timeout exception; unset settings take the one documented default.
+      expect(chunk(opencodeGo)).toBe(900_000)
+      expect(chunk(generic)).toBe(900_000)
+      expect(chunk(explicit)).toBe(12_345)
+      expect(chunk(disabled)).toBe(false)
+      // Adaptive SSE calibration owns the chunk phase instead of installing a fixed limit; an explicit limit wins.
+      expect(chunk(adaptive)).toBeUndefined()
+      expect(chunk(calibrated)).toBe(12_345)
     }),
   )
 

@@ -27,6 +27,7 @@ import scheduleChecksMigration from "@opencode/core/database/migration/202610291
 import automationMigration from "@opencode/core/database/migration/20261116043204_automation"
 import automationEventPosition from "@opencode/core/database/migration/20261116181958_automation_event_position"
 import automationActiveIndex from "@opencode/core/database/migration/20261116213417_automation_active_index"
+import compactionIdentityMigration from "@opencode/core/database/migration/20261202122935_compaction_identity"
 import { Global } from "@opencode/util/global"
 
 const run = <A, E>(
@@ -699,6 +700,94 @@ describe("DatabaseMigration", () => {
           { id: "key", value: JSON.stringify({ type: "key", key: "secret" }) },
           { id: "other", value: JSON.stringify(oauth) },
         ])
+      }),
+    )
+  })
+
+  test("backfills compaction identities only from exact retained or event evidence", async () => {
+    await run(
+      Effect.gen(function* () {
+        const db = yield* makeDb
+        yield* db.run(sql`
+          CREATE TABLE session_message (
+            id text PRIMARY KEY,
+            session_id text NOT NULL,
+            type text NOT NULL,
+            seq integer NOT NULL,
+            time_created integer NOT NULL,
+            time_updated integer NOT NULL,
+            data text NOT NULL
+          )
+        `)
+        yield* db.run(sql`
+          CREATE TABLE event (
+            id text PRIMARY KEY,
+            aggregate_id text NOT NULL,
+            seq integer NOT NULL,
+            created integer NOT NULL,
+            type text NOT NULL,
+            data text NOT NULL
+          )
+        `)
+        yield* db.run(sql`
+          INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES
+            ('msg_candidate', 'ses_live', 'compaction', 1, 0, 0, ${JSON.stringify({
+              status: "completed",
+              reason: "auto",
+              summary: "summary",
+              candidateID: "msg_candidate",
+              summaryID: "msg_summary",
+              published: true,
+              time: { created: 0 },
+            })}),
+            ('msg_legacy', 'ses_live', 'compaction', 2, 0, 0, ${JSON.stringify({
+              status: "completed",
+              reason: "auto",
+              summary: "legacy",
+              time: { created: 0 },
+            })}),
+            ('msg_malformed', 'ses_live', 'compaction', 3, 0, 0, ${JSON.stringify({
+              status: "completed",
+              reason: "auto",
+              summary: "malformed",
+              candidateID: "msg_malformed",
+              summaryID: "msg_malformed",
+              published: true,
+              time: { created: 0 },
+            })})
+        `)
+        yield* db.run(sql`
+          INSERT INTO event (id, aggregate_id, seq, created, type, data) VALUES
+            ('evt_deleted', 'ses_deleted', 4, 0, 'session.compaction.ended.1', ${JSON.stringify({
+              sessionID: "ses_deleted",
+              reason: "auto",
+              text: "summary",
+              candidateID: "msg_deleted",
+              summaryID: "msg_deleted_summary",
+            })})
+        `)
+
+        yield* DatabaseMigration.applyOnly(db, [compactionIdentityMigration])
+
+        expect(
+          yield* db.all(sql`
+            SELECT id, session_id, candidate_id, role
+            FROM session_compaction_identity
+            ORDER BY id
+          `),
+        ).toEqual([
+          { id: "msg_candidate", session_id: "ses_live", candidate_id: "msg_candidate", role: "candidate" },
+          { id: "msg_deleted", session_id: "ses_deleted", candidate_id: "msg_deleted", role: "candidate" },
+          {
+            id: "msg_deleted_summary",
+            session_id: "ses_deleted",
+            candidate_id: "msg_deleted",
+            role: "summary",
+          },
+          { id: "msg_malformed", session_id: "ses_live", candidate_id: "msg_malformed", role: "candidate" },
+          { id: "msg_summary", session_id: "ses_live", candidate_id: "msg_candidate", role: "summary" },
+        ])
+        expect(yield* db.all(sql`PRAGMA foreign_key_list(session_compaction_identity)`)).toEqual([])
       }),
     )
   })

@@ -63,6 +63,21 @@ it.live("boots the workerd profile over durable object storage", () =>
     const body: unknown = yield* Effect.promise(() => status.json())
     expect(body).toMatchObject({ version: "workerd-test" })
 
+    const patch = yield* Effect.promise(() =>
+      handler(
+        new Request("http://opencode.local/api/experimental/config", {
+          method: "PATCH",
+          headers: {
+            authorization: `Basic ${btoa("opencode:secret")}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ shell: "unavailable" }),
+        }),
+      ),
+    )
+    expect(patch.status).toBe(500)
+    expect(yield* Effect.promise(() => patch.json())).toMatchObject({ ref: expect.any(String) })
+
     // alarm() runs cleanly as a no-op when no workspaces are pending suspension.
     yield* Effect.promise(() => handler.alarm())
   }),

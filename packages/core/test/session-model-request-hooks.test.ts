@@ -1,6 +1,13 @@
 import { describe, expect } from "bun:test"
-import { ToolDefinition } from "@opencode/ai/effect"
+import { AIClient, ToolDefinition, type LLMRequest } from "@opencode/ai/effect"
 import { OpenAIChat } from "@opencode/ai/protocols"
+import {
+  CurrentSseDiagnosticSink,
+  LLMClient,
+  RequestExecutor,
+  type HttpMiddleware,
+  type SseTransportSummary,
+} from "@opencode/ai/route"
 import { Agent } from "@opencode/schema/agent"
 import { Money } from "@opencode/schema/money"
 import { Session } from "@opencode/schema/session"
@@ -12,7 +19,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { SessionModelRequest } from "@opencode/core/session/model-request"
 import { SessionModelTransport } from "@opencode/core/session/model-transport"
 import { SessionRunnerModel } from "@opencode/core/session/runner/model"
-import { DateTime, Effect, Stream } from "effect"
+import { DateTime, Deferred, Effect, Exit, Stream } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { testEffect } from "./lib/effect"
 import { PluginTestLayer } from "./plugin/fixture"
@@ -110,6 +117,67 @@ describe("SessionModelRequest HTTP hooks", () => {
           { hook: "response", kind, agent: Agent.ID.make("build") },
         ]),
       )
+    }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
+  )
+
+  it.effect("propagates fresh adaptive SSE policy to primary and compaction after the endpoint hook", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      let hookedBaseURL = "http://127.0.0.1:4000/v1"
+      yield* hooks.register("session", "model.request", (event) =>
+        Effect.sync(() => {
+          event.baseURL = hookedBaseURL
+        }),
+      )
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      const adaptive = {
+        ...SessionRunnerModel.resolved(
+          OpenAIChat.route
+            .with({ endpoint: { baseURL: "https://original.example/v1" } })
+            .model({ id: "gpt-5.5", provider: "test" }),
+          {
+            capabilities: { tools: true, input: ["text"], output: ["text"] },
+            cost: [],
+            limit: { context: 200_000, output: 32_000 },
+          },
+        ),
+        splashAdaptiveSseTimeout: true,
+      }
+      const prepare = (kind: SessionRequestKind) =>
+        requests[kind]({
+          session,
+          agent: Agent.ID.make("build"),
+          model: adaptive,
+          system: [],
+          messages: [],
+        })
+
+      const primary = yield* prepare("primary")
+      expect(primary.request.http).toMatchObject({
+        splashAdaptiveSseTimeout: true,
+        splashAdaptiveEndpoint: "http://127.0.0.1:4000/v1",
+      })
+
+      const compaction = yield* prepare("compaction")
+      expect(compaction.request.http).toMatchObject({
+        splashAdaptiveSseTimeout: true,
+        splashAdaptiveEndpoint: "http://127.0.0.1:4000/v1",
+      })
+
+      for (const kind of ["title", "generate"] as const) {
+        const prepared = yield* prepare(kind)
+        expect(prepared.request.http).not.toHaveProperty("splashAdaptiveSseTimeout")
+        expect(prepared.request.http).not.toHaveProperty("splashAdaptiveEndpoint")
+      }
+
+      // Every eligible request reads the endpoint hook's current value, so a later attempt never reuses a prior origin.
+      hookedBaseURL = "http://127.0.0.1:4001/v1"
+      const fresh = yield* prepare("compaction")
+      expect(fresh.request.http).toMatchObject({
+        splashAdaptiveSseTimeout: true,
+        splashAdaptiveEndpoint: "http://127.0.0.1:4001/v1",
+      })
+      expect(compaction.request.http).not.toBe(fresh.request.http)
     }).pipe(Effect.provideService(SessionModelTransport.Service, transport)),
   )
 
@@ -265,6 +333,189 @@ describe("SessionModelRequest HTTP hooks", () => {
         "send:primary:create",
         "receive:primary:created",
       ])
+    }),
+  )
+})
+
+const chatSse = [
+  `data: ${JSON.stringify({
+    id: "response-1",
+    object: "chat.completion.chunk",
+    created: 0,
+    model: "gpt-5.5",
+    choices: [{ index: 0, delta: { content: "Hello" }, finish_reason: null }],
+  })}\n\n`,
+  `data: ${JSON.stringify({
+    id: "response-1",
+    object: "chat.completion.chunk",
+    created: 0,
+    model: "gpt-5.5",
+    choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+  })}\n\n`,
+  "data: [DONE]\n\n",
+].join("")
+
+const provenanceServer = Effect.acquireRelease(
+  Effect.sync(() =>
+    Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch() {
+        return new Response(chatSse, { headers: { "content-type": "text/event-stream" } })
+      },
+    }),
+  ),
+  (server) => Effect.sync(() => void server.stop(true)),
+)
+
+const adaptiveModel = (baseURL: string) => ({
+  ...SessionRunnerModel.resolved(
+    OpenAIChat.route.with({ endpoint: { baseURL } }).model({ id: "gpt-5.5", provider: "test" }),
+    {
+      capabilities: { tools: true, input: ["text"], output: ["text"] },
+      cost: [],
+      limit: { context: 200_000, output: 32_000 },
+    },
+  ),
+  splashAdaptiveSseTimeout: true,
+})
+
+const runPrepared = (prepared: {
+  readonly request: LLMRequest
+  readonly options: { readonly http?: HttpMiddleware }
+}) =>
+  Effect.gen(function* () {
+    if (!prepared.options.http) throw new Error("Expected HTTP middleware")
+    const delivered = yield* Deferred.make<SseTransportSummary>()
+    const summaries: SseTransportSummary[] = []
+    const response = yield* LLMClient.generate(prepared.request, { http: prepared.options.http }).pipe(
+      Effect.provide(AIClient.layerWith(RequestExecutor.fetchLayer)),
+      Effect.provideService(CurrentSseDiagnosticSink, (summary: SseTransportSummary) =>
+        Effect.sync(() => {
+          summaries.push(summary)
+          Deferred.doneUnsafe(delivered, Effect.succeed(summary))
+        }),
+      ),
+    )
+    return { response, summary: yield* Deferred.await(delivered), summaries }
+  })
+
+describe("SessionModelRequest HTTP response provenance", () => {
+  it.effect("keeps an adaptive response whose hook preserves the body and edits headers", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      yield* hooks.register("session", "http.response", (event) =>
+        Effect.sync(() => {
+          event.response.headers.set("x-hooked", "preserved")
+        }),
+      )
+      const server = yield* provenanceServer
+      const requests = yield* SessionModelRequest.Service.pipe(
+        Effect.provide(SessionModelRequest.layer),
+        Effect.provideService(SessionModelTransport.Service, transport),
+      )
+      const prepared = yield* requests.primary({
+        session,
+        agent: Agent.ID.make("build"),
+        model: adaptiveModel(`${server.url}v1`),
+        system: [],
+        messages: [],
+      })
+
+      expect(prepared.request.http).toMatchObject({
+        splashAdaptiveSseTimeout: true,
+        splashAdaptiveEndpoint: `${server.url}v1`,
+      })
+      const { response, summary, summaries } = yield* runPrepared(prepared)
+
+      expect(response.text).toBe("Hello")
+      expect(summaries).toHaveLength(1)
+      expect(summary).toMatchObject({
+        terminalOutcome: "completed",
+        splashAdaptiveSseTimeoutEligible: true,
+        readDeadlineSource: "adaptive_initial",
+        readDeadlineMs: 300_000,
+      })
+    }),
+  )
+
+  it.effect("falls back to fixed timing when a response hook replaces the body", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      yield* hooks.register("session", "http.response", (event) =>
+        Effect.sync(() => {
+          event.response = new Response(chatSse, {
+            status: event.response.status,
+            headers: event.response.headers,
+          })
+        }),
+      )
+      const server = yield* provenanceServer
+      const requests = yield* SessionModelRequest.Service.pipe(
+        Effect.provide(SessionModelRequest.layer),
+        Effect.provideService(SessionModelTransport.Service, transport),
+      )
+      const prepared = yield* requests.primary({
+        session,
+        agent: Agent.ID.make("build"),
+        model: adaptiveModel(`${server.url}v1`),
+        system: [],
+        messages: [],
+      })
+
+      const { response, summary, summaries } = yield* runPrepared(prepared)
+
+      expect(response.text).toBe("Hello")
+      expect(summaries).toHaveLength(1)
+      expect(summary).toMatchObject({
+        terminalOutcome: "completed",
+        splashAdaptiveSseTimeoutEligible: false,
+        readDeadlineSource: "fixed_default",
+        readDeadlineMs: 900_000,
+      })
+    }),
+  )
+
+  it.effect("falls back to fixed timing when a response hook abandons the body", () =>
+    Effect.gen(function* () {
+      const hooks = yield* PluginHooks.Service
+      yield* hooks.register("session", "http.response", (event) =>
+        Effect.sync(() => {
+          event.response = new Response(null, {
+            status: event.response.status,
+            headers: event.response.headers,
+          })
+        }),
+      )
+      const server = yield* provenanceServer
+      const requests = yield* SessionModelRequest.Service.pipe(
+        Effect.provide(SessionModelRequest.layer),
+        Effect.provideService(SessionModelTransport.Service, transport),
+      )
+      const prepared = yield* requests.primary({
+        session,
+        agent: Agent.ID.make("build"),
+        model: adaptiveModel(`${server.url}v1`),
+        system: [],
+        messages: [],
+      })
+      if (!prepared.options.http) throw new Error("Expected HTTP middleware")
+      const delivered = yield* Deferred.make<SseTransportSummary>()
+      const exit = yield* LLMClient.generate(prepared.request, { http: prepared.options.http }).pipe(
+        Effect.provide(AIClient.layerWith(RequestExecutor.fetchLayer)),
+        Effect.provideService(CurrentSseDiagnosticSink, (summary: SseTransportSummary) =>
+          Deferred.succeed(delivered, summary),
+        ),
+        Effect.exit,
+      )
+
+      expect(Exit.isFailure(exit)).toBe(true)
+      const summary = yield* Deferred.await(delivered)
+      expect(summary).toMatchObject({
+        splashAdaptiveSseTimeoutEligible: false,
+        readDeadlineSource: "fixed_default",
+        readDeadlineMs: 900_000,
+      })
     }),
   )
 })
