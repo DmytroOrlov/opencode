@@ -1,4 +1,4 @@
-import type { Model } from "@opencode/schema/model"
+type PolicyModel = { readonly id: string; readonly modelID: string }
 
 const fullCodeModeHidden = ["glob", "grep", "webfetch"] as const
 
@@ -8,7 +8,7 @@ export interface ModelTools {
 }
 
 export function modelTools(input: {
-  readonly model?: Model.Info
+  readonly model?: PolicyModel
   readonly websearch: boolean
   readonly fullCodeMode: boolean
 }): ModelTools {
@@ -25,7 +25,7 @@ export function modelTools(input: {
   return { hidden, direct: new Set<string>() }
 }
 
-function usesPatch(model: Model.Info) {
+function usesPatch(model: PolicyModel) {
   const id = model.id.toLowerCase()
   const modelID = model.modelID.toLowerCase()
   return (

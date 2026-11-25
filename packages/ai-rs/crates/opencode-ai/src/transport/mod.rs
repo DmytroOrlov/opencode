@@ -25,7 +25,8 @@ use crate::classify::{
     parse_retry_after_ms, provider_error_message,
 };
 use crate::error::{
-    AiError, AiErrorReason, HttpContext, Result, TimeoutScope, TransportOperation, TransportType,
+    AiError, AiErrorReason, HttpContext, NetworkDelivery, NetworkPhase, Result, TimeoutScope,
+    TransportOperation, TransportType,
 };
 use crate::schema::options::TimeoutConfig;
 
@@ -52,6 +53,163 @@ pub use ws_trait::{
 
 /// Boxed `Send` future returned across async trait boundaries.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// A physical-generation claim asked immediately before the actual selected send (the TS
+/// `GenerationDispatch`): `true` credits this generation's dispatch, `false` rejects the send as
+/// superseded before anything reaches the wire.
+pub type GenerationDispatch = Arc<dyn Fn() -> BoxFuture<'static, bool> + Send + Sync + 'static>;
+
+/// How an SSE stream ended, for the single terminal transport summary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalOutcome {
+    /// The stream completed normally.
+    Completed,
+    /// A chunk or total deadline fired.
+    Timeout,
+    /// The consumer dropped the stream before it ended.
+    ConsumerCancel,
+    /// The stream failed for another transport reason.
+    OtherError,
+}
+
+/// Which deadline governed the last pending read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadDeadlineSource {
+    /// The ordinary chunk default.
+    FixedDefault,
+    /// An explicitly configured chunk timeout.
+    Explicit,
+    /// Chunk timing disabled.
+    Disabled,
+    /// The adaptive initial deadline (300s) before calibration.
+    AdaptiveInitial,
+    /// A calibrated adaptive deadline.
+    AdaptiveCalibrated,
+}
+
+/// Which timer fired, when one did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeoutSource {
+    /// The per-read idle deadline.
+    ReadIdle,
+    /// The whole-request deadline.
+    WholeRequest,
+}
+
+/// The one bounded terminal summary of an SSE response (completed, timeout, abort, consumer cancel, or
+/// other transport failure), delivered exactly once by the adaptive tracker when a policy is present.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SseTransportSummary {
+    /// How the stream ended.
+    pub terminal_outcome: TerminalOutcome,
+    /// Milliseconds spent waiting for response headers.
+    pub response_header_wait_ms: u64,
+    /// Milliseconds from headers to the terminal observation.
+    pub sse_stream_duration_ms: u64,
+    /// Wait of the first read, when a read was attempted.
+    pub first_read_wait_ms: Option<u64>,
+    /// Longest successful read wait.
+    pub max_successful_read_wait_ms: Option<u64>,
+    /// Reads that completed (including the terminating empty read).
+    pub successful_read_count: u64,
+    /// Chunks delivered to the consumer.
+    pub chunk_count: u64,
+    /// Whether adaptive timing governed this stream.
+    pub splash_adaptive_sse_timeout_eligible: bool,
+    /// Qualifying calibration samples at termination.
+    pub adaptive_sample_count: usize,
+    /// Deadline source selected for the last pending read.
+    pub read_deadline_source: Option<ReadDeadlineSource>,
+    /// Deadline selected for the last pending read, in milliseconds.
+    pub read_deadline_ms: Option<u64>,
+    /// Calibration basis (second-largest sample) for a calibrated deadline.
+    pub adaptive_basis_wait_ms: Option<u64>,
+    /// Wait of the read a timeout interrupted.
+    pub timeout_read_wait_ms: Option<u64>,
+    /// Which timer fired, when one did.
+    pub timeout_source: Option<TimeoutSource>,
+}
+
+/// Sink for the single terminal SSE summary. Observational only: it must never fail or delay the stream.
+pub type SseSummarySink = Arc<dyn Fn(SseTransportSummary) + Send + Sync + 'static>;
+
+/// Per-response adaptive SSE timing policy (the TS `SsePolicy`): opt-in timing scoped to a loopback
+/// endpoint, with an optional terminal-summary sink. Present whenever a host asks for adaptive timing
+/// or a terminal summary, so fixed-timing streams still report honestly (eligible = false).
+#[derive(Clone, Default)]
+pub struct AdaptiveSsePolicy {
+    /// Whether adaptive timing may govern (the TS `splashAdaptiveSseTimeout` opt-in).
+    pub adaptive: bool,
+    /// The loopback endpoint adaptive timing is scoped to.
+    pub endpoint: Option<String>,
+    /// Receives the one terminal summary, when a host wants diagnostics.
+    pub summary: Option<SseSummarySink>,
+}
+
+/// Calibrated adaptive deadline for five qualifying samples: ten times the second-largest sample
+/// (the slowest is excluded), clamped to 30s..=300s.
+pub fn adaptive_timeout(samples: &[Duration]) -> Duration {
+    let mut ordered: Vec<Duration> = samples.to_vec();
+    ordered.sort_by_key(|sample| std::cmp::Reverse(*sample));
+    let basis = ordered.get(1).copied().unwrap_or(Duration::ZERO);
+    (basis * 10).clamp(Duration::from_secs(30), Duration::from_secs(300))
+}
+
+fn loopback_host(hostname: &str) -> bool {
+    hostname == "localhost"
+        || hostname.ends_with(".localhost")
+        || hostname == "::1"
+        || hostname == "[::1]"
+        || (hostname.starts_with("127.")
+            && hostname.split('.').count() == 4
+            && hostname.split('.').all(|part| {
+                !part.is_empty()
+                    && part.len() <= 3
+                    && part.bytes().all(|b| b.is_ascii_digit())
+                    && part.parse::<u16>().is_ok_and(|n| n <= 255)
+            }))
+}
+
+/// Adaptive calibration applies only when the actual request URL shares the configured endpoint's
+pub fn same_loopback_origin(configured: Option<&str>, actual: &str) -> bool {
+    let Some(configured) = configured else {
+        return false;
+    };
+    let (Ok(expected), Ok(request)) = (url::Url::parse(configured), url::Url::parse(actual)) else {
+        return false;
+    };
+    (expected.scheme() == "http" || expected.scheme() == "https")
+        && expected.origin() == request.origin()
+        && expected.host_str().is_some_and(loopback_host)
+        && request.host_str().is_some_and(loopback_host)
+}
+
+/// The identifiable superseded-generation transport failure (code `generation-superseded`).
+pub fn generation_superseded() -> TransportError {
+    TransportError::new("The prepared generation was superseded before its selected send")
+        .with_code("generation-superseded")
+}
+
+/// The superseded-generation failure as an [`AiError`] for seams that fail before any transport exists
+/// (custom/testing backends): a send-phase network failure that was definitively not sent.
+pub(crate) fn generation_superseded_error(
+    transport: TransportType,
+    operation: TransportOperation,
+    url: Option<&str>,
+) -> AiError {
+    AiError::new(
+        AiErrorReason::Network {
+            transport,
+            operation,
+            url: url.map(str::to_owned),
+            phase: Some(NetworkPhase::Send),
+            delivery: Some(NetworkDelivery::NotSent),
+            recovery: None,
+        },
+        "The prepared generation was superseded before its selected send",
+    )
+    .with_code(Some("generation-superseded".to_owned()))
+}
 /// Boxed asynchronous byte stream for HTTP response bodies.
 pub type BodyStream =
     Pin<Box<dyn Stream<Item = std::result::Result<Bytes, TransportError>> + Send>>;
@@ -219,6 +377,7 @@ pub struct Next {
     transport: Arc<dyn Transport>,
     middlewares: Arc<[Arc<dyn HttpMiddleware>]>,
     index: usize,
+    dispatch: Option<GenerationDispatch>,
 }
 
 impl Next {
@@ -232,11 +391,22 @@ impl Next {
                 transport: self.transport,
                 middlewares: self.middlewares,
                 index: self.index + 1,
+                dispatch: self.dispatch,
             };
             current.handle(request, next)
         } else {
             let transport = self.transport;
-            Box::pin(async move { transport.send(request).await })
+            let dispatch = self.dispatch;
+            Box::pin(async move {
+                // The claim is asked at the terminal sender, after every middleware has run its conversions:
+                // preparation or middleware traffic alone never credits a physical dispatch.
+                if let Some(dispatch) = dispatch
+                    && !dispatch().await
+                {
+                    return Err(generation_superseded());
+                }
+                transport.send(request).await
+            })
         }
     }
 }
@@ -323,6 +493,8 @@ impl std::fmt::Debug for ExecutedResponse {
 pub(crate) struct RequestExecutor {
     transport: Arc<dyn Transport>,
     middlewares: Vec<Arc<dyn HttpMiddleware>>,
+    dispatch: Option<GenerationDispatch>,
+    adaptive: Option<AdaptiveSsePolicy>,
 }
 
 impl RequestExecutor {
@@ -330,7 +502,34 @@ impl RequestExecutor {
         Self {
             transport,
             middlewares,
+            dispatch: None,
+            adaptive: None,
         }
+    }
+
+    /// A copy of this executor claiming `dispatch` at its terminal sender for each call.
+    pub fn with_dispatch(&self, dispatch: Option<GenerationDispatch>) -> Self {
+        Self {
+            transport: self.transport.clone(),
+            middlewares: self.middlewares.clone(),
+            dispatch,
+            adaptive: self.adaptive.clone(),
+        }
+    }
+
+    /// A copy of this executor applying `adaptive` SSE timing policy to each response.
+    pub fn with_adaptive(&self, adaptive: Option<AdaptiveSsePolicy>) -> Self {
+        Self {
+            transport: self.transport.clone(),
+            middlewares: self.middlewares.clone(),
+            dispatch: self.dispatch.clone(),
+            adaptive,
+        }
+    }
+
+    /// The dispatch claim this executor carries, if any.
+    pub fn dispatch(&self) -> Option<&GenerationDispatch> {
+        self.dispatch.as_ref()
     }
 
     pub async fn execute(
@@ -346,15 +545,17 @@ impl RequestExecutor {
         chain.extend(self.middlewares.iter().cloned());
         chain.extend(call_middlewares.iter().cloned());
 
+        let started = Instant::now();
         let total_deadline = timeouts
             .effective_total()
-            .and_then(|d| Instant::now().checked_add(d));
+            .and_then(|d| started.checked_add(d));
         let headers_timeout = timeouts.effective_headers();
 
         let send_fut = Next {
             transport: self.transport.clone(),
             middlewares: Arc::from(chain),
             index: 0,
+            dispatch: self.dispatch.clone(),
         }
         .run(request);
         let response = await_with_phase_timeout(
@@ -378,11 +579,38 @@ impl RequestExecutor {
             .await);
         }
 
+        // Adaptive eligibility mirrors the TS executor: opt-in policy present, a below-400 response, no
+        // explicit chunk timeout (explicit or disabled chunk always wins), and the configured loopback
+        // origin matching the actual request URL. The tracker exists whenever a policy is present so the
+        // terminal summary observes fixed timing honestly when adaptive does not govern.
+        let tracker = self.adaptive.as_ref().map(|policy| {
+            let eligible = policy.adaptive
+                && timeouts.chunk.is_none()
+                && same_loopback_origin(policy.endpoint.as_deref(), &url);
+            let (fixed_source, fixed_ms) = match timeouts.chunk {
+                Some(crate::schema::options::Timeout::Disabled) => {
+                    (ReadDeadlineSource::Disabled, 0)
+                }
+                Some(crate::schema::options::Timeout::Duration(d)) => {
+                    (ReadDeadlineSource::Explicit, duration_ms(d))
+                }
+                None => (ReadDeadlineSource::FixedDefault, 900_000),
+            };
+            AdaptiveTracker::new(
+                eligible,
+                policy.summary.clone(),
+                started,
+                Instant::now(),
+                fixed_source,
+                fixed_ms,
+            )
+        });
         let timed_body = wrap_timed_body(
             response.body,
             timeouts.effective_chunk(),
             total_deadline,
             url.clone(),
+            tracker,
         );
         Ok(ExecutedResponse {
             url,
@@ -449,13 +677,14 @@ fn map_transport_error(err: TransportError, operation: TransportOperation, url: 
             err.message,
         );
     }
+    let superseded = err.code.as_deref() == Some("generation-superseded");
     AiError::new(
         AiErrorReason::Network {
             transport: TransportType::Http,
             operation,
             url: Some(url.to_owned()),
-            phase: None,
-            delivery: None,
+            phase: superseded.then_some(NetworkPhase::Send),
+            delivery: superseded.then_some(NetworkDelivery::NotSent),
             recovery: None,
         },
         err.message,
@@ -485,6 +714,165 @@ struct TimedBody {
     sleep: Option<Pin<Box<tokio::time::Sleep>>>,
     armed: Option<ArmedDeadline>,
     state: TimedBodyState,
+    tracker: Option<AdaptiveTracker>,
+}
+
+fn duration_ms(d: Duration) -> u64 {
+    d.as_millis().min(u128::from(u64::MAX)) as u64
+}
+
+fn adaptive_basis_ms(samples: &[Duration]) -> u64 {
+    let mut ordered: Vec<Duration> = samples.to_vec();
+    ordered.sort_by_key(|sample| std::cmp::Reverse(*sample));
+    ordered.get(1).map_or(0, |d| duration_ms(*d))
+}
+
+/// Per-response adaptive observation: calibrates the idle deadline from qualifying reads and emits the
+/// single terminal summary. Created per stream, so retries calibrate independently.
+struct AdaptiveTracker {
+    eligible: bool,
+    fixed_source: ReadDeadlineSource,
+    fixed_ms: u64,
+    summary: Option<SseSummarySink>,
+    started: Instant,
+    established: Instant,
+    samples: Vec<Duration>,
+    current_ms: u64,
+    read_started: Option<Instant>,
+    selected: Option<(ReadDeadlineSource, u64, Option<u64>)>,
+    first_read_wait_ms: Option<u64>,
+    max_successful_read_wait_ms: Option<u64>,
+    successful_reads: u64,
+    chunks: u64,
+    fired: bool,
+}
+
+impl AdaptiveTracker {
+    fn new(
+        eligible: bool,
+        summary: Option<SseSummarySink>,
+        started: Instant,
+        established: Instant,
+        fixed_source: ReadDeadlineSource,
+        fixed_ms: u64,
+    ) -> Self {
+        Self {
+            eligible,
+            fixed_source,
+            fixed_ms,
+            summary,
+            started,
+            established,
+            samples: Vec::new(),
+            current_ms: 300_000,
+            read_started: None,
+            selected: None,
+            first_read_wait_ms: None,
+            max_successful_read_wait_ms: None,
+            successful_reads: 0,
+            chunks: 0,
+            fired: false,
+        }
+    }
+
+    fn begin_read(&mut self, now: Instant) {
+        if self.read_started.is_some() {
+            return;
+        }
+        self.read_started = Some(now);
+        self.selected = Some(if self.eligible {
+            if self.samples.len() == 5 {
+                (
+                    ReadDeadlineSource::AdaptiveCalibrated,
+                    self.current_ms,
+                    Some(adaptive_basis_ms(&self.samples)),
+                )
+            } else {
+                (ReadDeadlineSource::AdaptiveInitial, self.current_ms, None)
+            }
+        } else if self.fixed_source == ReadDeadlineSource::Disabled {
+            (ReadDeadlineSource::Disabled, 0, None)
+        } else {
+            (self.fixed_source, self.fixed_ms, None)
+        });
+    }
+
+    fn finish_success(&mut self, now: Instant, nonempty: bool, count_chunk: bool) {
+        let Some(started) = self.read_started.take() else {
+            return;
+        };
+        let wait = now.duration_since(started);
+        let ms = duration_ms(wait);
+        if self.first_read_wait_ms.is_none() {
+            self.first_read_wait_ms = Some(ms);
+        }
+        if self.max_successful_read_wait_ms.is_none_or(|max| ms > max) {
+            self.max_successful_read_wait_ms = Some(ms);
+        }
+        self.successful_reads += 1;
+        if count_chunk {
+            self.chunks += 1;
+        }
+        if self.eligible && nonempty && wait >= Duration::from_millis(100) {
+            self.samples.push(wait);
+            if self.samples.len() > 5 {
+                self.samples.remove(0);
+            }
+            if self.samples.len() == 5 {
+                self.current_ms = duration_ms(adaptive_timeout(&self.samples));
+            }
+        }
+    }
+
+    /// A failed read ends the pending read without counting it as successful (TS `finishRead` failure path);
+    /// its wait still establishes the first-read wait when it was the first read.
+    fn finish_read_failure(&mut self, now: Instant) {
+        if let Some(started) = self.read_started.take()
+            && self.first_read_wait_ms.is_none()
+        {
+            self.first_read_wait_ms = Some(duration_ms(now.duration_since(started)));
+        }
+    }
+
+    fn fire(
+        &mut self,
+        outcome: TerminalOutcome,
+        at: Instant,
+        timeout: Option<(TimeoutSource, u64)>,
+    ) {
+        if self.fired {
+            return;
+        }
+        self.fired = true;
+        let Some(sink) = &self.summary else { return };
+        let (timeout_source, timeout_read_wait_ms) = match timeout {
+            Some((source, wait)) => (Some(source), Some(wait)),
+            None => (None, None),
+        };
+        // TS classify falls back to the pending read's wait for the first read when no read succeeded.
+        let first_read_wait_ms = self.first_read_wait_ms.or_else(|| {
+            timeout_read_wait_ms.or_else(|| {
+                self.read_started
+                    .map(|started| duration_ms(at.duration_since(started)))
+            })
+        });
+        sink(SseTransportSummary {
+            terminal_outcome: outcome,
+            response_header_wait_ms: duration_ms(self.established.duration_since(self.started)),
+            sse_stream_duration_ms: duration_ms(at.duration_since(self.established)),
+            first_read_wait_ms,
+            max_successful_read_wait_ms: self.max_successful_read_wait_ms,
+            successful_read_count: self.successful_reads,
+            chunk_count: self.chunks,
+            splash_adaptive_sse_timeout_eligible: self.eligible,
+            adaptive_sample_count: self.samples.len(),
+            read_deadline_source: self.selected.map(|(source, _, _)| source),
+            read_deadline_ms: self.selected.map(|(_, ms, _)| ms),
+            adaptive_basis_wait_ms: self.selected.and_then(|(_, _, basis)| basis),
+            timeout_read_wait_ms,
+            timeout_source,
+        });
+    }
 }
 
 impl TimedBody {
@@ -505,25 +893,35 @@ impl TimedBody {
         let total = self
             .total_deadline
             .map(|d| (d, d.saturating_duration_since(now)));
-        let chunk = self
-            .chunk_timeout
-            .and_then(|c| now.checked_add(c).map(|deadline| (deadline, c)));
+        // (instant, remaining, reported_ms): an eligible adaptive read keeps the deadline fixed from its
+        // start for the calibrated duration, while the error still reports the fixed chunk limit (900s
+        // default), mirroring the TS executor.
+        let chunk: Option<(Instant, Duration, u64)> = match &self.tracker {
+            Some(tracker) if tracker.eligible => match (tracker.read_started, tracker.selected) {
+                (Some(started), Some((_, selected_ms, _))) => started
+                    .checked_add(Duration::from_millis(selected_ms))
+                    .map(|deadline| {
+                        (
+                            deadline,
+                            deadline.saturating_duration_since(now),
+                            tracker.fixed_ms,
+                        )
+                    }),
+                _ => None,
+            },
+            _ => self.chunk_timeout.and_then(|c| {
+                now.checked_add(c)
+                    .map(|deadline| (deadline, c, duration_ms(c)))
+            }),
+        };
         match (chunk, total) {
-            (Some((_, cd)), Some((td, tr))) if tr <= cd => Some((
-                td,
-                TimeoutScope::Total,
-                tr.as_millis().min(u128::from(u64::MAX)) as u64,
-            )),
-            (Some((cd_inst, cd)), _) => Some((
-                cd_inst,
-                TimeoutScope::Chunk,
-                cd.as_millis().min(u128::from(u64::MAX)) as u64,
-            )),
-            (None, Some((td, tr))) => Some((
-                td,
-                TimeoutScope::Total,
-                tr.as_millis().min(u128::from(u64::MAX)) as u64,
-            )),
+            (Some((_, cr, _)), Some((td, tr))) if tr <= cr => {
+                Some((td, TimeoutScope::Total, duration_ms(tr)))
+            }
+            (Some((cd_inst, _, reported_ms)), _) => {
+                Some((cd_inst, TimeoutScope::Chunk, reported_ms))
+            }
+            (None, Some((td, tr))) => Some((td, TimeoutScope::Total, duration_ms(tr))),
             (None, None) => None,
         }
     }
@@ -541,20 +939,35 @@ impl Stream for TimedBody {
             return std::task::Poll::Ready(None);
         }
 
+        if let Some(tracker) = &mut this.tracker {
+            tracker.begin_read(Instant::now());
+        }
         match this.inner.as_mut().poll_next(cx) {
             std::task::Poll::Ready(Some(Ok(bytes))) => {
                 this.armed = None;
+                if let Some(tracker) = &mut this.tracker {
+                    tracker.finish_success(Instant::now(), !bytes.is_empty(), true);
+                }
                 std::task::Poll::Ready(Some(Ok(bytes)))
             }
             std::task::Poll::Ready(Some(Err(err))) => {
                 this.state = TimedBodyState::Done;
                 this.armed = None;
+                if let Some(tracker) = &mut this.tracker {
+                    tracker.finish_read_failure(Instant::now());
+                    tracker.fire(TerminalOutcome::OtherError, Instant::now(), None);
+                }
                 let mapped = map_transport_error(err, TransportOperation::Read, &this.url);
                 std::task::Poll::Ready(Some(Err(mapped)))
             }
             std::task::Poll::Ready(None) => {
                 this.state = TimedBodyState::Done;
                 this.armed = None;
+                if let Some(tracker) = &mut this.tracker {
+                    // The terminating empty read counts as a successful read, mirroring the TS observation.
+                    tracker.finish_success(Instant::now(), false, false);
+                    tracker.fire(TerminalOutcome::Completed, Instant::now(), None);
+                }
                 std::task::Poll::Ready(None)
             }
             std::task::Poll::Pending => {
@@ -574,6 +987,19 @@ impl Stream for TimedBody {
                 {
                     this.state = TimedBodyState::Done;
                     this.armed = None;
+                    if let Some(tracker) = &mut this.tracker {
+                        let now = Instant::now();
+                        let wait = tracker
+                            .read_started
+                            .map_or(0, |started| duration_ms(now.duration_since(started)));
+                        let source = if armed.scope == TimeoutScope::Total {
+                            TimeoutSource::WholeRequest
+                        } else {
+                            TimeoutSource::ReadIdle
+                        };
+                        tracker.fire(TerminalOutcome::Timeout, now, Some((source, wait)));
+                        tracker.read_started = None;
+                    }
                     return std::task::Poll::Ready(Some(Err(
                         this.timeout_error(armed.scope, armed.timeout_ms)
                     )));
@@ -590,6 +1016,7 @@ fn wrap_timed_body(
     chunk_timeout: Option<Duration>,
     total_deadline: Option<Instant>,
     url: String,
+    tracker: Option<AdaptiveTracker>,
 ) -> TimedBodyStream {
     Box::pin(TimedBody {
         inner: body,
@@ -599,7 +1026,20 @@ fn wrap_timed_body(
         sleep: None,
         armed: None,
         state: TimedBodyState::Active,
+        tracker,
     })
+}
+
+impl Drop for TimedBody {
+    fn drop(&mut self) {
+        // A stream dropped before its terminal poll is a consumer cancel. Terminal states already fired
+        // exactly once in poll_next, so this only observes an early abandonment.
+        if self.state == TimedBodyState::Active
+            && let Some(tracker) = &mut self.tracker
+        {
+            tracker.fire(TerminalOutcome::ConsumerCancel, Instant::now(), None);
+        }
+    }
 }
 
 const MAX_ERROR_BODY_CHARS: usize = 2000;
@@ -734,6 +1174,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn dispatch_claim_gates_the_terminal_send() {
+        struct CountingTransport {
+            hits: Arc<AtomicUsize>,
+        }
+        impl Transport for CountingTransport {
+            fn send(
+                &self,
+                _request: HttpRequest,
+            ) -> BoxFuture<'_, std::result::Result<HttpResponse, TransportError>> {
+                let hits = self.hits.clone();
+                Box::pin(async move {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    Ok(HttpResponse {
+                        status: 200,
+                        headers: BTreeMap::new(),
+                        body: Box::pin(futures_util::stream::empty()),
+                    })
+                })
+            }
+        }
+
+        for accepted in [false, true] {
+            let hits = Arc::new(AtomicUsize::new(0));
+            let accepts = Arc::new(AtomicUsize::new(0));
+            let accept_counter = accepts.clone();
+            let dispatch: GenerationDispatch = Arc::new(move || {
+                let accept_counter = accept_counter.clone();
+                Box::pin(async move {
+                    accept_counter.fetch_add(1, Ordering::SeqCst);
+                    accepted
+                })
+            });
+            let exec =
+                RequestExecutor::new(Arc::new(CountingTransport { hits: hits.clone() }), vec![])
+                    .with_dispatch(Some(dispatch));
+            let result = exec
+                .execute(
+                    HttpRequest::new("POST", "https://example.test/v1"),
+                    TimeoutConfig::default(),
+                    &[],
+                )
+                .await;
+            assert_eq!(accepts.load(Ordering::SeqCst), 1);
+            if accepted {
+                assert!(result.is_ok());
+                assert_eq!(hits.load(Ordering::SeqCst), 1);
+            } else {
+                let err = result.unwrap_err();
+                assert_eq!(err.code(), Some("generation-superseded"));
+                assert_eq!(hits.load(Ordering::SeqCst), 0);
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn audit_duration_max_total_timeout_does_not_panic() {
         let exec = RequestExecutor::new(
             Arc::new(SlowTransport {
@@ -798,5 +1293,309 @@ mod tests {
             .unwrap();
         let body = resp.text().await.unwrap();
         assert_eq!(body, "ok");
+    }
+    #[test]
+    fn adaptive_timeout_matches_ts_calibration() {
+        let ms = |values: &[u64]| {
+            values
+                .iter()
+                .map(|v| Duration::from_millis(*v))
+                .collect::<Vec<_>>()
+        };
+        // TS witnesses: basis is the second-largest sample, clamped 30s..=300s.
+        assert_eq!(
+            adaptive_timeout(&ms(&[1_000, 2_000, 3_000, 4_200, 30_000])),
+            Duration::from_millis(42_000)
+        );
+        assert_eq!(
+            adaptive_timeout(&ms(&[100, 200, 300, 400, 500])),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            adaptive_timeout(&ms(&[40_000, 41_000, 42_000, 50_000, 90_000])),
+            Duration::from_secs(300)
+        );
+        assert_eq!(
+            adaptive_basis_ms(&ms(&[1_000, 2_000, 3_000, 4_200, 30_000])),
+            4_200
+        );
+    }
+
+    #[test]
+    fn same_loopback_origin_requires_shared_loopback_origin() {
+        assert!(same_loopback_origin(
+            Some("http://127.0.0.1:3000/v1"),
+            "http://127.0.0.1:3000/v1/chat"
+        ));
+        assert!(same_loopback_origin(
+            Some("http://localhost:3000/"),
+            "http://localhost:3000/x"
+        ));
+        assert!(same_loopback_origin(
+            Some("http://[::1]:3000/"),
+            "http://[::1]:3000/x"
+        ));
+        assert!(!same_loopback_origin(
+            Some("http://127.0.0.1:3000/v1"),
+            "http://127.0.0.1:4000/v1/chat"
+        ));
+        assert!(!same_loopback_origin(
+            Some("https://example.test/v1"),
+            "https://example.test/v1/chat"
+        ));
+        assert!(!same_loopback_origin(
+            Some("http://127.0.0.1:3000/v1"),
+            "https://example.test/x"
+        ));
+        assert!(!same_loopback_origin(None, "http://127.0.0.1:3000/x"));
+        assert!(!same_loopback_origin(
+            Some("not a url"),
+            "http://127.0.0.1:3000/x"
+        ));
+        assert!(!same_loopback_origin(
+            Some("http://127.0.0.1.5:3000/"),
+            "http://127.0.0.1.5:3000/x"
+        ));
+    }
+
+    #[test]
+    fn tracker_calibrates_after_five_qualifying_reads_and_shifts_window() {
+        let t0 = Instant::now();
+        let mut tracker = AdaptiveTracker::new(
+            true,
+            None,
+            t0,
+            t0,
+            ReadDeadlineSource::FixedDefault,
+            900_000,
+        );
+        // Non-qualifying reads: too fast, and empty.
+        tracker.begin_read(t0);
+        assert_eq!(
+            tracker.selected,
+            Some((ReadDeadlineSource::AdaptiveInitial, 300_000, None))
+        );
+        tracker.finish_success(t0 + Duration::from_millis(50), true, true);
+        tracker.begin_read(t0);
+        tracker.finish_success(t0 + Duration::from_millis(5_000), false, true);
+        assert_eq!(tracker.samples.len(), 0);
+        // Five qualifying reads: 1s, 2s, 3s, 4.2s, 30s -> sixth read is calibrated at 42s, basis 4.2s.
+        for wait_ms in [1_000u64, 2_000, 3_000, 4_200, 30_000] {
+            let start = t0 + Duration::from_millis(wait_ms * 10);
+            tracker.begin_read(start);
+            tracker.finish_success(start + Duration::from_millis(wait_ms), true, true);
+        }
+        assert_eq!(tracker.samples.len(), 5);
+        let sixth = t0 + Duration::from_millis(1_000_000);
+        tracker.begin_read(sixth);
+        assert_eq!(
+            tracker.selected,
+            Some((ReadDeadlineSource::AdaptiveCalibrated, 42_000, Some(4_200)))
+        );
+        // A sixth qualifying sample shifts the window: samples become 2s,3s,4.2s,30s,5s -> basis 5s -> 50s.
+        tracker.finish_success(sixth + Duration::from_millis(5_000), true, true);
+        let seventh = sixth + Duration::from_millis(600_000);
+        tracker.begin_read(seventh);
+        assert_eq!(
+            tracker.selected,
+            Some((ReadDeadlineSource::AdaptiveCalibrated, 50_000, Some(5_000)))
+        );
+    }
+
+    #[test]
+    fn tracker_fixed_source_wins_when_not_eligible() {
+        let t0 = Instant::now();
+        for (fixed_source, fixed_ms, expected_ms) in [
+            (ReadDeadlineSource::Explicit, 7_500u64, 7_500u64),
+            (ReadDeadlineSource::Disabled, 0, 0),
+            (ReadDeadlineSource::FixedDefault, 900_000, 900_000),
+        ] {
+            let mut tracker = AdaptiveTracker::new(false, None, t0, t0, fixed_source, fixed_ms);
+            tracker.begin_read(t0);
+            assert_eq!(tracker.selected, Some((fixed_source, expected_ms, None)));
+        }
+    }
+
+    fn one_chunk_transport() -> Arc<dyn Transport> {
+        struct OneChunk;
+        impl Transport for OneChunk {
+            fn send(
+                &self,
+                _request: HttpRequest,
+            ) -> BoxFuture<'_, std::result::Result<HttpResponse, TransportError>> {
+                Box::pin(async {
+                    let body =
+                        futures_util::stream::once(async { Ok(Bytes::from_static(b"hello")) });
+                    Ok(HttpResponse {
+                        status: 200,
+                        body: Box::pin(body),
+                    })
+                })
+            }
+        }
+        Arc::new(OneChunk)
+    }
+
+    fn summary_recorder() -> (
+        Arc<std::sync::Mutex<Vec<SseTransportSummary>>>,
+        SseSummarySink,
+    ) {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink_seen = seen.clone();
+        (
+            seen,
+            Arc::new(move |summary| {
+                sink_seen.lock().unwrap().push(summary);
+            }),
+        )
+    }
+
+    #[tokio::test]
+    async fn eligible_loopback_stream_reports_adaptive_initial_summary_once() {
+        let (seen, sink) = summary_recorder();
+        let exec = RequestExecutor::new(one_chunk_transport(), vec![]).with_adaptive(Some(
+            AdaptiveSsePolicy {
+                adaptive: true,
+                endpoint: Some("http://127.0.0.1:3000/v1".to_owned()),
+                summary: Some(sink),
+            },
+        ));
+        let resp = exec
+            .execute(
+                HttpRequest::new("POST", "http://127.0.0.1:3000/v1/chat/completions"),
+                TimeoutConfig::default(),
+                &[],
+            )
+            .await
+            .unwrap();
+        let bytes = resp.bytes().await.unwrap();
+        assert_eq!(&bytes[..], b"hello");
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        let summary = &seen[0];
+        assert_eq!(summary.terminal_outcome, TerminalOutcome::Completed);
+        assert!(summary.splash_adaptive_sse_timeout_eligible);
+        assert_eq!(
+            summary.read_deadline_source,
+            Some(ReadDeadlineSource::AdaptiveInitial)
+        );
+        assert_eq!(summary.read_deadline_ms, Some(300_000));
+        assert_eq!(summary.adaptive_basis_wait_ms, None);
+        assert_eq!(summary.successful_read_count, 2);
+        assert_eq!(summary.chunk_count, 1);
+        assert_eq!(summary.adaptive_sample_count, 0);
+    }
+
+    #[tokio::test]
+    async fn non_loopback_stream_reports_fixed_default_summary() {
+        let (seen, sink) = summary_recorder();
+        let exec = RequestExecutor::new(one_chunk_transport(), vec![]).with_adaptive(Some(
+            AdaptiveSsePolicy {
+                adaptive: true,
+                endpoint: Some("http://127.0.0.1:3000/v1".to_owned()),
+                summary: Some(sink),
+            },
+        ));
+        let resp = exec
+            .execute(
+                HttpRequest::new("POST", "https://example.test/v1/chat/completions"),
+                TimeoutConfig::default(),
+                &[],
+            )
+            .await
+            .unwrap();
+        let _ = resp.bytes().await.unwrap();
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert!(!seen[0].splash_adaptive_sse_timeout_eligible);
+        assert_eq!(
+            seen[0].read_deadline_source,
+            Some(ReadDeadlineSource::FixedDefault)
+        );
+        assert_eq!(seen[0].read_deadline_ms, Some(900_000));
+    }
+
+    #[tokio::test]
+    async fn explicit_chunk_timeout_wins_and_reports_timeout_summary() {
+        struct PendingTransport;
+        impl Transport for PendingTransport {
+            fn send(
+                &self,
+                _request: HttpRequest,
+            ) -> BoxFuture<'_, std::result::Result<HttpResponse, TransportError>> {
+                Box::pin(async {
+                    Ok(HttpResponse {
+                        status: 200,
+                        body: Box::pin(futures_util::stream::pending()),
+                    })
+                })
+            }
+        }
+        let (seen, sink) = summary_recorder();
+        let exec = RequestExecutor::new(Arc::new(PendingTransport), vec![]).with_adaptive(Some(
+            AdaptiveSsePolicy {
+                adaptive: true,
+                endpoint: Some("http://127.0.0.1:3000/v1".to_owned()),
+                summary: Some(sink),
+            },
+        ));
+        let timeouts = TimeoutConfig {
+            chunk: Some(crate::schema::options::Timeout::Duration(
+                Duration::from_millis(50),
+            )),
+            ..TimeoutConfig::default()
+        };
+        let mut resp = exec
+            .execute(
+                HttpRequest::new("POST", "http://127.0.0.1:3000/v1/chat/completions"),
+                timeouts,
+                &[],
+            )
+            .await
+            .unwrap();
+        let err = resp.body.next().await.unwrap().unwrap_err();
+        assert!(matches!(
+            err.reason(),
+            AiErrorReason::Timeout {
+                scope: Some(TimeoutScope::Chunk),
+                ..
+            }
+        ));
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].terminal_outcome, TerminalOutcome::Timeout);
+        assert!(!seen[0].splash_adaptive_sse_timeout_eligible);
+        assert_eq!(
+            seen[0].read_deadline_source,
+            Some(ReadDeadlineSource::Explicit)
+        );
+        assert_eq!(seen[0].read_deadline_ms, Some(50));
+        assert_eq!(seen[0].timeout_source, Some(TimeoutSource::ReadIdle));
+        assert!(seen[0].timeout_read_wait_ms.is_some_and(|wait| wait >= 50));
+        assert!(seen[0].first_read_wait_ms.is_some_and(|wait| wait >= 50));
+    }
+
+    #[tokio::test]
+    async fn dropped_stream_reports_consumer_cancel_exactly_once() {
+        let (seen, sink) = summary_recorder();
+        let exec = RequestExecutor::new(one_chunk_transport(), vec![]).with_adaptive(Some(
+            AdaptiveSsePolicy {
+                adaptive: false,
+                endpoint: None,
+                summary: Some(sink),
+            },
+        ));
+        let resp = exec
+            .execute(
+                HttpRequest::new("POST", "https://example.test/v1/chat/completions"),
+                TimeoutConfig::default(),
+                &[],
+            )
+            .await
+            .unwrap();
+        drop(resp);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].terminal_outcome, TerminalOutcome::ConsumerCancel);
     }
 }

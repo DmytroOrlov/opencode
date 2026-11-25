@@ -28,6 +28,7 @@ pub mod manage;
 pub use opencode_ui::provider_mark as mark;
 pub mod menu;
 mod order;
+pub mod pair;
 mod parse_stream;
 pub mod prefs;
 pub mod presets;
@@ -43,6 +44,7 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 pub use opencode_kit::model::{AttachmentInput, Model};
+use opencode_kit::client::ConfigFallback;
 use opencode_kit::model::ModelRef;
 use opencode_ui::popover::Highlight;
 use rune::{TextEdit, Tracked};
@@ -65,7 +67,7 @@ pub use shared::{
 pub use workspace::{CONSOLE_INTEGRATION, WorkspaceAccount, WorkspaceHeaderInfo, WorkspaceRole};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind { Agent, Model, Effort, Speed, Project }
+pub enum Kind { Agent, Model, Effort, Speed, Project, Fallback, FallbackEffort }
 
 pub const ADD_PROJECT_KEY: &str = "+add";
 
@@ -85,8 +87,10 @@ impl ModelAction {
 }
 
 impl Kind {
+    pub fn is_model(self) -> bool { matches!(self, Self::Model | Self::Fallback) }
+
     pub fn key(self) -> &'static str {
-        match self { Self::Agent => "agent", Self::Model => "model", Self::Effort => "effort", Self::Speed => "speed", Self::Project => "project" }
+        match self { Self::Agent => "agent", Self::Model => "model", Self::Effort => "effort", Self::Speed => "speed", Self::Project => "project", Self::Fallback => "fallback", Self::FallbackEffort => "fallback-effort" }
     }
 
     /// Its trigger's and menu's name: Choose model, Choose agent, Choose model variant, Choose model speed.
@@ -97,6 +101,8 @@ impl Kind {
             Self::Effort => opencode_i18n::t!("ui.promptInput.chooseVariant"),
             Self::Speed => opencode_i18n::t!("ui.promptInput.chooseSpeed"),
             Self::Project => opencode_i18n::t!("session.new.project.trigger.tooltip"),
+            Self::FallbackEffort => opencode_i18n::t!("ui.promptInput.chooseFallbackVariant"),
+            Self::Fallback => opencode_i18n::t!("ui.promptInput.chooseFallback"),
         }
     }
 }
@@ -157,6 +163,12 @@ pub struct PickerCatalog {
     pub provider_integrations: SharedProviderIntegrations,
     /// The `model` the config names (`/api/config`, `configured.ts`).
     pub configured: Option<ModelRef>,
+    /// The `fallback` the config documents effectively name (`/api/config`): the mirror
+    /// the pair driver reads its fallback slot from, refreshed with every config apply.
+    pub fallback: ConfigFallback,
+    /// The model-pair exchange driver state (`pair.rs`): phase, claims, optimistic
+    /// fallback override, and the config write in flight.
+    pub(crate) pair: pair::PairState,
     /// Context windows in tokens by `provider:id`, backed by the shared models slice.
     pub limits: SharedModelLimits,
     /// Input token prices per 1M tokens by `provider:id` (`model.cost.input`, `usage/limits.ts`, `opencode#66845`).
@@ -461,10 +473,26 @@ impl Pickers {
 
     /// The server's `/api/config` documents: the last that names a `model` decides, as
     /// "provider/model" or `{ providerID, model, variant }` (`configured.ts`).
+    /// The fallback trigger's label: the displayed fallback model's name, or the
+    /// localized "None" while no fallback model is set.
+    pub fn fallback_label(&self, primary: &ModelRef) -> String {
+        match self.fallback_displayed() {
+            ConfigFallback::Model(model) if model.provider == primary.provider && model.id == primary.id =>
+                opencode_i18n::t!("ui.sessionTurn.status.fallback.sameModel").to_owned(),
+            ConfigFallback::Model(model) => {
+                let name = self.model_name(&model);
+                if name.is_empty() { model.id.clone() } else { name }
+            }
+            ConfigFallback::Unset => "…".into(),
+            ConfigFallback::Disabled => opencode_i18n::t!("ui.sessionTurn.status.fallback.none").to_owned(),
+        }
+    }
+
     pub fn load_config(&mut self, config: &Value) {
-        let configured = parse_stream::parse_config_value(config);
+        let (configured, fallback) = parse_stream::parse_config_value(config);
         let cat = &mut *self.catalog;
         cat.configured = configured;
+        cat.fallback = fallback;
         cat.cache.active_config = 0;
     }
 
