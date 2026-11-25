@@ -273,7 +273,7 @@ impl App {
     /// on 400s or leaving the session stuck on "Working".
     pub(super) fn before_page_failed(&mut self, key: Key, cursor: String, error: WireError, tx: &mut rune::Tx) -> bool {
         let invalid_cursor = error.is_invalid_cursor_error()
-            || matches!(error.kind, WireKind::Status { status: 400, tag: None, message: None });
+            || matches!(error.kind, WireKind::Status { status: 400, tag: None, message: None, code: None });
         let awaited_bridge = self.pages.bridges.get(&key.id).is_some_and(|h| h.awaits(&cursor));
         let awaited_history = self.pages.history_has_cursor(&key.id, &cursor);
         let held_bridge = if awaited_bridge { self.pages.remove_bridge(&key.id) } else { None };

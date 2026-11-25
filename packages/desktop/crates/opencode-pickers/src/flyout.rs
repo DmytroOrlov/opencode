@@ -49,13 +49,13 @@ impl<S: PickerHost + 'static> EffortFlyout for S {}
 /// across the row 2 pt above it, so the flyout's first option, 2 pt into it, lands level with
 /// the row.
 pub fn anchor<S: PickerHost>(s: &S, key: &str) -> Option<El> {
-    (s.pickers().hover.flyout_model() == Some(key) && s.pickers().open() == Some(Kind::Model)).then_some(())?;
+    (s.pickers().hover.flyout_model() == Some(key) && s.pickers().open().is_some_and(Kind::is_model)).then_some(())?;
     Some(el().key("effort-anchor").pin(Some(0.0), Some(-MENU.inset), Some(0.0), None).h(0.0).transition(Transition::none()))
 }
 
 #[inline(never)]
 fn active_option_key_in(pk: &Pickers) -> Option<String> {
-    let flyout = pk.hover.flyout_model().filter(|_| pk.open() == Some(Kind::Model))?;
+    let flyout = pk.hover.flyout_model().filter(|_| pk.open().is_some_and(Kind::is_model))?;
     let i = pk.hover.option()?;
     let model = pk.catalog.models.iter().find(|m| m.key.as_ref() == flyout)?;
     Some(match i {
@@ -75,7 +75,7 @@ pub fn active_option_key<S: PickerHost>(s: &S) -> Option<String> {
 /// The flyout, when one is open.
 pub fn view<S: PickerHost>(s: &S, p: &Pal) -> Option<El> {
     let pk = s.pickers();
-    let flyout = pk.hover.flyout_model().filter(|_| pk.open() == Some(Kind::Model))?;
+    let flyout = pk.hover.flyout_model().filter(|_| pk.open().is_some_and(Kind::is_model))?;
     if !s.picker_items().iter().any(|it| it.key == flyout) {
         return None;
     }

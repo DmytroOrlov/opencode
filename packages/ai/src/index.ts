@@ -26,6 +26,7 @@ import {
 } from "./route/client.js"
 import { RequestExecutor } from "./route/executor.js"
 import { WebSocketPool } from "./route/transport/websocket-pool.js"
+import { CurrentSseRequest, type SseTransportSummary } from "./route/transport/http.js"
 import {
   AIError,
   type LanguageModel,
@@ -71,6 +72,8 @@ import { Video, type VideoModel, type VideoRequest, type VideoRequestInput } fro
  * so importing this module does not.
  */
 export interface ClientOptions {
+  /** Hosts the client over this layer instead of the fetch/middleware layer; inject a recorder or sink here. */
+  readonly layer?: Layer.Layer<Services>
   /** Sends every provider request and download; defaults to `globalThis.fetch`. */
   readonly fetch?: typeof globalThis.fetch
   /** Runs on every request the client makes, outside any per-call `middleware`. */
@@ -209,7 +212,7 @@ const make = (options: ClientOptions = {}) => {
   let disposed = false
   let disposing: Promise<void> | undefined
   const disposedError = () => new AIError({ reason: new AIError.InvalidRequest({ message: "client is disposed" }) })
-  const runtime = () => (made ??= ManagedRuntime.make(clientLayer(options)))
+  const runtime = () => (made ??= ManagedRuntime.make(options.layer ?? clientLayer(options)))
 
   const dispose = () => {
     disposed = true
@@ -224,26 +227,46 @@ const make = (options: ClientOptions = {}) => {
     disposed
       ? Promise.reject(disposedError())
       : runtime().runPromise(
-          abortable(scoped(effect, options?.middleware), options?.signal).pipe(
-            Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()),
-          ),
+          abortable(
+            scoped(effect, options?.middleware).pipe(
+              Effect.provideService(CurrentSseRequest, { signal: options?.signal }),
+            ),
+            options?.signal,
+          ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv())),
         )
 
-  const iterate = <A, E>(stream: Stream.Stream<A, E, Services>, options?: RunOptions): AsyncIterable<A> =>
-    Stream.toAsyncIterable(
-      Stream.unwrap(
-        Effect.suspend(() => (disposed ? Effect.fail(disposedError()) : runtime().contextEffect)).pipe(
-          Effect.map((context): Stream.Stream<A, unknown> => {
-            const signal = options?.signal
-            const events = scoped(stream, options?.middleware)
-            const provided = Context.add(context, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv())
-            if (signal === undefined) return events.pipe(Stream.provideContext(provided))
-            if (signal.aborted) return Stream.fail(signal.reason)
-            return events.pipe(Stream.interruptWhen(abortEffect(signal)), Stream.provideContext(provided))
-          }),
+  const iterate = <A, E>(stream: Stream.Stream<A, E, Services>, options?: RunOptions): AsyncIterable<A> => ({
+    [Symbol.asyncIterator]() {
+      let returned = false
+      const iterator = Stream.toAsyncIterable(
+        Stream.unwrap(
+          Effect.suspend(() => (disposed ? Effect.fail(disposedError()) : runtime().contextEffect)).pipe(
+            Effect.map((context): Stream.Stream<A, unknown> => {
+              const signal = options?.signal
+              const events = scoped(stream, options?.middleware).pipe(
+                Stream.provideService(CurrentSseRequest, {
+                  signal,
+                  consumerReturned: () => returned,
+                }),
+              )
+              const provided = Context.add(context, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv())
+              if (signal === undefined) return events.pipe(Stream.provideContext(provided))
+              if (signal.aborted) return Stream.fail(signal.reason)
+              return events.pipe(Stream.interruptWhen(abortEffect(signal)), Stream.provideContext(provided))
+            }),
+          ),
         ),
-      ),
-    )
+      )[Symbol.asyncIterator]()
+      return {
+        next: () => iterator.next(),
+        return: () => {
+          returned = true
+          return iterator.return!()
+        },
+        throw: (error?: unknown) => iterator.throw!(error),
+      }
+    },
+  })
 
   // `run` and `iterate` apply `middleware` around the whole call, so the LLM call gets none of its own.
   const generate = <
@@ -513,6 +536,19 @@ const scoped = <Self extends Effect.Effect<unknown, unknown, unknown> | Stream.S
   self: Self,
   middleware: FetchMiddleware | undefined,
 ) => (middleware === undefined ? self : withMiddleware(fromFetch(middleware))(self))
+
+/** @internal — adapts host/test diagnostic delivery without retaining an Effect waiter. */
+export const adaptSseDiagnosticSink =
+  (callback: (summary: SseTransportSummary) => void | PromiseLike<void>) => (summary: SseTransportSummary) =>
+    Effect.sync(() => {
+      try {
+        const delivery = callback(summary)
+        // Attach rejection handling in the same synchronous handoff. Never await or adopt delivery into Effect.
+        void Promise.resolve(delivery).catch(() => undefined)
+      } catch {
+        // Observational delivery cannot fail the request.
+      }
+    })
 
 const fileError = (message: string, cause: unknown) =>
   new AIError({ reason: new AIError.InvalidRequest({ message, cause }) })

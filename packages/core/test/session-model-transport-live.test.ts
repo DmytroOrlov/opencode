@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import { AI, ai, Message } from "@opencode/ai/effect"
+import { AI, ai, AIError, Message, WebSocket } from "@opencode/ai/effect"
 import { model as openai } from "@opencode/ai/providers/openai"
 import { SessionModelTransport } from "@opencode/core/session/model-transport"
 import { WebSocketConstructor } from "@opencode/core/effect/websocket-constructor"
 import { Session } from "@opencode/schema/session"
-import { Effect, Layer } from "effect"
+import { Context, Effect, Layer, Stream } from "effect"
 import { HttpClient } from "effect/http"
+import { httpClientLayer } from "@opencode/util/effect/app-node-platform"
 import { makeWebSocketServer, type WebSocketServerFixture, type WebSocketServerOptions } from "./lib/websocket-server"
 
 const sessionID = Session.ID.make("ses_live_websocket")
@@ -262,5 +263,133 @@ describe("SessionModelTransport local WebSocket server", () => {
           expect(server.state.opens).toBe(2)
         }),
     )
+  })
+
+  test("does not send a stale generation over a real connection", async () => {
+    await withServer({ message: () => {} }, (server) =>
+      Effect.gen(function* () {
+        const transport = yield* SessionModelTransport.Service
+        const pooled = transport.context(undefined)
+        const model = openai("gpt-5.2", {
+          baseURL: server.url.replace(/^ws/, "http").replace(/responses$/, ""),
+          apiKey: "local",
+        })
+        const layer = AI.layer.pipe(
+          Layer.provide(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make(() => Effect.die("Unexpected HTTP request")),
+            ),
+          ),
+        )
+        let accepts = 0
+        const error = yield* AI.Service.use((llm) =>
+          llm.generate(ai.request({ model, prompt: "Hello" }), {
+            webSocket: { session: sessionID },
+            dispatch: {
+              accept: Effect.sync(() => {
+                accepts++
+                return false
+              }),
+            },
+          }),
+        ).pipe(Effect.provide(layer), Effect.provideContext(pooled), Effect.flip)
+
+        expect(error.reason).toMatchObject({
+          _tag: "Network",
+          code: "generation-superseded",
+          delivery: "not-sent",
+        })
+        expect(accepts).toBe(1)
+        expect(server.state.messages).toEqual([])
+      }),
+    )
+  })
+
+  test("revalidates one generation before a definitive not-sent HTTP replacement", async () => {
+    let accepts = 0
+    let httpSends = 0
+    const frames = [
+      { type: "response.created", response: { id: "resp_http" } },
+      {
+        type: "response.output_item.done",
+        item: {
+          type: "message",
+          id: "msg_http",
+          role: "assistant",
+          status: "completed",
+          content: [{ type: "output_text", text: "Hi", annotations: [], logprobs: [] }],
+        },
+      },
+      {
+        type: "response.completed",
+        response: {
+          id: "resp_http",
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              id: "msg_http",
+              role: "assistant",
+              status: "completed",
+              content: [{ type: "output_text", text: "Hi", annotations: [], logprobs: [] }],
+            },
+          ],
+        },
+      },
+    ]
+      .map((frame) => `data: ${JSON.stringify(frame)}\n\n`)
+      .join("") + "data: [DONE]\n\n"
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const pool = yield* WebSocket.pool({
+          connector: {
+            connect: () =>
+              Effect.succeed({
+                send: () =>
+                  Effect.fail(
+                    new AIError({
+                      reason: new AIError.Network({
+                        message: "WebSocket is not open",
+                        transport: "websocket",
+                        operation: "write",
+                        phase: "send",
+                        delivery: "not-sent",
+                      }),
+                    }),
+                  ),
+                receive: Stream.never,
+                close: Effect.void,
+              }),
+          },
+        })
+        const model = openai("gpt-5.2", { baseURL: "https://provider.example/v1", apiKey: "local" })
+        const layer = AI.layerWith(
+          httpClientLayer(
+            Object.assign(
+              async () => {
+                httpSends++
+                return new Response(frames, { headers: { "content-type": "text/event-stream" } })
+              },
+              { preconnect: fetch.preconnect },
+            ),
+          ),
+        )
+        const pooled = Context.make(WebSocket.Service, pool)
+        const dispatch = {
+          accept: Effect.sync(() => {
+            accepts++
+            return true
+          }),
+        }
+        const response = yield* AI.Service.use((llm) =>
+          llm.generate(ai.request({ model, prompt: "Hello" }), { webSocket: { session: sessionID }, dispatch }),
+        ).pipe(Effect.provide(layer), Effect.provideContext(pooled))
+
+        expect(Message.text(response.message)).toBe("Hi")
+      }).pipe(Effect.scoped),
+    )
+    expect(httpSends).toBe(1)
+    expect(accepts).toBe(2)
   })
 })

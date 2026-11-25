@@ -16,11 +16,12 @@ import {
   ProviderID,
   type LLMRequest,
 } from "@opencode/ai/effect"
-import { expect } from "bun:test"
+import { expect, test } from "bun:test"
 import { Effect, Fiber, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { testEffect } from "./lib/effect"
+import { toSessionError } from "@opencode/core/session/to-session-error"
 
 const it = testEffect(AISDK.locationLayer)
 
@@ -150,6 +151,30 @@ it.effect("keys language models by package and flattened overlays", () =>
   }),
 )
 
+it.effect("keys language and SDK caches by adaptive provider controls before stripping native settings", () =>
+  Effect.gen(function* () {
+    const aisdk = yield* AISDK.Service
+    const loaded: string[] = []
+    yield* aisdk.hook.sdk((event) => {
+      loaded.push(event.package)
+      expect(event.options).not.toHaveProperty("splashAdaptiveSseTimeout")
+      event.sdk = { languageModel: () => ({ package: event.package, marker: loaded.length }) }
+    })
+
+    const disabled = model("@ai-sdk/openai-compatible", { reasoningEffort: "high" })
+    const adaptive = model("@ai-sdk/openai-compatible", {
+      reasoningEffort: "high",
+      splashAdaptiveSseTimeout: true,
+    })
+
+    const first = yield* aisdk.language(disabled)
+    const second = yield* aisdk.language(adaptive)
+    expect(first).not.toBe(second)
+    expect(yield* aisdk.language(disabled)).toBe(first)
+    expect(loaded).toHaveLength(2)
+  }),
+)
+
 it.effect("uses canonical names and metadata without merging connection cache partitions", () =>
   Effect.gen(function* () {
     const aisdk = yield* AISDK.Service
@@ -210,6 +235,7 @@ it.effect("projects request settings, headers, and body overlays", () =>
 
     const input = model("@ai-sdk/google", {
       apiKey: "secret",
+      splashAdaptiveSseTimeout: true,
       thinkingConfig: { thinkingBudget: 1024 },
       compaction: { type: "native" },
       cache: { ttl: "1h" },
@@ -238,8 +264,19 @@ it.effect("projects request settings, headers, and body overlays", () =>
     })
     expect(prepared.headers).toEqual({ "x-test": "header" })
     expect(body).toEqual({ safety_setting: "strict" })
-    for (const key of ["compaction", "cache", "encoding", "timeout", "transport"])
+    for (const key of [
+      "compaction",
+      "cache",
+      "encoding",
+      "timeout",
+      "transport",
+      "splashAdaptiveSseTimeout",
+    ])
       expect(options).not.toHaveProperty(key)
+    // Per-request options are flattened under the package's provider key, and telemetry never belongs there.
+    const requestOptions = prepared.providerOptions?.google ?? {}
+    for (const key of ["splashAdaptiveSseTimeout", "timeout", "cache", "encoding"])
+      expect(requestOptions).not.toHaveProperty(key)
   }),
 )
 
@@ -687,6 +724,20 @@ const chatChunk = (text: string) =>
   })}\n\ndata: [DONE]\n\n`
 
 // A request on a provider with its own `fetch`, which it carries as sessions send it.
+const compatibleModel = Effect.fn(function* (customFetch: typeof fetch) {
+  const aisdk = yield* AISDK.Service
+  yield* aisdk.hook.sdk((event) => {
+    event.sdk = createOpenAICompatible({
+      ...event.options,
+      name: String(event.options.name),
+      baseURL: String(event.options.baseURL),
+    })
+  })
+  return yield* aisdk.model(
+    model("@ai-sdk/openai-compatible", { apiKey: "test", baseURL: "https://example.test/v1", fetch: customFetch }),
+  )
+})
+
 const compatibleRequest = Effect.fn(function* (customFetch: typeof fetch, settings: Provider.Settings = {}) {
   const aisdk = yield* AISDK.Service
   yield* aisdk.hook.sdk((event) => {
@@ -817,6 +868,127 @@ it.effect("sends each request through the provider's own fetch, unless a client 
     expect(inits).toMatchObject([{ method: "POST", timeout: false }])
     expect(AISDK.requestFetch({ fetch: custom, tls: { cert: "cert", key: "key" } })).toBeUndefined()
     expect(AISDK.requestFetch({})).toBeUndefined()
+  }),
+)
+
+it.effect("clears inherited generation ownership for independent SDK hook traffic", () =>
+  Effect.gen(function* () {
+    let selectedFetch: typeof fetch | undefined
+    let sends = 0
+    let accepts = 0
+    let hooks = 0
+    const aisdk = yield* AISDK.Service
+    yield* aisdk.hook.sdk((event) => {
+      selectedFetch = event.options.fetch as typeof fetch
+      event.sdk = createOpenAICompatible({
+        ...event.options,
+        name: String(event.options.name),
+        baseURL: String(event.options.baseURL),
+      })
+    })
+    const customFetch = Object.assign(
+      async () => {
+        sends++
+        return new Response(chatChunk("upstream"), { headers: { "content-type": "text/event-stream" } })
+      },
+      { preconnect: fetch.preconnect },
+    )
+    const resolved = yield* aisdk.model(
+      model("@ai-sdk/openai-compatible", {
+        apiKey: "test",
+        baseURL: "https://example.test/v1",
+        fetch: customFetch,
+      }),
+    )
+
+    const events = yield* ai
+      .stream(ai.request({ model: resolved, prompt: "Hello", http: { fetch: AISDK.requestFetch({ fetch: customFetch }) } }), {
+        dispatch: {
+          accept: Effect.sync(() => {
+            accepts++
+            return true
+          }),
+        },
+        http: (request, handler) =>
+          Effect.gen(function* () {
+            hooks++
+            // An independent hook request through the same selected fetch must not claim the model generation.
+            yield* Effect.promise(() => selectedFetch!("https://hook.test/independent"))
+            return yield* handler(request)
+          }),
+      })
+      .pipe(Stream.runCollect, Effect.provide(client))
+
+    expect(hooks).toBe(1)
+    expect(sends).toBe(2)
+    expect(accepts).toBe(1)
+    expect(Array.from(events).filter((event) => event.type === "text-delta").map((event) => event.text)).toEqual(["upstream"])
+  }),
+)
+
+it.effect("does not claim compatibility SDK dispatch when the selected fetch rejects the generation", () =>
+  Effect.gen(function* () {
+    let sent = 0
+    let accepts = 0
+    const customFetch = Object.assign(
+        async () => {
+          sent++
+          return new Response(chatChunk("must not be sent"), { headers: { "content-type": "text/event-stream" } })
+        },
+      { preconnect: fetch.preconnect },
+    )
+    const resolved = yield* compatibleModel(customFetch)
+    const error = yield* ai.generate(
+      ai.request({ model: resolved, prompt: "Hello", http: { fetch: AISDK.requestFetch({ fetch: customFetch }) } }),
+      {
+        dispatch: {
+        accept: Effect.sync(() => {
+          accepts++
+          return false
+        }),
+      },
+    }).pipe(Effect.provide(client), Effect.flip)
+
+    expect(sent).toBe(0)
+    expect(accepts).toBe(1)
+    expect(error.reason).toMatchObject({ _tag: "Network", code: "generation-superseded", delivery: "not-sent" })
+  }),
+)
+
+it.effect("accepts the hook lane only after body conversion and middleware forwarding", () =>
+  Effect.gen(function* () {
+    let sent = 0
+    let accepts = 0
+    let converted = 0
+    const customFetch = Object.assign(
+        async () => {
+          sent++
+          return new Response(chatChunk("must not be sent"), { headers: { "content-type": "text/event-stream" } })
+        },
+      { preconnect: fetch.preconnect },
+    )
+    const resolved = yield* compatibleModel(customFetch)
+    const error = yield* ai.generate(
+      ai.request({ model: resolved, prompt: "Hello", http: { fetch: AISDK.requestFetch({ fetch: customFetch }) } }),
+      {
+        http: (request, handler) =>
+        Effect.gen(function* () {
+          const web = yield* HttpClientRequest.toWeb(request)
+          converted = web.body ? (yield* Effect.promise(() => web.arrayBuffer())).byteLength : 0
+          return yield* handler(request)
+        }),
+      dispatch: {
+        accept: Effect.sync(() => {
+          accepts++
+          return false
+        }),
+      },
+    }).pipe(Effect.provide(client), Effect.flip)
+
+    expect(converted).toBeGreaterThan(0)
+    expect(sent).toBe(0)
+    expect(accepts).toBe(1)
+    expect(error.reason).toMatchObject({ _tag: "Network", code: "generation-superseded", delivery: "not-sent" })
   }),
 )
 
@@ -1024,6 +1196,175 @@ it.effect("classifies a failed response the AI SDK got like a built-in API's", (
   }),
 )
 
+const apiCallError = (input: Partial<ConstructorParameters<typeof APICallError>[0]>) =>
+  new APICallError({
+    message: "",
+    url: "https://api.example.com/chat",
+    requestBodyValues: { messages: [{ role: "user", content: "private prompt" }] },
+    responseHeaders: { authorization: "Bearer secret-token" },
+    ...input,
+  })
+
+it.effect("derives status and code when the AI SDK error message is empty", () =>
+  Effect.gen(function* () {
+    const error = yield* streamFailure(
+      apiCallError({
+        statusCode: 404,
+        responseBody: '{"error":{"message":"","code":"not_found"}}',
+        data: { error: { message: "", code: "not_found" } },
+      }),
+    )
+    expect(error.message).toBe("Provider request failed with HTTP 404: not_found")
+    expect(error.message).not.toContain("secret-token")
+    expect(error.message).not.toContain("private prompt")
+    const projected = toSessionError(error)
+    expect(projected.type).toBe("provider.invalid-request")
+    expect(projected.status).toBe(404)
+    expect(projected.message).not.toBe("")
+  }),
+)
+
+it.effect("preserves complete HTTP context on AI SDK call errors", () =>
+  Effect.gen(function* () {
+    const cause = apiCallError({
+      statusCode: 404,
+      responseBody: '{"error":{"message":"","code":"not_found"}}',
+      data: { error: { code: "not_found", metadata: "parsed-only" } },
+    })
+    const error = yield* streamFailure(cause)
+    expect(error.reason).toMatchObject({ _tag: "InvalidRequest" })
+    expect(error.reason.http).toEqual(
+      new HttpContext({
+        url: "https://api.example.com/chat",
+        status: 404,
+        headers: { authorization: "Bearer secret-token" },
+      }),
+    )
+    expect(error.reason.body).toBe('{"error":{"message":"","code":"not_found"}}')
+    expect(error.reason.cause).toBe(cause)
+  }),
+)
+
+it.effect("classifies retryable AI SDK failures with retry-after details", () =>
+  Effect.gen(function* () {
+    const error = yield* streamFailure(
+      apiCallError({
+        statusCode: 429,
+        responseHeaders: { "retry-after": "7" },
+      }),
+    )
+    expect(error.reason).toMatchObject({ _tag: "RateLimit", retryAfterMs: 7000 })
+  }),
+)
+
+it.effect("classifies data-only AI SDK provider codes", () =>
+  Effect.gen(function* () {
+    const data = {
+      error: { code: "rate_limit_error", metadata: { requestId: "data-request", retryable: true } },
+      trace: { region: "test-region" },
+    }
+    const cause = apiCallError({ statusCode: 400, data })
+    const error = yield* streamFailure(cause)
+    expect(error.reason).toMatchObject({ _tag: "RateLimit" })
+    expect(error.reason.http?.status).toBe(400)
+    expect(error.isRetryable).toBeTrue()
+    expect(error.reason.body).toBe(JSON.stringify(data))
+    expect(error.reason.cause).toBe(cause)
+    expect(error.reason.body).not.toContain("private prompt")
+  }),
+)
+
+it.effect("classifies data-only AI SDK authentication errors", () =>
+  Effect.gen(function* () {
+    const error = yield* streamFailure(
+      apiCallError({
+        statusCode: 400,
+        data: { error: { code: "authentication_error" } },
+      }),
+    )
+    expect(error.reason).toMatchObject({ _tag: "Authentication" })
+    expect(error.isRetryable).toBeFalse()
+  }),
+)
+
+Object.entries({
+  json: '{"message":"Request failed"}',
+  malformed: "<html>Request failed</html>",
+  empty: "",
+}).forEach(([kind, responseBody]) => {
+  it.effect(`classifies SDK data alongside the original ${kind} response body`, () =>
+    Effect.gen(function* () {
+      const cause = apiCallError({
+        message: "Request failed",
+        statusCode: 400,
+        data: { error: { code: "authentication_error" } },
+        responseBody,
+      })
+      const error = yield* streamFailure(cause)
+      expect(error.reason).toMatchObject({ _tag: "Authentication" })
+      expect(error.isRetryable).toBeFalse()
+      expect(error.reason.body).toBe(responseBody)
+      expect(error.reason.cause).toBe(cause)
+    }),
+  )
+})
+
+it.effect("detects context overflow from data-only AI SDK errors", () =>
+  Effect.gen(function* () {
+    const error = yield* streamFailure(
+      apiCallError({
+        statusCode: 400,
+        data: { error: { code: "context_length_exceeded" } },
+      }),
+    )
+    expect(error.reason).toMatchObject({ _tag: "ContextOverflow", code: "context_length_exceeded" })
+  }),
+)
+
+it.effect("retries status-less AI SDK transport failures", () =>
+  Effect.gen(function* () {
+    const cause = apiCallError({
+      message: "Cannot connect to API: connection refused",
+      isRetryable: true,
+      data: { code: "ECONNREFUSED" },
+    })
+    const error = yield* streamFailure(cause)
+    expect(error.reason).toMatchObject({
+      _tag: "Network",
+      transport: "http",
+      operation: "request",
+    })
+    expect(error.reason).not.toHaveProperty("code")
+    expect(error.isRetryable).toBeTrue()
+    expect(error.reason).toBeInstanceOf(AIError.Network)
+    expect(error.reason).toBeInstanceOf(Error)
+    expect(error.cause).toBe(error.reason)
+    expect(error.reason.cause).toBe(cause)
+    expect(error.message).toBe(cause.message)
+    expect(error.reason.body).toBe(JSON.stringify(cause.data))
+    expect(error.reason).toMatchObject({ url: "https://api.example.com/chat" })
+    expect(error.reason.http).toBeUndefined()
+  }),
+)
+
+it.effect("classifies native fetch failures as request transport errors", () =>
+  Effect.gen(function* () {
+    const cause = Object.assign(new TypeError("fetch failed"), {
+      cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), { code: "ECONNREFUSED" }),
+    })
+    const error = yield* streamFailure(cause)
+    expect(error.reason).toMatchObject({
+      _tag: "Network",
+      transport: "http",
+      operation: "request",
+      code: "ECONNREFUSED",
+    })
+    expect(error.message).toBe("connect ECONNREFUSED 127.0.0.1:443")
+    expect(error.reason.cause).toBe(cause)
+    expect(error.isRetryable).toBeTrue()
+  }),
+)
+
 it.effect("keeps the code of a host name that didn't resolve", () =>
   Effect.gen(function* () {
     const request = yield* compatibleRequest(
@@ -1083,3 +1424,45 @@ it.effect("classifies a failed response an SDK reports without our fetch like on
     expect(error.reason.http?.status).toBe(429)
   }),
 )
+
+test("uses the runtime default fetch when the compatible provider names no fetch", async () => {
+  let requests = 0
+  let pathname = ""
+  let body = ""
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      requests++
+      pathname = new URL(request.url).pathname
+      body = await request.text()
+      return new Response(chatChunk("default-fetch"), { headers: { "content-type": "text/event-stream" } })
+    },
+  })
+  try {
+    const response = await Effect.runPromise(
+      Effect.gen(function* () {
+        const aisdk = yield* AISDK.Service
+        yield* aisdk.hook.sdk((event) => {
+          event.sdk = createOpenAICompatible({
+            ...event.options,
+            name: String(event.options.name),
+            baseURL: String(event.options.baseURL),
+          })
+        })
+        const resolved = yield* aisdk.model(
+          model("@ai-sdk/openai-compatible", { apiKey: "test", baseURL: `${server.url}v1` }),
+        )
+        return yield* ai.generate(ai.request({ model: resolved, prompt: "Hello" }))
+      }).pipe(Effect.scoped, Effect.provide(AISDK.locationLayer), Effect.provide(AI.layerFetch)),
+    )
+
+    expect(Message.text(response.message)).toBe("default-fetch")
+    expect(requests).toBe(1)
+    expect(pathname).toBe("/v1/chat/completions")
+    expect(JSON.parse(body)).toMatchObject({ model: "api-model" })
+    expect(body).toContain("Hello")
+  } finally {
+    server.stop(true)
+  }
+})

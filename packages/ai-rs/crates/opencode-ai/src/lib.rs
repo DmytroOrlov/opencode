@@ -372,8 +372,10 @@ pub use transport::ReqwestTransport;
 #[cfg(feature = "websocket")]
 pub use transport::TungsteniteConnector;
 pub use transport::{
-    HttpMiddleware, HttpRequest, HttpResponse, Next, RedirectMode, TimedBodyStream, Transport,
-    TransportError, WebSocketChannel, WebSocketConnector, WebSocketEvent, WebSocketEventType,
-    WebSocketFallback, WebSocketFrame, WebSocketHandshake, WebSocketHookContext, WebSocketOptions,
-    WebSocketPool, WebSocketPoolSettings, WebSocketSource, middleware_fn,
+    AdaptiveSsePolicy, HttpMiddleware, HttpRequest, HttpResponse, Next, ReadDeadlineSource,
+    RedirectMode, SseSummarySink, SseTransportSummary, TerminalOutcome, TimedBodyStream,
+    TimeoutSource, Transport, TransportError, WebSocketChannel, WebSocketConnector, WebSocketEvent,
+    WebSocketEventType, WebSocketFallback, WebSocketFrame, WebSocketHandshake,
+    WebSocketHookContext, WebSocketOptions, WebSocketPool, WebSocketPoolSettings, WebSocketSource,
+    adaptive_timeout, middleware_fn, same_loopback_origin,
 };
