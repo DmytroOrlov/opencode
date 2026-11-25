@@ -1,8 +1,11 @@
+export { adaptSseDiagnosticSink } from "./promise-diagnostics.js"
 export * as TestLLM from "./testing.js"
 export { TestAI } from "./test-ai.js"
 export { compileRequest } from "./route/client.js"
 
-import { AI } from "./ai.js"
+import { AI, type Services } from "./ai.js"
+import { AI as PromiseAI, type Client } from "./index.js"
+import { TestLayer, type TestClientOptions } from "./promise-layer.js"
 import { TestAI } from "./test-ai.js"
 import {
   generateWith,
@@ -12,6 +15,7 @@ import {
   type EndpointCompactOptions,
   type TriggerCompactOptions,
 } from "./route/client.js"
+import { CurrentGenerationDispatch, generationSuperseded } from "./route/generation.js"
 import {
   StreamEvent,
   CompactionResponse,
@@ -23,6 +27,12 @@ import {
   type UsageInput,
 } from "./schema/index.js"
 import { Context, Deferred, Effect, Latch, Layer, Queue, Scope, Stream } from "effect"
+
+/** Host the Promise client over a recorder or diagnostic layer without a fetch fallback. */
+export function makeWithLayer(layer: Layer.Layer<Services>): Client {
+  const options: TestClientOptions = { [TestLayer]: layer }
+  return PromiseAI.make(options)
+}
 
 export type Response =
   | readonly StreamEvent[]
@@ -95,13 +105,15 @@ const make = (options: LayerOptions) =>
     const script = makeScript(options)
     const stream: ClientInterface["stream"] = (request) =>
       Stream.unwrap(
-        script.take(request).pipe(
-          Effect.map((response) => {
-            if (response instanceof CompactionResponse || response instanceof CompactionCheckpointResponse)
-              return Stream.die("TestLLM generation requires an event response")
-            return Stream.isStream(response) ? response : Stream.fromIterable(response)
-          }),
-        ),
+        Effect.gen(function* () {
+          const response = yield* script.take(request)
+          const dispatch = yield* CurrentGenerationDispatch
+          if (dispatch !== undefined && !(yield* dispatch.accept))
+            return yield* Effect.fail(generationSuperseded())
+          if (response instanceof CompactionResponse || response instanceof CompactionCheckpointResponse)
+            return Stream.die("TestLLM generation requires an event response")
+          return Stream.isStream(response) ? response : Stream.fromIterable(response)
+        }),
       )
     function compact(
       request: LLMRequest & Pick<CompactionRequest, "model">,
@@ -140,6 +152,9 @@ export const layer = (options: LayerOptions = {}) =>
   Layer.effectContext(
     Effect.map(make(options), (test) => Context.make(AI.Service, TestAI.make(test)).pipe(Context.add(Test, test))),
   )
+
+/** Fork-era alias for {@link layer} used by Core's runner harnesses. */
+export const testLayer = layer
 
 /** The response queue, fallback, request log, and gates behind the test controls. */
 const makeScript = (options: LayerOptions) => {

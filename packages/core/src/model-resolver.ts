@@ -143,6 +143,7 @@ export interface Resolved {
   readonly chunkTimeout?: number | false
   /** An AI SDK provider's own `fetch`, which each request on the model sends through as its `http.fetch`. */
   readonly fetch?: typeof globalThis.fetch
+  readonly splashAdaptiveSseTimeout?: boolean
 }
 
 export type MediaError =
@@ -290,7 +291,11 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
               : AISDKNative.nativeOptions(built.options.native, typed),
           http: {
             ...built.options?.http,
-            timeout: { total: timeouts.timeout, headers: timeouts.headerTimeout, chunk: timeouts.chunkTimeout },
+            timeout: {
+              total: timeouts.timeout,
+              headers: timeouts.headerTimeout,
+              chunk: timeouts.splashAdaptiveSseTimeout ? undefined : timeouts.chunkTimeout,
+            },
             encoding: defaultEncoding(resolved, configured, built.api.baseURL),
             tls: Provider.tls(configured),
           },
@@ -663,6 +668,10 @@ export const layer = Layer.effect(
         transport: Provider.tls(provider?.settings ?? {}) ? "http" : provider?.settings?.transport,
         chunkTimeout: Provider.timeout(provider?.settings?.chunkTimeout),
         fetch: Provider.isAISDK(runtimeInfo.package) ? AISDK.requestFetch(runtimeInfo.settings ?? {}) : undefined,
+        splashAdaptiveSseTimeout: Provider.timeouts(runtimeInfo.settings ?? {}, runtimeInfo.family)
+          .splashAdaptiveSseTimeout
+          ? true
+          : undefined,
       }
     })
     const loadMedia = Effect.fnUntraced(function* <K extends MediaModel["kind"]>(ref: Ref, kind: K) {
