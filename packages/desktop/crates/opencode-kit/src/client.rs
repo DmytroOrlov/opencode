@@ -15,10 +15,7 @@ use serde_json::Value;
 use crate::model::{self, Delivery, Pending, SessionInfo};
 use crate::wire_error::{WireError, WireKind};
 
-mod automations;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod browser_rpc;
-mod downloads;
+mod automations; #[cfg(not(target_arch = "wasm32"))] pub mod browser_rpc; mod downloads;
 #[cfg(not(target_arch = "wasm32"))]
 mod etag_cache;
 mod flight;
@@ -28,13 +25,11 @@ mod ids;
 mod jobs;
 mod machine_files;
 pub mod mcp;
-mod media;
-mod mentions;
+mod media; mod mentions;
 pub use media::MAX_MEDIA_BYTES;
 #[cfg(not(target_arch = "wasm32"))]
 pub use media::TempMediaFile;
-mod output_head;
-mod plugins;
+mod output_head; mod config; mod plugins;
 #[cfg(not(target_arch = "wasm32"))]
 mod polled;
 #[cfg(not(target_arch = "wasm32"))]
@@ -56,7 +51,7 @@ pub mod web;
 mod wire;
 mod worker;
 
-pub use automations::{AutomationEndpoint, is_automation_endpoint_unsupported}; pub use http::AdmissionEpoch;
+pub use automations::{AutomationEndpoint, is_automation_endpoint_unsupported}; pub use config::{ConfigFallback, ConfigOutcome, ConfigWriteError, classify_config_failure, effective_config_fallback}; pub use http::AdmissionEpoch;
 pub use downloads::{DownloadError, MAX_DOWNLOAD_BYTES, export_filename, save_download, save_download_bytes, set_download_dir};
 #[cfg(not(target_arch = "wasm32"))] pub use downloads::save_download_file;
 pub use hub::{CoalesceOutcome, EventHub, EventReceiver, EventTryIter, HUB_AT, SseStreamFilter, connect_workers, heard_at, heard_at_us, try_coalesce_delta, try_coalesce_stream_event};

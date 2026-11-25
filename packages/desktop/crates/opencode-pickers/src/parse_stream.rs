@@ -12,6 +12,7 @@ use opencode_kit::json::lenient::{
     Atom, KeyStr, StrictIgnored, lenient_arms, map_visitor, seq_visitor, strict_drain_map,
     strict_drain_seq,
 };
+use opencode_kit::client::ConfigFallback;
 use opencode_kit::model::{Model, ModelGroupName, ModelInputs, ModelPromotion, ModelRef, ModelSpeed};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
@@ -85,9 +86,10 @@ impl Pickers {
 
     /// Streams `/api/config` JSON directly from `&str` without building a `serde_json::Value` DOM.
     pub fn load_config_str(&mut self, raw: &str) {
-        let configured = parse_config_str(raw);
+        let (configured, fallback) = parse_config_str(raw);
         let cat = &mut *self.catalog;
         cat.configured = configured;
+        cat.fallback = fallback;
         cat.cache.active_config = 0;
     }
 }
@@ -242,47 +244,107 @@ impl<'de> de::Deserialize<'de> for WireConfigModel {
     }
 }
 
+/// One document's `fallback` naming: absent, or present (explicit `null` disables; a
+/// malformed selection names an unusable unset, never a lower document's value).
 #[derive(Default)]
-struct WireConfigInfo(WireConfigModel);
-map_fields!('de, WireConfigInfo, |map, out| { "model" => out.0 = map.next_value::<WireConfigModel>()? });
-
-#[derive(Default)]
-struct WireConfigEntry { is_document: bool, info: WireConfigModel }
-map_fields!('de, WireConfigEntry, |map, out| {
-    "type" => out.is_document = map.next_value::<Atom<'de>>()?.as_str() == Some("document"),
-    "info" => out.info = map.next_value::<WireConfigInfo>()?.0,
-});
-
-fn decode_config_seq<'de, A: SeqAccess<'de>>(seq: &mut A) -> Result<Option<ModelRef>, A::Error> {
-    let mut last = None;
-    while let Some(e) = seq.next_element::<WireConfigEntry>()? {
-        if e.is_document && let WireConfigModel::Present(m) = e.info { last = m; }
-    }
-    Ok(last)
+enum WireConfigFallback {
+    #[default]
+    Absent,
+    Present(ConfigFallback),
 }
 
-struct WireConfigSeq(Option<ModelRef>);
-seq_visitor!('de, WireConfigSeq, WireConfigSeq(None), |seq| { Ok(WireConfigSeq(decode_config_seq(&mut seq)?)) });
+impl<'de> de::Deserialize<'de> for WireConfigFallback {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = WireConfigFallback;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str("any JSON value") }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> { Ok(WireConfigFallback::Present(ConfigFallback::Disabled)) }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> { Ok(WireConfigFallback::Present(ConfigFallback::Disabled)) }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> { Ok(WireConfigFallback::Present(ConfigFallback::Unset)) }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> { Ok(WireConfigFallback::Present(ConfigFallback::Unset)) }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> { Ok(WireConfigFallback::Present(ConfigFallback::Unset)) }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> { Ok(WireConfigFallback::Present(ConfigFallback::Unset)) }
+            fn visit_str<E: de::Error>(self, s: &str) -> Result<Self::Value, E> {
+                Ok(WireConfigFallback::Present(super::parse_short_selection(s)))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                strict_drain_seq(seq)?;
+                Ok(WireConfigFallback::Present(ConfigFallback::Unset))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let model = decode_model_ref_map(&mut map, "model")?;
+                let named = if model.provider.is_empty() || model.id.is_empty() { ConfigFallback::Unset } else { ConfigFallback::Model(model) };
+                Ok(WireConfigFallback::Present(named))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct WireConfigInfo { model: WireConfigModel, fallback: WireConfigFallback }
+map_fields!('de, WireConfigInfo, |map, out| {
+    "model" => out.model = map.next_value::<WireConfigModel>()?,
+    "fallback" => out.fallback = map.next_value::<WireConfigFallback>()?,
+});
+
+#[derive(Default)]
+struct WireConfigEntry { is_document: bool, info: WireConfigModel, fallback: WireConfigFallback }
+map_fields!('de, WireConfigEntry, |map, out| {
+    "type" => out.is_document = map.next_value::<Atom<'de>>()?.as_str() == Some("document"),
+    "info" => { let info = map.next_value::<WireConfigInfo>()?; out.info = info.model; out.fallback = info.fallback; }
+});
+
+fn decode_config_seq<'de, A: SeqAccess<'de>>(seq: &mut A) -> Result<(Option<ModelRef>, ConfigFallback), A::Error> {
+    let mut last = None;
+    let mut fallback = ConfigFallback::Unset;
+    while let Some(e) = seq.next_element::<WireConfigEntry>()? {
+        if !e.is_document {
+            continue;
+        }
+        if let WireConfigModel::Present(m) = e.info {
+            last = m;
+        }
+        if let WireConfigFallback::Present(named) = e.fallback {
+            fallback = named;
+        }
+    }
+    Ok((last, fallback))
+}
+
+struct WireConfigSeq(Option<ModelRef>, ConfigFallback);
+seq_visitor!('de, WireConfigSeq, WireConfigSeq(None, ConfigFallback::Unset), |seq| {
+    let (model, fallback) = decode_config_seq(&mut seq)?;
+    Ok(WireConfigSeq(model, fallback))
+});
 
 struct ConfigVisitor;
 impl<'de> Visitor<'de> for ConfigVisitor {
-    lenient_arms!(Option<ModelRef>, None);
+    lenient_arms!((Option<ModelRef>, ConfigFallback), (None, ConfigFallback::Unset));
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> { decode_config_seq(&mut seq) }
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-        let mut last = None;
+        let mut last = (None, ConfigFallback::Unset);
         while let Some(k) = map.next_key::<KeyStr<'de>>()? {
-            if &*k == "data" { last = map.next_value::<WireConfigSeq>()?.0; } else { map.next_value::<StrictIgnored>()?; }
+            if &*k == "data" {
+                let WireConfigSeq(model, fallback) = map.next_value::<WireConfigSeq>()?;
+                last = (model, fallback);
+            } else {
+                map.next_value::<StrictIgnored>()?;
+            }
         }
         Ok(last)
     }
 }
 
-pub(super) fn parse_config_str(raw: &str) -> Option<ModelRef> {
-    decode_str(raw, ConfigVisitor, || None)
+pub(super) fn parse_config_str(raw: &str) -> (Option<ModelRef>, ConfigFallback) {
+    decode_str(raw, ConfigVisitor, || (None, ConfigFallback::Unset))
 }
 
-pub(super) fn parse_config_value(config: &Value) -> Option<ModelRef> {
-    let raw = serde_json::to_string(config).ok()?;
+pub(super) fn parse_config_value(config: &Value) -> (Option<ModelRef>, ConfigFallback) {
+    let Ok(raw) = serde_json::to_string(config) else {
+        return (None, ConfigFallback::Unset);
+    };
     parse_config_str(&raw)
 }
 

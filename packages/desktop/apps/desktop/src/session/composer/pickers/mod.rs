@@ -78,6 +78,51 @@ impl PickerHost for App {
     fn picker_fallback_model(&self) -> Option<ModelRef> {
         self.composer_ext.pickers.fallback_model()
     }
+    /// The pair driver's fallback owner is live: this host reads and writes the server
+    /// config `fallback` through kit's classified config write, completed back into the
+    /// picker state machine on the jobs drain.
+    fn picker_fallback_supported(&self) -> bool {
+        self.live()
+    }
+
+    fn picker_write_fallback(&mut self, value: Option<ModelRef>) -> bool {
+        if !self.live() {
+            return false;
+        }
+        let dir = match &*self.route {
+            Route::Session { id, .. } => self.session(id).map(|s| s.directory.clone()).filter(|d| !d.is_empty()),
+            _ => Some(self.draft_dir().to_owned()).filter(|d| !d.is_empty()),
+        };
+        self.job_async(move |server| async move {
+            let result = server.update_config_fallback(dir.as_deref(), value.as_ref()).await;
+            Box::new(move |s: &mut App, _tx: &mut Tx| {
+                s.picker_fallback_write_done(result);
+            }) as crate::jobs::Apply
+        });
+        true
+    }
+
+    fn picker_refresh_fallback(&mut self) {
+        if !self.live() {
+            return;
+        }
+        let dir = match &*self.route {
+            Route::Session { id, .. } => self.session(id).map(|s| s.directory.clone()).filter(|d| !d.is_empty()),
+            _ => Some(self.draft_dir().to_owned()).filter(|d| !d.is_empty()),
+        };
+        self.job_async(move |server| async move {
+            let result = server.config_fallback(dir.as_deref()).await;
+            Box::new(move |s: &mut App, _tx: &mut Tx| {
+                if let Ok(value) = result {
+                    s.picker_fallback_refreshed(value);
+                }
+            }) as crate::jobs::Apply
+        });
+    }
+
+    fn picker_pair_report(&mut self, _outcome: opencode_kit::client::ConfigOutcome, message: &str) {
+        crate::status_toast::fail(self, opencode_i18n::t!("common.requestFailed"), message);
+    }
     fn picker_subagent(&self) -> Option<(String, Selection)> {
         self.subagent_page().map(|i| (
             i.id.to_string(),
@@ -460,6 +505,9 @@ impl App {
         if visible && event.kind == SelectedKind::Model && event.has_durable {
             self.refresh_catalog_if_model_ref_unavailable(&event.durable.model);
         }
+        // An externally landed selection changes the displayed pair: observe it so a
+        // pending exchange supersedes instead of compensating over newer intent.
+        self.picker_observe_pair();
     }
 
     /// Triggers a per-model throttled background refresh of `/api/provider` and `/api/model`

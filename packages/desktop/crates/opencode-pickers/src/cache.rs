@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
+use opencode_kit::client::ConfigFallback;
 use opencode_kit::model::{Model, ModelRef};
 use rune::Tracked;
 use serde_json::Value;
@@ -206,7 +207,7 @@ pub(crate) struct ParsedCache {
     pub(crate) active_models_providers: u64,
     pub(crate) active_agents: u64,
     providers: ParsedLru<u64, Arc<ParsedProviders>>,
-    config: ParsedLru<u64, Option<ModelRef>>,
+    config: ParsedLru<u64, (Option<ModelRef>, ConfigFallback)>,
     models: ParsedLru<(u64, u64), Arc<ParsedModels>>,
     agents: ParsedLru<u64, Arc<ParsedAgents>>,
 }
@@ -419,10 +420,10 @@ impl Pickers {
         true
     }
 
-    fn install_config(&mut self, content_id: u64, next: Option<ModelRef>) {
+    fn install_config(&mut self, content_id: u64, next: (Option<ModelRef>, ConfigFallback)) {
         let cat = &mut *self.catalog;
         let prev_cid = std::mem::replace(&mut cat.cache.active_config, content_id);
-        let prev = std::mem::replace(&mut cat.configured, next);
+        let prev = (std::mem::replace(&mut cat.configured, next.0), std::mem::replace(&mut cat.fallback, next.1));
         if prev_cid != 0 {
             cat.cache.config.insert(prev_cid, prev);
         }

@@ -307,6 +307,46 @@ impl Pickers {
                     .saturating_add(p.speed.as_ref().map_or(0, String::capacity));
             }
         }
+        // Pair driver state: optimistic fallback override, pending write, phase pairs.
+        {
+            let pair_entry_bytes = |entry: &Option<super::pair::PairEntry>| match entry {
+                Some(entry) => entry
+                    .model
+                    .provider
+                    .len()
+                    .saturating_add(entry.model.model.len())
+                    .saturating_add(entry.variant.as_ref().map_or(0, |v| v.len()))
+                    .saturating_add(size_of::<super::pair::PairEntry>()),
+                None => 0,
+            };
+            let fallback_bytes = |value: &opencode_kit::client::ConfigFallback| match value {
+                opencode_kit::client::ConfigFallback::Model(model) => model.id.len()
+                    .saturating_add(model.provider.len())
+                    .saturating_add(model.variant.len()),
+                _ => 0,
+            };
+            total = total.saturating_add(s.pair.optimistic.as_ref().map_or(0, fallback_bytes));
+            if let Some(pending) = &s.pair.pending {
+                total = total
+                    .saturating_add(pending.session.len())
+                    .saturating_add(pending.target.as_ref().map_or(0, model_bytes));
+            }
+            if let super::pair::ExchangePhase::Exchanging(held) = &s.pair.phase {
+                total = total
+                    .saturating_add(pair_entry_bytes(&held.restore.primary))
+                    .saturating_add(pair_entry_bytes(&held.restore.fallback))
+                    .saturating_add(held.applied.as_ref().map_or(0, |applied| {
+                        pair_entry_bytes(&applied.primary).saturating_add(pair_entry_bytes(&applied.fallback))
+                    }));
+            }
+            for claim in [&s.pair.claims.primary, &s.pair.claims.fallback].into_iter().flatten() {
+                total = total
+                    .saturating_add(claim.session.len())
+                    .saturating_add(claim.model.provider.len())
+                    .saturating_add(claim.model.model.len())
+                    .saturating_add(claim.value.as_ref().map_or(0, |v| v.len()));
+            }
+        }
         if let Some(manage) = &s.manage {
             total = total
                 .saturating_add(manage.search.text.capacity())

@@ -49,6 +49,10 @@ pub struct RunOptions {
     pub middlewares: Vec<Arc<dyn HttpMiddleware>>,
     /// Optional WebSocket session routing options.
     pub websocket: Option<WebSocketOptions>,
+    /// Physical-generation claim asked at the actual selected send; `false` rejects the send as superseded.
+    pub dispatch: Option<crate::transport::GenerationDispatch>,
+    /// Receives the single terminal SSE transport summary for this call, when a host wants diagnostics.
+    pub sse_summary: Option<crate::transport::SseSummarySink>,
     pub(crate) continuation: Option<Arc<dyn Continuation>>,
 }
 
@@ -70,6 +74,18 @@ impl RunOptions {
         self
     }
 
+    /// Claim this call's physical generation at the actual selected send.
+    pub fn dispatch(mut self, dispatch: crate::transport::GenerationDispatch) -> Self {
+        self.dispatch = Some(dispatch);
+        self
+    }
+
+    /// Receive the single terminal SSE transport summary for this call (observational; never fails the call).
+    pub fn sse_summary(mut self, sink: crate::transport::SseSummarySink) -> Self {
+        self.sse_summary = Some(sink);
+        self
+    }
+
     #[cfg(all(test, feature = "anthropic"))]
     pub(crate) fn continuation(mut self, continuation: Arc<dyn Continuation>) -> Self {
         self.continuation = Some(continuation);
@@ -80,6 +96,12 @@ impl RunOptions {
         self.middlewares.extend(other.middlewares);
         if other.websocket.is_some() {
             self.websocket = other.websocket;
+        }
+        if other.dispatch.is_some() {
+            self.dispatch = other.dispatch;
+        }
+        if other.sse_summary.is_some() {
+            self.sse_summary = other.sse_summary;
         }
         if other.continuation.is_some() {
             self.continuation = other.continuation;
@@ -235,6 +257,15 @@ impl Client {
             let Some(handler) = &test.stream else {
                 return Err(crate::testing::TestBackend::not_implemented("stream"));
             };
+            if let Some(dispatch) = &options.dispatch
+                && !dispatch().await
+            {
+                return Err(crate::transport::generation_superseded_error(
+                    crate::error::TransportType::Http,
+                    crate::error::TransportOperation::Request,
+                    None,
+                ));
+            }
             return handler(request.clone()).await;
         }
         #[allow(irrefutable_let_patterns)]
@@ -246,9 +277,19 @@ impl Client {
         else {
             unreachable!("handled Test backend above");
         };
+        let executor = executor.clone().with_dispatch(options.dispatch.clone());
         match request.model.api().implementation.clone() {
             ApiImpl::CustomLanguage(custom) => {
                 validate_request(request)?;
+                if let Some(dispatch) = &options.dispatch
+                    && !dispatch().await
+                {
+                    return Err(crate::transport::generation_superseded_error(
+                        crate::error::TransportType::Http,
+                        crate::error::TransportOperation::Request,
+                        None,
+                    ));
+                }
                 custom(request.clone())
             }
             ApiImpl::Language(protocol) => {
@@ -257,6 +298,21 @@ impl Client {
                 let merged_http = resolved.model.http().merge(&resolved.http);
                 apply_request_auth(&resolved, &merged_http, &mut compiled.http_request).await?;
                 let timeouts = merged_http.timeout.unwrap_or_default();
+                // Adaptive SSE timing is a per-request opt-in on the merged HTTP options (the TS
+                // `splashAdaptiveSseTimeout`/`splashAdaptiveEndpoint`); a summary sink alone still gets an
+                // honest fixed-timing observation. The WebSocket fallback below clones this executor, so it
+                // carries the same policy.
+                let executor = if merged_http.splash_adaptive_sse_timeout == Some(true)
+                    || options.sse_summary.is_some()
+                {
+                    executor.with_adaptive(Some(crate::transport::AdaptiveSsePolicy {
+                        adaptive: merged_http.splash_adaptive_sse_timeout == Some(true),
+                        endpoint: merged_http.splash_adaptive_endpoint.clone(),
+                        summary: options.sse_summary.clone(),
+                    }))
+                } else {
+                    executor
+                };
 
                 if let Some(ws_options) = options.websocket.as_ref() {
                     let Some(ws_source) = websocket.as_ref() else {
@@ -303,6 +359,7 @@ impl Client {
                             fallback,
                             driver,
                             request: Some(resolved.clone()),
+                            dispatch: options.dispatch.clone(),
                         };
                         let execution = ws_source.execute(ws_options, exchange).await?;
                         return Ok((ws_support.decode_ws_stream)(&resolved, execution));
@@ -310,7 +367,7 @@ impl Client {
                 }
 
                 protocol
-                    .execute_stream(&resolved, compiled, executor, timeouts, &options)
+                    .execute_stream(&resolved, compiled, &executor, timeouts, &options)
                     .await
             }
             #[cfg(any(

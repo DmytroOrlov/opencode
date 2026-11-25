@@ -24,7 +24,7 @@ pub fn layer<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
     match s.pickers().open() {
         None => super::manage::layer(s, p),
         Some(Kind::Model) if s.picker_uses_presets() => super::presets::view::layer(s, p),
-        Some(Kind::Model) => super::dialog::layer(s, p),
+        Some(Kind::Model | Kind::Fallback) => super::dialog::layer(s, p),
         // Kobalte's non-modal menu (`modal={false}`, `editor.tsx:1152`) dismisses on an outside
         // `pointerdown` and leaves focus where that press landed (`outside.interacted`).
         Some(_) => vec![
@@ -406,7 +406,7 @@ fn wrap_button_face(
             Kind::Agent => Some(opencode_ui::keymap::Bind::Agent),
             Kind::Model => Some(opencode_ui::keymap::Bind::Model),
             Kind::Effort => Some(opencode_ui::keymap::Bind::Variant),
-            Kind::Speed | Kind::Project => None,
+            Kind::Speed | Kind::Project | Kind::Fallback => None,
         } {
             button = button.help_keys(bind.keycaps());
         }
@@ -423,7 +423,7 @@ fn wrap<S: PickerHost>(s: &S, p: &Pal, kind: Kind, current: &str, button: El) ->
         .on_press(move |s: &mut S, tx: &mut Tx| open::<S>(s, kind, tx));
     // A Kobalte `Menu.Trigger` (`editor.tsx:1153`) opens on the mouse's `pointerdown`; the model's
     // dialog opens on the click.
-    if kind == Kind::Model {
+    if kind == Kind::Model || kind == Kind::Fallback {
         button
     } else {
         button.press_on_down()
@@ -517,11 +517,8 @@ pub fn triggers<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
         ));
     }
     if s.picker_model_presets() {
-        out.push(
-            super::presets::view::trigger(s, p, true)
-                .shrink()
-                .min_w(0.0),
-        );
+        out.push(super::presets::view::trigger(s, p, true).shrink().min_w(0.0));
+        push_fallback_trigger(&mut out, s, p);
     } else {
         let name = s.pickers().model_name(&model);
         let provider = s.pickers().provider_label(&model);
@@ -542,11 +539,17 @@ pub fn triggers<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
         if s.has_effort() {
             out.push(effort_trigger(s, p, &model.variant, true));
         }
-        if let Some(sp) = speed_trigger(s, p, true) {
-            out.push(sp);
-        }
+        if let Some(sp) = speed_trigger(s, p, true) { out.push(sp); }
+        push_fallback_trigger(&mut out, s, p);
     }
     out
+}
+
+/// The fallback trigger beside the model controls, when the host owns the config slot.
+fn push_fallback_trigger<S: PickerHost>(out: &mut Vec<El>, s: &S, p: &Pal) {
+    if s.picker_fallback_supported() {
+        out.push(trigger(s, p, Kind::Fallback, &s.pickers().fallback_label(), p.muted, true).shrink().min_w(0.0));
+    }
 }
 
 /// The speed's button when the preset menu is off and a non-standard speed is active
@@ -650,7 +653,7 @@ fn picker_menu_width(kind: Kind, items: &[Item]) -> f32 {
         // agent menu is as wide as its longest option, with 24 pt before the check.
         Kind::Agent => hug(24.0),
         // `min-width: 160px` (`packages/ui/src/navigation/menu/menu.css`), wider for a longer option.
-        Kind::Effort | Kind::Speed | Kind::Model => hug(MENU.gap).max(160.0),
+        Kind::Effort | Kind::Speed | Kind::Model | Kind::Fallback => hug(MENU.gap).max(160.0),
     };
     CACHE.set(Some((key, width)));
     width

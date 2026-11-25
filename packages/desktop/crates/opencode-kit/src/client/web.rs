@@ -317,7 +317,7 @@ async fn events_inner(
             }
         }
         return Err(StreamFail {
-            error: WireError::new("GET", "/api/event", WireKind::Status { status, tag: None, message: None }),
+            error: WireError::new("GET", "/api/event", WireKind::Status { status, tag: None, message: None, code: None }),
             retry_after,
         });
     }
