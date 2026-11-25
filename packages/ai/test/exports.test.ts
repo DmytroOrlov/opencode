@@ -34,6 +34,13 @@ import { Api } from "../src/api.js"
 import manifest from "../package.json"
 
 describe("public exports", () => {
+  test("every package path points to an existing entry file", async () => {
+    const root = new URL("../", import.meta.url)
+    for (const [path, target] of Object.entries(manifest.exports)) {
+      expect(await Bun.file(new URL(target, root)).exists(), path).toBe(true)
+    }
+  })
+
   test("modality, provider, API and protocol entrypoints load first in a fresh process", async () => {
     const results = await Promise.all(
       ["image", "video", "speech", "transcription", "providers", "apis"].map(async (entry) => {

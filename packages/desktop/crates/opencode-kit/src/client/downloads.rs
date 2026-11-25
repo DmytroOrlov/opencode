@@ -578,11 +578,12 @@ impl super::Server {
                 .take(64 << 10)
                 .read_to_end(&mut err_body)
                 .ok();
-            let (tag, message, _) = explanation(&content_type, &err_body);
+            let (tag, message, _, code) = explanation(&content_type, &err_body);
             return Err(fail(WireKind::Status {
                 status,
                 tag,
                 message,
+                code,
             }));
         }
         if status != 200 {

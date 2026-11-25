@@ -10,6 +10,8 @@ The last published release is `2.5.1`. Breaking changes since `2.5.1` are marked
 
 ### Added
 
+- **Adaptive SSE timing:** per-response opt-in (`splashAdaptiveSseTimeout` + `splashAdaptiveEndpoint` on HTTP options) calibrates the idle-read deadline for a verified loopback origin (300s initial, five qualifying >=100ms samples, ten times the second-largest bounded 30s–300s, fixed per pending read) and emits one terminal transport summary per stream; an explicit chunk timeout always wins.
+- **Generation dispatch:** the request-local `CurrentGenerationDispatch` claim is checked at the actual selected send (executor fetch, custom `http.fetch`, or WebSocket frame) after the last awaited hook/body conversion; a rejected claim fails as `generation-superseded` (`not-sent`, `Network`) before anything reaches the wire, and replacement sends revalidate without minting a second generation. Independent HTTP and WebSocket calls in middleware cannot claim the outer generation.
 - **Meta video:** Muse Video 2 (`muse-video-2.0`) generates video through `{ api: "meta-video" }` on `meta()` or `@opencode/ai/providers/meta/videos`. `start` and image references go to `reference_images`, video and audio references to `reference_videos` and `reference_audios`, `aspect` to `ratio`, and other `native` keys such as `previous_video` pass through. The result's `/videos/{id}/content` URL downloads with the API key, and a host's reported `usage.cost`, such as OpenCode's inference, becomes the cost.
 - **OpenAI Transcription:** OpenCode's `jeff-asr` accepts `timestamps: "segment"` or `"word"`, requesting `verbose_json` and returning timed segments and words.
 - **Bedrock Converse:** user messages and tool results now accept inline audio and `s3://` audio URLs.
@@ -31,6 +33,8 @@ The last published release is `2.5.1`. Breaking changes since `2.5.1` are marked
 - **Runnable examples:** added Promise and Effect examples in `packages/ai/examples/`, tested offline against recorded cassettes.
 
 ### Changed
+
+- **Breaking (private fork)** Move Effect route integrations and `attachMlxObserver` to `@opencode/ai/experimental`. Scope `CurrentGenerationDispatch` over the provider stream instead of passing `dispatch` options. `AI.make({ layer })` now throws before any fetch. Import `makeWithLayer` and `adaptSseDiagnosticSink` from `@opencode/ai/testing` for recorder layers. Remove the unresolved `/internal` export.
 
 - **OpenAI Chat hoisted tool attachments:** image, video, and audio attachments hoisted from tool results into the trailing `user` message now emit a preceding text part with the file's `name` (when non-empty) so parallel tool results remain distinguishable; PDF `file` parts continue to carry `file.filename` directly.
 - **OpenAI Chat streaming:** added a fast-path decoder for common SSE delta frames to reduce per-chunk CPU overhead.

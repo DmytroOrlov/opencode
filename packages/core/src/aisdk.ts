@@ -17,6 +17,7 @@ import type {
   SharedV3ProviderOptions,
 } from "@ai-sdk/provider"
 import { Api } from "@opencode/ai"
+import { RequestExecutor } from "@opencode/ai/experimental"
 import {
   FinishReason,
   StreamEvent,
@@ -333,10 +334,25 @@ export function requestFetch(settings: Provider.Settings): typeof globalThis.fet
 }
 
 // The AI SDK reports a failed response as an `APICallError`; the package classifies the response it describes. A
-// successful response the SDK couldn't process isn't a failed one, so it fails by the SDK's message.
-function failure(error: unknown): never {
-  if (!APICallError.isInstance(error) || error.statusCode === undefined) throw error
-  if (error.statusCode < 400)
+// successful response the SDK couldn't process isn't a failed one, so it fails by the SDK's message. Classification
+// uses the SDK's parsed `data` alongside the original response body, so a code that only the parsed data carries
+// still classifies the failure while the original body stays the reported one.
+function failure(error: unknown, operation: "request" | "read" = "request"): never {
+  if (!APICallError.isInstance(error)) {
+    const network = networkFailure(error)
+    if (network)
+      throw new AIError({
+        reason: new AIError.Network({
+          message: network.message.trim() === "" ? unknownErrorMessage(error) : network.message,
+          cause: error,
+          transport: "http",
+          operation,
+          ...(network.code === undefined ? {} : { code: network.code }),
+        }),
+      })
+    throw error
+  }
+  if (error.statusCode !== undefined && error.statusCode < 400)
     throw new AIError({
       reason: new AIError.Provider({
         message: error.message,
@@ -352,14 +368,124 @@ function failure(error: unknown): never {
         cause: error,
       }),
     })
-  throw Object.defineProperty(
-    new Response(error.responseBody ?? (error.data === undefined ? null : JSON.stringify(error.data)), {
-      status: error.statusCode,
-      headers: error.responseHeaders,
+  throw apiCallError(error, operation)
+}
+
+function apiCallError(error: APICallError, operation: "request" | "read") {
+  const failure = RequestExecutor.httpFailure({
+    message: providerErrorMessage(error),
+    url: error.url,
+    status: error.statusCode,
+    data: error.data,
+    responseHeaders: error.responseHeaders,
+    responseBody: error.responseBody ?? errorBody(error.data),
+    cause: error,
+  })
+  if (error.statusCode !== undefined || !error.isRetryable) return failure
+  // "Cannot connect to API" wraps the runtime's error; keep its code so retry and display can tell why.
+  const code = networkFailure(error.cause)?.code
+  return new AIError({
+    reason: new AIError.Network({
+      message: failure.message,
+      body: failure.reason.body,
+      http: failure.reason.http,
+      cause: failure.reason.cause,
+      transport: "http",
+      operation,
+      url: error.url,
+      ...(code === undefined ? {} : { code }),
     }),
-    "url",
-    { value: error.url },
-  )
+  })
+}
+
+function errorBody(value: unknown) {
+  if (typeof value === "string") return value
+  if (value instanceof Error || !Schema.is(Schema.Json)(value)) return undefined
+  return JSON.stringify(value)
+}
+
+const ProviderErrorDetail = Schema.Struct({
+  message: Schema.optionalKey(Schema.String),
+  code: Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite])),
+})
+const ProviderErrorBody = Schema.Struct({
+  ...ProviderErrorDetail.fields,
+  error: Schema.optionalKey(ProviderErrorDetail),
+})
+const decodeProviderError = Schema.decodeUnknownOption(
+  Schema.Union([ProviderErrorBody, Schema.fromJsonString(ProviderErrorBody)]),
+)
+
+function unknownErrorMessage(error: unknown) {
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : ([error, isRecord(error) ? error.value : undefined]
+            .map((value) => Option.getOrUndefined(decodeProviderError(value)))
+            .flatMap((decoded) => [decoded?.error?.message, decoded?.message])
+            .find((value) => value?.trim()) ?? "")
+  return message.trim() === "" ? "Provider request failed" : message
+}
+
+function providerErrorMessage(error: APICallError) {
+  const data = Option.getOrUndefined(decodeProviderError(error.data))
+  const body = Option.getOrUndefined(decodeProviderError(error.responseBody))
+  const details = [data?.error, data, body?.error, body]
+  const message = details.map((detail) => detail?.message).find((value) => value?.trim())
+  const value = details.map((detail) => detail?.code).find((value) => value !== undefined)
+  const code = value === undefined ? undefined : String(value)
+  const prefix =
+    error.statusCode === undefined ? "Provider request failed" : `Provider request failed with HTTP ${error.statusCode}`
+  return error.message.trim() !== "" ? error.message : (message ?? (code === undefined ? prefix : `${prefix}: ${code}`))
+}
+
+// Runtime-generated network failure shapes. The codes mirror the AI SDK's own Bun network error list in
+// handleFetchError, plus the unreachable-host codes that list leaves out and ModelRetry gives a longer budget.
+const NETWORK_ERROR_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EPIPE",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "ENETDOWN",
+  "ConnectionRefused",
+  "ConnectionClosed",
+  "FailedToOpenSocket",
+])
+const NETWORK_ERROR_MESSAGES = new Set([
+  "fetch failed",
+  "failed to fetch",
+  "terminated",
+  "other side closed",
+  "sse read timed out",
+  "response headers timed out",
+])
+
+const NativeErrorShape = Schema.Struct({
+  message: Schema.String,
+  code: Schema.optionalKey(Schema.String),
+  cause: Schema.optionalKey(Schema.Unknown),
+})
+const decodeNativeErrorShape = Schema.decodeUnknownOption(NativeErrorShape)
+
+function networkFailure(error: unknown, depth = 0): { message: string; code?: string } | undefined {
+  if (depth > 4) return undefined
+  const shape = Option.getOrUndefined(decodeNativeErrorShape(error))
+  if (!shape) return undefined
+  // Prefer the deepest match: wrappers like undici's "fetch failed" TypeError carry the specific network code on
+  // their cause.
+  const cause = networkFailure(shape.cause, depth + 1)
+  if (cause) return cause
+  if (shape.code !== undefined && (NETWORK_ERROR_CODES.has(shape.code) || shape.code.startsWith("UND_ERR")))
+    return { message: shape.message, code: shape.code }
+  if (NETWORK_ERROR_MESSAGES.has(shape.message.trim().toLowerCase()))
+    return { message: shape.message, code: shape.code }
+  return undefined
 }
 
 function gatewayProviderOptions(modelID: ID, settings: Readonly<Record<string, JSONValue>>) {
@@ -741,7 +867,7 @@ function streamPartEvents(state: StreamState, event: LanguageModelV3StreamPart):
         }),
       ]
     case "error":
-      return failure(event.error)
+      return failure(event.error, "read")
   }
 }
 

@@ -621,9 +621,9 @@ impl Answer {
             200..=299 => return None,
             300..=399 => WireKind::Redirected { status: self.status, location: self.location.clone() },
             400.. => {
-                let (tag, message, is_snf) = explanation(&self.content_type, &self.body);
+                let (tag, message, is_snf, code) = explanation(&self.content_type, &self.body);
                 session_not_found = self.status == 404 && is_snf;
-                WireKind::Status { status: self.status, tag, message }
+                WireKind::Status { status: self.status, tag, message, code }
             }
             _ => WireKind::NotOpenCode { status: self.status, what: "an informational answer".into() },
         };
