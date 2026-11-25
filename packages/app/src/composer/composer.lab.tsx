@@ -48,6 +48,16 @@ const selectedModel = {
   latest: true,
 } satisfies NonNullable<ReturnType<ModelSelection["current"]>>
 
+/** What the fallback chip states for a story's `fallbackState`: an `unavailable` model is still a model the config
+ *  names, so it reads as `model` here exactly as the real `composerFallbackStatus` would (FR-029/FR-030). */
+function storyFallbackStatus(state: "model" | "off" | "inactive" | "unavailable" | undefined) {
+  if (state === "off") return "off"
+
+  if (state === "inactive") return "inactive"
+
+  return "model"
+}
+
 function ComposerStory(props: {
   prompt?: ComposerPersistedState["prompt"]
   comments?: ComposerPersistedState["context"]["items"]
@@ -60,6 +70,15 @@ function ComposerStory(props: {
   inspectRequest?: boolean
   continueOnStop?: boolean
   longLabels?: boolean
+  /** Whether this scenario's row also carries the fallback slot's own variant control. */
+  fallbackVariant?: boolean
+  /** Which state the fallback chip states: another model, disabled, a repeat of this composer's own model, or a model
+   * the workspace catalog cannot name. */
+  fallbackState?: "model" | "off" | "inactive" | "unavailable"
+  /** A second catalog model this user hid, held in the fallback slot, so only a pair picker offers it as a row. */
+  fallbackHidden?: boolean
+  /** A hidden fallback model that is a speed sibling, which the ordinary model list deliberately omits. */
+  fallbackHiddenSpeed?: boolean
   alternate?: "none" | "queue" | "steer"
   manySuggestions?: boolean
   history?: boolean
@@ -82,11 +101,28 @@ function ComposerStory(props: {
   const [story, setStory] = createStore({
     activity: props.label ?? "Ready",
     variant: STORY_MODEL.variant,
+    fallbackVariant: STORY_MODEL.variant,
   })
 
   const modelOption = createMemo(() => ({
     ...selectedModel,
     name: props.longLabels ? "Claude Sonnet with an unusually long model name" : selectedModel.name,
+  }))
+
+  // A catalog model this composer's user chose to hide. The fallback slot holds it, so a picker still offers it as a
+  // row while the ordinary list leaves it out, and this composer's own record names `high` for it alone.
+  const hiddenOption = createMemo(() => ({
+    ...selectedModel,
+    id: "hidden-model",
+    name: "Hidden Model",
+    release_date: "2025-03-01",
+  }))
+
+  const hiddenSpeedOption = createMemo(() => ({
+    ...hiddenOption(),
+    id: "hidden-model-fast",
+    name: "Hidden Model Fast",
+    experimental: { speed: { base: "hidden-model", id: "fast", faster: true } },
   }))
 
   const modelSelection = {
@@ -95,19 +131,74 @@ function ComposerStory(props: {
     current: () => modelOption(),
     recent: () => [modelOption()],
     favorite: { list: () => [], toggle() {} },
-    list: () => [modelOption()],
+    list: () => (props.fallbackHidden ? [modelOption(), hiddenOption()] : [modelOption()]),
+    find: (model: { providerID: string; modelID: string }) =>
+      model.providerID !== modelOption().provider.id
+        ? undefined
+        : model.modelID === "hidden-model-fast" && props.fallbackHiddenSpeed
+          ? hiddenSpeedOption()
+          : model.modelID === "hidden-model" && props.fallbackHidden
+            ? hiddenOption()
+            : model.modelID === modelOption().id
+              ? modelOption()
+              : undefined,
     cycle() {},
-    set() {},
-    visible: () => true,
+    // The identity the picker asked this slot to hold, stated where the story already reports its own actions, so a
+    // keyboard selection of an offered row is observable and not just a DOM event.
+    set: (item, options) =>
+      setStory("activity", `Selected ${item?.modelID ?? "none"}${options?.variant ? ` ${options.variant}` : ""}`),
+    visible: (model: { providerID: string; modelID: string }) =>
+      !(props.fallbackHidden && model.modelID === "hidden-model") &&
+      !(props.fallbackHiddenSpeed && model.modelID === "hidden-model-fast"),
     setVisibility() {},
     variant: {
       configured: () => STORY_MODEL.variant,
-      current: () => story.variant,
+      current: (model?: { providerID: string; modelID: string }) =>
+        (props.fallbackHidden && model?.modelID === "hidden-model") ||
+        (props.fallbackHiddenSpeed && model?.modelID === "hidden-model-fast")
+          ? "high"
+          : story.variant,
       list: () => ["balanced", "high"],
       set: (variant: string | undefined) => setStory("variant", variant ?? "balanced"),
       cycle() {},
     },
   } satisfies ModelSelection
+
+  const fallbackHiddenPair = props.fallbackHidden
+    ? {
+        current: () => hiddenOption(),
+        key: () => ({ providerID: STORY_MODEL.providerID, modelID: "hidden-model" }),
+      }
+    : props.fallbackHiddenSpeed
+      ? {
+          current: () => hiddenSpeedOption(),
+          key: () => ({ providerID: STORY_MODEL.providerID, modelID: "hidden-model-fast" }),
+        }
+      : {}
+
+  const fallbackUnavailable =
+    props.fallbackState === "unavailable"
+      ? {
+          current: () => undefined,
+          key: () => ({ providerID: STORY_MODEL.providerID, modelID: "legacy-model" }),
+        }
+      : {}
+
+  const fallbackSelection = {
+    ...modelSelection,
+    enabled: () => props.fallbackState !== "off",
+    ...fallbackHiddenPair,
+    ...fallbackUnavailable,
+    variant: {
+      ...modelSelection.variant,
+      current: (model?: { providerID: string; modelID: string }) =>
+        (props.fallbackHidden && model?.modelID === "hidden-model") ||
+        (props.fallbackHiddenSpeed && model?.modelID === "hidden-model-fast")
+          ? "high"
+          : story.fallbackVariant,
+      set: (variant: string | undefined) => setStory("fallbackVariant", variant ?? "balanced"),
+    },
+  }
 
   const commands: ComposerSuggestion[] = [
     { id: "command.test", kind: "command", label: "/test", trigger: "test", title: "Run tests" },
@@ -233,6 +324,17 @@ function ComposerStory(props: {
         current: () => story.variant,
         onSelect: (variant) => setStory("variant", variant),
       },
+      fallbackVariant: props.fallbackVariant
+        ? {
+            options: () => [
+              { id: "default", label: "default" },
+              { id: "balanced", label: "balanced" },
+              { id: "high", label: "high" },
+            ],
+            current: () => story.fallbackVariant,
+            onSelect: (variant: string) => setStory("fallbackVariant", variant),
+          }
+        : undefined,
       submit: {
         stopping: () => !!props.stopping,
         working: () => !!props.working,
@@ -294,6 +396,9 @@ function ComposerStory(props: {
     ...editor,
     model: {
       selection: modelSelection,
+      fallback: fallbackSelection,
+      fallbackStatus: storyFallbackStatus(props.fallbackState),
+      exchange: () => false,
       paid: true,
       loading: false,
       get badge() {
@@ -346,7 +451,11 @@ function ComposerStory(props: {
       <output class="text-12-regular text-text-weak" aria-live="polite">
         {story.activity}
       </output>
-      <Composer model={model} borderUnderlay suggestionBoundary={props.suggestionBoundary} />
+      <Composer
+        model={model}
+        borderUnderlay
+        suggestionBoundary={props.suggestionBoundary}
+      />
       <Show when={props.fileSearch}>
         <button
           type="button"
@@ -393,6 +502,11 @@ type FlowArgs = {
   alternate: "none" | "queue" | "steer"
   many: boolean
   badge?: ModelBadge
+  longLabels?: boolean
+  fallbackVariant?: boolean
+  fallbackState?: "model" | "off" | "inactive" | "unavailable"
+  fallbackHidden?: boolean
+  fallbackHiddenSpeed?: boolean
 }
 
 export default {

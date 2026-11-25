@@ -9,6 +9,7 @@ import {
   type EndpointCompactOptions,
   type TriggerCompactOptions,
 } from "./route/client.js"
+import { generationSuperseded } from "./route/generation.js"
 import {
   LLMEvent,
   CompactionResponse,
@@ -89,15 +90,16 @@ export const hangAfter = (...events: readonly LLMEvent[]) => Stream.concat(Strea
 const make = (options: LayerOptions) =>
   Effect.sync(() => {
     const script = makeScript(options)
-    const stream: ClientInterface["stream"] = (request) =>
+    const stream: ClientInterface["stream"] = (request, options) =>
       Stream.unwrap(
-        script.take(request).pipe(
-          Effect.map((response) => {
-            if (response instanceof CompactionResponse || response instanceof CompactionCheckpointResponse)
-              return Stream.die("TestLLM generation requires an event response")
-            return Stream.isStream(response) ? response : Stream.fromIterable(response)
-          }),
-        ),
+        Effect.gen(function* () {
+          const response = yield* script.take(request)
+          if (options?.dispatch !== undefined && !(yield* options.dispatch.accept))
+            return yield* Effect.fail(generationSuperseded())
+          if (response instanceof CompactionResponse || response instanceof CompactionCheckpointResponse)
+            return Stream.die("TestLLM generation requires an event response")
+          return Stream.isStream(response) ? response : Stream.fromIterable(response)
+        }),
       )
     function compact(
       request: LLMRequest & Pick<CompactionRequest, "model">,

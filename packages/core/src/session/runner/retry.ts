@@ -45,6 +45,7 @@ export const policy = (sessionID: SessionSchema.ID) =>
           decision: next.retry ? { retry: true, delay: next.delay } : { retry: false },
         }
         yield* input.hook(event)
+        if (!next.hardAllowed) return { retry: false as const }
         if (!event.decision.retry) return event.decision
         const normalized =
           Number.isFinite(event.decision.delay) && event.decision.delay >= 0

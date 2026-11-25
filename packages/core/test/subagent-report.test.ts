@@ -1,3 +1,4 @@
+import { SessionGenerationAdmission } from "@opencode/core/session/generation-admission"
 import type { FileSystem } from "@opencode/core/filesystem"
 import { describe, expect } from "bun:test"
 import { AIError, TransportError } from "@opencode/ai/effect"
@@ -558,7 +559,13 @@ describe("SubagentReport outbox", () => {
           output: "Outbox report",
           recovery: {
             outstanding: [
-              { kind: "subagent", sessionID: child, childSessionID: grandchild, agent: "explore", description: "Check logs" },
+              {
+                kind: "subagent",
+                sessionID: child,
+                childSessionID: grandchild,
+                agent: "explore",
+                description: "Check logs",
+              },
             ],
           },
         },
@@ -736,6 +743,7 @@ function buildExecution(scope: Scope.Scope, drain: Drain) {
     )
     return yield* Layer.buildWithScope(
       SessionExecution.layer.pipe(
+        Layer.provide(Layer.effect(SessionGenerationAdmission.Service, SessionGenerationAdmission.make)),
         Layer.provide(Layer.succeed(Database.Service, database)),
         Layer.provide(Layer.succeed(Bus.Service, bus)),
         Layer.provide(Layer.succeed(SessionStore.Service, store)),

@@ -1,3 +1,4 @@
+/* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-known-value-widening, anti-slop-effect/no-manual-tagged-construction, anti-slop/require-safety-comment-for-type-assertion -- The fixture mirrors the server config document and constructs declared wire failures. */
 import { afterEach, expect, mock, test } from "bun:test"
 import { createRequire } from "node:module"
 import { createComponent, createRoot } from "solid-js"
@@ -54,7 +55,12 @@ let active: ReturnType<typeof fixture>
 
 mock.module("@solidjs/router", () => ({ useParams: () => active.state.route }))
 
-mock.module("@/runtime/server/current", () => ({ useData: () => active.data }))
+mock.module("@/runtime/server/current", () => ({
+  useData: () => active.data,
+  // One `sync` per fixture: `createFallbackModelSelection` shares its config chain by `server.ctx.sync` identity, so
+  // every owner in one test sees the same object, and each test gets its own chain.
+  useServer: () => ({ ctx: { sync: active.sync } }),
+}))
 
 mock.module("@/runtime/server/client", () => ({ useServerSDK: () => active.sdk }))
 
@@ -77,6 +83,17 @@ mock.module("@/composer/persistence", () => ({ useComposerState: () => active.pr
 
 mock.module("@/shell/state/layout", () => ({ useLayout: () => undefined }))
 
+mock.module("@/runtime/i18n/language", () => ({
+  useLanguage: () => ({ t: (key: string) => key, plural: (key: string) => key, locale: "en", direction: "ltr" }),
+}))
+
+mock.module("@/shell/notifications/toast", () => ({
+  ToastRegion: () => null,
+  showToast: (options: unknown) => {
+    active.reports.push(options)
+  },
+}))
+
 mock.module("@/runtime/platform/platform", () => ({
   usePlatform: () => ({
     platform: "web",
@@ -86,7 +103,7 @@ mock.module("@/runtime/platform/platform", () => ({
   }),
 }))
 
-const { LocalProvider, useLocal } = await import("@/providers/models/selection")
+const { LocalProvider, useLocal, createFallbackModelSelection } = await import("@/providers/models/selection")
 
 const { ModelsProvider } = await import("@/providers/models/models")
 
@@ -94,7 +111,7 @@ const { Persist } = await import("@/runtime/persistence/storage")
 
 const { createMemoryComposerState } = await import("@/composer/state")
 
-const { createComposerModelSelection } = await import("@/composer/selection")
+const { createComposerModelSelection, createComposerControls } = await import("@/composer/selection")
 
 const cleanups: Array<() => void> = []
 
@@ -105,7 +122,15 @@ afterEach(() =>
     .forEach((dispose) => dispose()),
 )
 
-function fixture(input: { session?: Commit; agents?: Agent[]; config?: ConfigModel; preferred?: string } = {}) {
+function fixture(
+  input: {
+    session?: Commit
+    agents?: Agent[]
+    config?: ConfigModel
+    fallback?: ConfigModel | null
+    preferred?: string
+  } = {},
+) {
   const directory = `/selection-test/${crypto.randomUUID()}`
 
   // SAFETY: fixture transitions clear the route as well as selecting session IDs.
@@ -113,6 +138,7 @@ function fixture(input: { session?: Commit; agents?: Agent[]; config?: ConfigMod
     visible: true,
     configLoaded: true,
     connection: "connected",
+    configWriteFailures: 0,
     locationLoads: 0,
     route: { id: "ses_a" as string | undefined },
     agents: input.agents ?? [agent("build"), agent("plan")],
@@ -142,10 +168,48 @@ function fixture(input: { session?: Commit; agents?: Agent[]; config?: ConfigMod
     recent: [] as ModelKey[],
     favorite: [] as ModelKey[],
     variant: (input.preferred ? { "provider/a": input.preferred } : {}) as Record<string, string>,
+    speed: {} as Record<string, string>,
   })
 
   const events = new Map<string, Set<(event: Event) => void>>()
   const configLoads: string[] = []
+
+  const configDocument: { fallback: ConfigModel | null | undefined } = {
+    fallback: Object.hasOwn(input, "fallback") ? input.fallback : undefined,
+  }
+
+  const configPatches: { fallback?: unknown }[] = []
+  const configChain: { patch: { fallback?: unknown }; promise: Promise<unknown> }[] = []
+  let configWaiters: Array<(write: { patch: { fallback?: unknown }; promise: Promise<unknown> }) => void> = []
+  let settledWrites = 0
+  const reports: unknown[] = []
+
+  const sync = {
+    data: { config: configDocument },
+    updateConfig: (patch: { fallback?: unknown }) => {
+      configPatches.push(patch)
+
+      const promise = Promise.resolve().then(() => {
+        if (state.configWriteFailures > 0) {
+          set("configWriteFailures", state.configWriteFailures - 1)
+
+          throw { _tag: "InvalidRequestError", message: "config write rejected before commit" }
+        }
+
+        if (Object.hasOwn(patch, "fallback")) configDocument.fallback = patch.fallback as ConfigModel | null
+      })
+
+      const write = { patch, promise }
+      configChain.push(write)
+
+      const waiting = configWaiters
+      configWaiters = []
+      waiting.forEach((resolve) => resolve(write))
+
+      return promise
+    },
+    refreshConfig: () => Promise.resolve(),
+  }
 
   const result = {
     prompt: createMemoryComposerState(),
@@ -153,6 +217,21 @@ function fixture(input: { session?: Commit; agents?: Agent[]; config?: ConfigMod
     state,
     set,
     setPreferences,
+    sync,
+    reports,
+    configFallback: () => configDocument.fallback,
+    configWrites: () => configPatches,
+    async settleConfigWrites(count = 1) {
+      for (let index = 0; index < count; index += 1) {
+        const write = await new Promise<{ patch: { fallback?: unknown }; promise: Promise<unknown> }>((resolve) => {
+          if (configChain.length > settledWrites) resolve(configChain[settledWrites]!)
+          else configWaiters.push(resolve)
+        })
+
+        settledWrites += 1
+        await write.promise.catch(() => {})
+      }
+    },
     preferences: {
       store: preferences,
       set: setPreferences,
@@ -161,6 +240,7 @@ function fixture(input: { session?: Commit; agents?: Agent[]; config?: ConfigMod
       favorite: () => preferences.favorite,
     },
     data: {
+      on: () => () => undefined,
       session: { get: (id: string) => state.sessions[id] },
       location: {
         agent: { list: () => state.agents, sync: async () => undefined },
@@ -173,6 +253,11 @@ function fixture(input: { session?: Commit; agents?: Agent[]; config?: ConfigMod
         provider: { list: () => state.providers },
         model: { list: () => state.models },
         integration: { list: () => [] },
+        usage: {
+          limits: () => undefined,
+          sync: async () => undefined,
+          invalidate() {},
+        },
       },
     },
     sdk: {
@@ -196,6 +281,7 @@ function fixture(input: { session?: Commit; agents?: Agent[]; config?: ConfigMod
       active = result
       let local!: ReturnType<typeof useLocal>
       let composer: ReturnType<typeof createComposerModelSelection> | undefined
+      let controls!: ReturnType<typeof createComposerControls>
 
       const dispose = createRoot((dispose) => {
         createComponent(ModelsProvider, {
@@ -206,6 +292,7 @@ function fixture(input: { session?: Commit; agents?: Agent[]; config?: ConfigMod
                 local = useLocal()
 
                 if (draft) composer = createComposerModelSelection({ agent: local.agent.current })
+                controls = createComposerControls(draft ? { model: composer, sessionID: () => undefined } : {})
 
                 return null
               },
@@ -218,7 +305,7 @@ function fixture(input: { session?: Commit; agents?: Agent[]; config?: ConfigMod
 
       cleanups.push(dispose)
 
-      return { local, composer, dispose }
+      return { local, composer, controls, dispose }
     },
   }
 
@@ -643,4 +730,322 @@ test.each([1, -1] as const)("cycles %p from outside recents to the correct end a
   expect(local.model.current()?.id).toBe(direction === 1 ? "c" : "b")
   local.model.cycle(direction)
   expect(local.model.current()?.id).toBe(direction === 1 ? "b" : "c")
+})
+
+const pairOf = (controls: ReturnType<typeof createComposerControls>) => ({
+  primary: controls().model.selection.key()?.modelID,
+  fallback: controls().model.fallback.key()?.modelID,
+})
+
+function withSpeeds(f: ReturnType<typeof fixture>, ids: Array<"a" | "b"> = ["a", "b"]) {
+  f.set("models", (models) => [
+    ...models,
+    ...ids.flatMap((base) => {
+      const model = models.find((item) => item.id === base)
+
+      if (!model) return []
+
+      return [
+        {
+          ...model,
+          id: `${base}-fast`,
+          modelID: `${base}-fast`,
+          experimental: { speed: { base, id: "fast", faster: true } },
+        },
+        {
+          ...model,
+          id: `${base}-ultrafast`,
+          modelID: `${base}-ultrafast`,
+          experimental: { speed: { base, id: "ultrafast", faster: true } },
+        },
+      ]
+    }),
+  ])
+}
+
+test("a model row click in either slot promotes the other slot's model and keeps each model's own variant", async () => {
+  const f = fixture({
+    session: durable("a", "low"),
+    fallback: { providerID: "provider", model: "b", variant: "high" },
+  })
+
+  const { local, controls } = f.mount()
+  const model = controls().model
+
+  expect(pairOf(controls)).toEqual({ primary: "a", fallback: "b" })
+  model.selection.set(key("b"), { variant: "high" })
+  await f.settleConfigWrites(1)
+
+  expect(local.model.current()?.id).toBe("b")
+  expect(local.model.variant.current()).toBe("high")
+  expect(pairOf(controls)).toEqual({ primary: "b", fallback: "a" })
+  expect(f.configFallback()).toEqual({ providerID: "provider", model: "a", variant: "low" })
+
+  // The reverse direction is the same one click in the other picker: the fallback picker offers the primary model,
+  // and clicking it exchanges again.
+  model.fallback.set(key("b"), { variant: "high" })
+  await f.settleConfigWrites(1)
+
+  expect(pairOf(controls)).toEqual({ primary: "a", fallback: "b" })
+  expect(local.model.variant.current()).toBe("low")
+  expect(f.configFallback()).toEqual({ providerID: "provider", model: "b", variant: "high" })
+})
+
+test("an exchange whose config write is rejected restores the primary and reports once", async () => {
+  const f = fixture({
+    session: durable("a", "low"),
+    fallback: { providerID: "provider", model: "b", variant: "high" },
+  })
+
+  f.set("configWriteFailures", 1)
+  const { local, controls } = f.mount()
+
+  controls().model.selection.set(key("b"), { variant: "high" })
+  await f.settleConfigWrites(1)
+
+  // The fallback owner reverts its own slot; the still-current exchange puts back only the primary it displaced, so
+  // the pair reads A/B again and the stored config never moved.
+  expect(pairOf(controls)).toEqual({ primary: "a", fallback: "b" })
+  expect(local.model.current()?.id).toBe("a")
+  expect(f.configFallback()).toEqual({ providerID: "provider", model: "b", variant: "high" })
+  expect(f.reports).toHaveLength(1)
+})
+
+test("a superseded exchange never compensates: A/B, exchange to B/A, select C, old write fails, settling C/B", async () => {
+  const f = fixture({
+    session: durable("a", "low"),
+    fallback: { providerID: "provider", model: "b", variant: "high" },
+  })
+
+  f.set("configWriteFailures", 1)
+  const { local, controls } = f.mount()
+  const model = controls().model
+
+  model.selection.set(key("b"), { variant: "high" })
+  expect(pairOf(controls)).toMatchObject({ primary: "b", fallback: "a" })
+
+  // The user selects C in the primary picker: a newer write, which drops the pending exchange.
+  model.selection.set(key("c"))
+  expect(model.selection.key()).toEqual(key("c"))
+
+  await f.settleConfigWrites(1)
+
+  // The rejected config write is reverted by the fallback owner's own chain, while the machine writes nothing: a
+  // compensation here would resurrect A, which is no one's current intent.
+  expect(pairOf(controls)).toEqual({ primary: "c", fallback: "b" })
+  expect(local.model.current()?.id).toBe("c")
+  expect(f.configFallback()).toEqual({ providerID: "provider", model: "b", variant: "high" })
+  expect(f.reports).toHaveLength(0)
+})
+
+test("an inherited pair that would repeat its own primary model is never exchanged, and neither owner is written", () => {
+  const f = fixture({
+    session: durable("a", "low"),
+    fallback: { providerID: "provider", model: "a", variant: "high" },
+  })
+
+  const { local, controls } = f.mount()
+
+  const status = controls().model.fallbackStatus
+  expect(status).toBe("inactive")
+  expect(f.configWrites()).toEqual([])
+
+  controls().model.selection.set(key("a"), { variant: "high" })
+  expect(local.model.current()?.id).toBe("a")
+  expect(f.configWrites()).toEqual([])
+})
+
+test("the fallback picker's None row writes one explicit null and leaves every other value alone", async () => {
+  const f = fixture({
+    session: durable("a", "low"),
+    fallback: { providerID: "provider", model: "b", variant: "high" },
+  })
+
+  const { local, controls } = f.mount()
+
+  controls().model.fallback.set(undefined)
+  await f.settleConfigWrites(1)
+
+  expect(f.configWrites()).toEqual([{ fallback: null }])
+  expect(f.configFallback()).toBeNull()
+  expect(local.model.current()?.id).toBe("a")
+  expect(local.model.variant.current()).toBe("low")
+  expect(controls().model.fallback.enabled()).toBe(false)
+  expect(controls().model.fallbackStatus).toBe("off")
+})
+
+test("draft pair exchange keeps the explicitly named variant and default", async () => {
+  const f = fixture({
+    agents: [agent("build", key("a"))],
+    preferred: "low",
+    fallback: { providerID: "provider", model: "b", variant: "high" },
+  })
+
+  f.set("route", "id", undefined)
+  f.setPreferences("variant", "provider/b", "low")
+  const { composer, controls } = f.mount(true)
+
+  if (!composer) throw new Error("missing draft composer")
+
+  expect(pairOf(controls)).toEqual({ primary: "a", fallback: "b" })
+  controls().model.selection.set(key("b"), { variant: "high" })
+  expect(composer.current()?.id).toBe("b")
+  expect(composer.variant.current()).toBe("high")
+  await f.settleConfigWrites(1)
+  expect(f.configFallback()).toEqual({ providerID: "provider", model: "a", variant: "low" })
+  expect(pairOf(controls)).toEqual({ primary: "b", fallback: "a" })
+
+  controls().model.selection.set(key("b"), { variant: null })
+  expect(composer.variant.current()).toBeUndefined()
+  expect(f.configWrites()).toHaveLength(1)
+})
+
+test("an existing-session exchange resolves a remembered speed before matching the opposite slot", async () => {
+  const f = fixture({
+    session: durable("a", "low"),
+    fallback: { providerID: "provider", model: "b-fast", variant: "high" },
+  })
+
+  withSpeeds(f)
+  f.setPreferences("speed", "provider/b", "fast")
+  const { controls } = f.mount()
+
+  expect(pairOf(controls)).toEqual({ primary: "a", fallback: "b-fast" })
+  controls().model.selection.set(key("b"))
+
+  expect(pairOf(controls)).toEqual({ primary: "b-fast", fallback: "a" })
+  await f.settleConfigWrites(1)
+  expect(f.configFallback()).toEqual({ providerID: "provider", model: "a", variant: "low" })
+})
+
+test("a draft exchange resolves a remembered speed against the explicit draft owner", async () => {
+  const f = fixture({
+    agents: [agent("build", key("a"))],
+    fallback: { providerID: "provider", model: "b-fast", variant: "high" },
+    preferred: "low",
+  })
+
+  withSpeeds(f)
+  f.setPreferences("speed", "provider/b", "fast")
+  f.set("route", "id", undefined)
+  const { composer, controls } = f.mount(true)
+
+  if (!composer) throw new Error("missing draft composer")
+
+  expect(pairOf(controls)).toEqual({ primary: "a", fallback: "b-fast" })
+  controls().model.selection.set(key("b"))
+
+  expect(composer.current()?.id).toBe("b-fast")
+  expect(pairOf(controls)).toEqual({ primary: "b-fast", fallback: "a" })
+  await f.settleConfigWrites(1)
+  expect(f.configFallback()).toEqual({ providerID: "provider", model: "a", variant: "low" })
+})
+
+test("a standard picker row that resolves into the fallback identity exchanges instead of making an identical pair", async () => {
+  const f = fixture({
+    session: durable("a", "low"),
+    fallback: { providerID: "provider", model: "a-fast", variant: "high" },
+  })
+
+  withSpeeds(f)
+  f.setPreferences("speed", "provider/a", "fast")
+  const { controls } = f.mount()
+
+  controls().model.selection.set(key("a"))
+
+  expect(pairOf(controls)).toEqual({ primary: "a-fast", fallback: "a" })
+  await f.settleConfigWrites(1)
+  expect(f.configFallback()).toEqual({ providerID: "provider", model: "a", variant: "low" })
+})
+
+test("an explicitly chosen speed cannot bypass the pair identity rule", async () => {
+  const f = fixture({
+    session: durable("a", "low"),
+    fallback: { providerID: "provider", model: "a-fast", variant: "high" },
+  })
+
+  withSpeeds(f)
+  const { controls } = f.mount()
+
+  controls().model.selection.speed?.set("fast")
+
+  expect(pairOf(controls)).toEqual({ primary: "a-fast", fallback: "a" })
+  await f.settleConfigWrites(1)
+  expect(f.configFallback()).toEqual({ providerID: "provider", model: "a", variant: "low" })
+})
+
+test("a hidden opposite-slot speed identity previews its pair variant and is selectable through the primary owner", async () => {
+  const f = fixture({
+    session: durable("a", "low"),
+    fallback: { providerID: "provider", model: "a-fast", variant: "high" },
+  })
+
+  withSpeeds(f)
+  f.setPreferences("user", [{ ...key("a-fast"), visibility: "hide" }])
+  const { controls } = f.mount()
+
+  expect(controls().model.selection.visible(key("a-fast"))).toBe(false)
+  // The preview resolves the explicit opposite identity through the same pair rule as the exchange write.
+  expect(controls().model.selection.variant.current(key("a-fast"))).toBe("high")
+  expect(controls().model.selection.variant.current(key("a"))).toBe("low")
+  controls().model.selection.set(key("a-fast"))
+
+  expect(pairOf(controls)).toEqual({ primary: "a-fast", fallback: "a" })
+  expect(controls().model.selection.variant.current()).toBe("high")
+  expect(controls().model.selection.variant.current(key("a"))).toBe("low")
+  expect(controls().model.selection.visible(key("a-fast"))).toBe(false)
+  await f.settleConfigWrites(1)
+})
+
+test("a draft owner resolves an unlisted opposite-slot speed identity for its picker", () => {
+  const f = fixture({
+    agents: [agent("build", key("a"))],
+    fallback: { providerID: "provider", model: "a-fast", variant: "high" },
+  })
+
+  withSpeeds(f)
+  f.set("route", "id", undefined)
+  const { controls } = f.mount(true)
+
+  // The draft selection is the actual primary owner under the real picker; it must carry the same catalog lookup the
+  // session owner does, or the included speed sibling can never become a row.
+  expect(controls().model.selection.find?.(key("a-fast"))?.id).toBe("a-fast")
+  expect(controls().model.selection.variant.current(key("a-fast"))).toBe("high")
+})
+
+test("named, carried and explicit Default variants agree between preview and the actual exchange destination", async () => {
+  const f = fixture({
+    session: durable("a", "low"),
+    fallback: { providerID: "provider", model: "b", variant: "high" },
+  })
+
+  const { controls } = f.mount()
+
+  expect(controls().model.selection.variant.current(key("b"))).toBe("high")
+  controls().model.selection.set(key("b"), { variant: "high" })
+
+  expect(controls().model.selection.variant.current()).toBe("high")
+  expect(pairOf(controls)).toEqual({ primary: "b", fallback: "a" })
+  await f.settleConfigWrites(1)
+
+  expect(controls().model.selection.variant.current(key("a"))).toBe("low")
+  controls().model.selection.set(key("a"), { variant: null })
+  expect(controls().model.selection.variant.current()).toBeUndefined()
+  expect(pairOf(controls)).toEqual({ primary: "a", fallback: "b" })
+  await f.settleConfigWrites(1)
+})
+
+test("a refused unavailable draft target does not mutate the fallback", () => {
+  const f = fixture({
+    agents: [agent("build", key("a"))],
+    fallback: { providerID: "provider", model: "b", variant: "high" },
+  })
+
+  f.set("route", "id", undefined)
+  const { controls } = f.mount(true)
+
+  controls().model.selection.set({ providerID: "provider", modelID: "missing" })
+
+  expect(pairOf(controls)).toEqual({ primary: "a", fallback: "b" })
+  expect(f.configWrites()).toEqual([])
 })

@@ -123,6 +123,7 @@ const source = {
   "ui.sessionTurn.status.thinkingWithTopic": "Thinking - {{topic}}",
   "ui.sessionTurn.status.gatheringThoughts": "Gathering thoughts",
   "ui.sessionTurn.status.consideringNextSteps": "Considering next steps",
+  "ui.sessionTurn.status.fallback": "Fallback",
 
   "ui.messagePart.diagnostic.error": "Error",
   "ui.messagePart.title.edit": "Edit",
@@ -258,6 +259,7 @@ const source = {
   "ui.promptInput.chooseAgent": "Choose agent",
   "ui.promptInput.chooseModel": "Choose model",
   "ui.promptInput.chooseVariant": "Choose model variant",
+  "ui.promptInput.chooseFallbackVariant": "Choose fallback model variant",
   "ui.promptInput.chooseSpeed": "Choose model speed",
   "ui.promptInput.send": "Send",
   "ui.promptInput.stop": "Stop",

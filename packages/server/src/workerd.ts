@@ -22,7 +22,7 @@ import { ServerFetch } from "./fetch"
 import { MachinesFlag } from "./handlers/machine"
 import type { ServerOptions } from "./options"
 import { withoutParentSpan } from "./request-tracing"
-import { createRoutes } from "./routes"
+import { createWorkerdRoutes } from "./routes"
 import { WorkerdMachineLink } from "./workerd-machine-link"
 
 /**
@@ -117,12 +117,12 @@ export const create = Effect.fn("ServerWorkerd.create")(function* (options: Opti
 })
 
 /**
- * The workerd profile's route layer, unbuilt: `createRoutes` over `serverOptions` with `replacements` applied, then
+ * The workerd profile's route layer, unbuilt: `createWorkerdRoutes` over `serverOptions` with `replacements` applied, then
  * `overrides` after them so they win. For embedders (the SDK) that build the context, register plugins and only then
  * `serve` it, so recovery never runs without them.
  */
 export function routes(options: Options, overrides: LayerNode.Replacements = []) {
-  return createRoutes(serverOptions(options), () => [], [...replacements(options), ...overrides])
+  return createWorkerdRoutes(serverOptions(options), [...replacements(options), ...overrides])
 }
 
 /**
@@ -164,7 +164,7 @@ export function serverOptions(options: Options): ServerOptions {
     // the boot-time resume replays it. A runtime that dies without teardown
     // cannot opt out of it, so this is not exposed as an option.
     events: { persist: true },
-    config: { content: options.config?.content },
+    config: { content: options.config?.content, writable: false },
     models: { ...options.models, fetch: options.models?.fetch ?? false },
     fetch: options.fetch,
   }

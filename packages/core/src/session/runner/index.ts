@@ -24,7 +24,7 @@ export type RunError =
  */
 export type Position =
   | { readonly _tag: "Fresh"; readonly forced: boolean }
-  | { readonly _tag: "Continue"; readonly step: number }
+  | { readonly _tag: "Continue"; readonly step: number; readonly attempted?: ReadonlySet<string> }
   | { readonly _tag: "BetweenTurns" }
 
 export type DrainResult = Data.TaggedEnum<{

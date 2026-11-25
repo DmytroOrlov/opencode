@@ -11,6 +11,7 @@ import {
   type WebSocketConnector,
 } from "@opencode/ai/route"
 import { AIError, AIErrorReason, TransportError, type TransportOperation } from "@opencode/ai/effect"
+import { generationSuperseded } from "@opencode/ai/route"
 import { Hash } from "@opencode/util/hash"
 import { Cause, Clock, Context, Duration, Effect, Fiber, Layer, Metric, Queue, Scope, Semaphore, Stream } from "effect"
 import { Headers } from "effect/http"
@@ -371,10 +372,10 @@ export const makeLayer = (connector: WebSocketConnector) =>
           Effect.tapError(() => closeChannel(owner, channel)),
           Effect.onInterrupt(() => closeChannel(owner, channel)),
         )
-        if (create.mode === "full") channel.checkpoint = undefined
         const message = interceptor?.send
           ? yield* interceptor.send(create.message).pipe(Effect.onInterrupt(() => closeChannel(owner, channel)))
           : create.message
+        if (create.mode === "full") channel.checkpoint = undefined
         yield* Effect.logDebug("session websocket sending", {
           sessionTransport: "websocket",
           phase: "send",
@@ -383,6 +384,10 @@ export const makeLayer = (connector: WebSocketConnector) =>
         const active: Active = {
           queue: yield* Queue.unbounded<string, AIError>(),
           delivery: "send-attempted",
+        }
+        if (exchange.dispatch !== undefined && !(yield* exchange.dispatch.accept)) {
+          yield* Queue.shutdown(active.queue)
+          return yield* Effect.fail(generationSuperseded("websocket"))
         }
         channel.active = active
         const sent = yield* channel.connection.sendText(message).pipe(

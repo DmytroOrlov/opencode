@@ -14,6 +14,7 @@ import { SessionCwdStore } from "./cwd-store.js"
 import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
 import { SessionMessageUpdater } from "./message-updater.js"
+import { SessionCompactionIdentity } from "./compaction-identity.js"
 import { SessionInbox } from "./inbox.js"
 import { InstructionState } from "./instruction-state.js"
 import { SessionBlob } from "./blob.js"
@@ -40,6 +41,94 @@ type MessageEvent = Exclude<
 
 const encodeMessage = Schema.encodeSync(SessionMessage.Info)
 const encodeStoredUser = Schema.encodeSync(SessionStored.User)
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+const keepID = (metadata: Record<string, unknown> | undefined) => {
+  if (!metadata || !Object.prototype.hasOwnProperty.call(metadata, "keepID")) return { present: false } as const
+  const value = metadata.keepID
+  return Schema.is(SessionMessage.ID)(value)
+    ? ({ present: true, id: value } as const)
+    : ({ present: true, id: undefined } as const)
+}
+
+/**
+ * One evidence decision shared by replay marker selection and legacy epoch advancement. Explicit checkpoint
+ * metadata is durable range evidence. A valid self-contained native window is evidence only with its producer
+ * model identity, so it can replay on the model that made it. Missing metadata never implies a full text summary.
+ */
+type EndedEvidence = "checkpoint" | "native" | "none"
+const endedEvidence = (event: typeof SessionEvent.Compaction.Ended.Type): EndedEvidence => {
+  if (event.data.checkpointMetadata !== undefined) return "checkpoint"
+  const native = event.data.native
+  if (
+    native?.messages !== undefined &&
+    event.data.model !== undefined &&
+    SessionHistory.isUsableCompactionContent({ text: "", native })
+  )
+    return "native"
+  return "none"
+}
+
+/** Validates the durable retained-range evidence carried by an Ended event and its outer metadata. */
+const validateCompactionMetadata = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  event: typeof SessionEvent.Compaction.Ended.Type,
+  beforeSeq: number,
+  replaying: boolean,
+) {
+  const checkpoint = event.data.checkpointMetadata
+  const outer = event.metadata
+  if (checkpoint !== undefined && !isRecord(checkpoint))
+    return yield* Effect.die(new Error("Compaction checkpoint metadata must be an object"))
+  if (checkpoint !== undefined) {
+    if (!(yield* SessionHistory.retainedRangeEligible(db, event.data.sessionID, beforeSeq, checkpoint)))
+      return yield* Effect.die(new Error("Compaction checkpoint retained range is not eligible"))
+  }
+  if (outer !== undefined) {
+    if (!(yield* SessionHistory.retainedRangeEligible(db, event.data.sessionID, beforeSeq, outer)))
+      return yield* Effect.die(new Error("Compaction event metadata retained range is not eligible"))
+  }
+  if (checkpoint !== undefined && outer !== undefined) {
+    const durable = keepID(checkpoint)
+    const envelope = keepID(outer)
+    if (durable.present !== envelope.present)
+      return yield* Effect.die(new Error("Compaction retained-range evidence contradicts its event metadata"))
+    if (durable.present && envelope.present && durable.id !== envelope.id)
+      return yield* Effect.die(new Error("Compaction retained-range evidence contradicts its event metadata"))
+    if (typeof checkpoint.recent === "string" && typeof outer.recent === "string" && checkpoint.recent !== outer.recent)
+      return yield* Effect.die(new Error("Compaction recent text contradicts its event metadata"))
+  }
+  // A new-format live completion must carry explicit durable evidence, including {} for a proven full summary.
+  if (event.data.candidateID !== undefined && checkpoint === undefined && !replaying)
+    return yield* Effect.die(new Error("Compaction completion lacks durable retained-range evidence"))
+})
+
+const assertUpdateAllowed = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  event: MessageEvent,
+  messageID: SessionMessage.ID,
+  messageType: SessionMessage.Type,
+) {
+  const identity = yield* SessionCompactionIdentity.find(db, messageID)
+  if (!identity) return
+  const sessionID = "sessionID" in event.data ? event.data.sessionID : undefined
+  const candidateID =
+    event.type === SessionEvent.Compaction.Ended.type ||
+    event.type === SessionEvent.Compaction.Published.type ||
+    event.type === SessionEvent.Compaction.Failed.type
+      ? event.data.candidateID
+      : undefined
+  if (
+    messageType !== "compaction" ||
+    sessionID !== identity.session_id ||
+    identity.role !== "candidate" ||
+    identity.candidate_id !== messageID ||
+    candidateID !== messageID
+  )
+    return yield* Effect.die(new Error(`Message update cannot reuse reserved compaction identity ${messageID}`))
+})
 
 export class SessionAlreadyProjected extends Error {}
 
@@ -197,6 +286,10 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
     yield* InstructionEntry.initialize(db, event.data.sessionID, event.data.instructionEntries, event.created)
 
   const forkedID = (seq: number) => SessionMessage.ID.make(`${SessionMessage.ID.fromEvent(event.id)}_${seq}`)
+  const forkedSummaryID = (candidateID: SessionMessage.ID) => SessionMessage.ID.make(`${candidateID}_summary`)
+  // Parent message ID -> child message ID for everything actually copied, so a retained range may only point
+  // into the child's own eligible prefix.
+  const copiedIDs = new Map<SessionMessage.ID, SessionMessage.ID>()
   // The child stores the parent's inline media as blobs; the parent's rows are never rewritten.
   const media = yield* SessionBlob.ForkMedia
   let cursor = -1
@@ -221,41 +314,58 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
       .pipe(Effect.orDie)
     if (rows.length === 0) break
 
-    const values = yield* Effect.forEach(rows, (row) =>
-      Effect.gen(function* () {
-        const copy = {
-          id: forkedID(row.seq),
-          session_id: event.data.sessionID,
-          type: row.type,
-          seq: row.seq,
-          time_created: row.time_created,
-          time_updated: row.time_updated,
-          // Split parents' envelopes carry no content, so only unsplit parents' inline media moves here.
-          data: media ? yield* SessionBlob.externalizeRow(db, row.data) : row.data,
+    const values: Array<typeof SessionMessageTable.$inferInsert> = []
+    for (const row of rows) {
+      let data = row.data
+      let pair: { readonly candidateID: SessionMessage.ID; readonly summaryID: SessionMessage.ID } | undefined
+      if (row.type === "compaction") {
+        // Copy only a genuine legacy checkpoint or the exact published pair. A failed, unpublished, malformed
+        // or retained-range-incomplete candidate is not authority and must not suppress child history.
+        const eligible = yield* SessionHistory.eligibleCompactionRow(db, row)
+        if (Option.isNone(eligible)) continue
+        const message = eligible.value
+        if (message.candidateID !== undefined) {
+          const candidateID = forkedID(row.seq)
+          const summaryID = forkedSummaryID(candidateID)
+          pair = { candidateID, summaryID }
+          data = { ...data, candidateID, summaryID, published: true }
         }
-        // A fork owns neither the original session's subagents nor its background jobs, and a summary
-        // references the first message it kept, which the fork copied under a new ID.
-        if (row.type !== "compaction" || !row.data.metadata) return copy
-        const hasLists = "subagents" in row.data.metadata || "background" in row.data.metadata
-        const { subagents: _, background: ___, ...rest } = row.data.metadata
-        const keepID = rest.keepID
-        const kept = Schema.is(SessionMessage.ID)(keepID)
-          ? yield* db
-              .select({ seq: SessionMessageTable.seq })
-              .from(SessionMessageTable)
-              .where(and(eq(SessionMessageTable.session_id, event.data.parentID), eq(SessionMessageTable.id, keepID)))
-              .get()
-              .pipe(Effect.orDie)
-          : undefined
-        if (!kept && !hasLists) return copy
-        const metadata = kept ? { ...rest, keepID: forkedID(kept.seq) } : rest
-        const { metadata: __, ...data } = copy.data
-        return {
-          ...copy,
-          data: Object.keys(metadata).length > 0 ? { ...data, metadata } : data,
+        if (data.metadata) {
+          const { subagents: _, background: __, ...rest } = data.metadata
+          const metadata: Record<string, unknown> = { ...rest }
+          const keep = metadata.keepID
+          if (Schema.is(SessionMessage.ID)(keep)) {
+            const mapped = copiedIDs.get(keep)
+            if (mapped) metadata.keepID = mapped
+          }
+          if (Object.keys(metadata).length > 0) data = { ...data, metadata }
+          else {
+            const { metadata: ___, ...remaining } = data
+            data = remaining
+          }
         }
-      }),
-    )
+      }
+      const copy: typeof SessionMessageTable.$inferInsert = {
+        id: forkedID(row.seq),
+        session_id: event.data.sessionID,
+        type: row.type,
+        seq: row.seq,
+        time_created: row.time_created,
+        time_updated: row.time_updated,
+        // Split parents' envelopes carry no content, so only unsplit parents' inline media moves here.
+        data: media ? yield* SessionBlob.externalizeRow(db, data) : data,
+      }
+      if (pair) {
+        // Fork allocates and claims the destination pair before its copied rows commit.
+        yield* SessionCompactionIdentity.claimCandidate(db, event.data.sessionID, pair.candidateID)
+        yield* SessionCompactionIdentity.claimSummary(db, event.data.sessionID, pair.candidateID, pair.summaryID)
+      } else {
+        // Ordinary fork rows bypass insertMessage, so the same reserved-identity guard is applied here.
+        yield* SessionCompactionIdentity.assertUnreserved(db, copy.id)
+      }
+      values.push(copy)
+      copiedIDs.set(row.id, copy.id)
+    }
     yield* Effect.forEach(
       DatabaseBatch.insertBatches(SessionMessageTable, values),
       (batch) => db.insert(SessionMessageTable).values(batch).run().pipe(Effect.orDie),
@@ -347,6 +457,7 @@ type Writes = Pick<
 
 function run(db: DatabaseService, event: MessageEvent) {
   return Effect.gen(function* () {
+    const replaying = yield* Bus.Replay
     const writes = (yield* partRowsEnabled) ? partRowWrites(db, event) : messageWrites(db, event)
     const adapter: SessionMessageUpdater.Adapter = {
       ...writes,
@@ -420,30 +531,139 @@ function run(db: DatabaseService, event: MessageEvent) {
           return message.type === "shell" ? message : undefined
         })
       },
-      getCompaction() {
+      getCompaction(candidateID) {
         return Effect.gen(function* () {
-          const row = yield* db
+          const rows = yield* db
             .select()
             .from(SessionMessageTable)
             .where(
               and(
                 eq(SessionMessageTable.session_id, event.data.sessionID),
                 eq(SessionMessageTable.type, "compaction"),
-                sql`json_extract(${SessionMessageTable.data}, '$.status') = 'running'`,
+                candidateID
+                  ? eq(SessionMessageTable.id, candidateID)
+                  : sql`json_extract(${SessionMessageTable.data}, '$.status') = 'running'`,
               ),
             )
             .orderBy(desc(SessionMessageTable.seq))
-            .limit(1)
-            .get()
+            .all()
             .pipe(Effect.orDie)
-          if (!row) return
-          const message = SessionHistory.decodeMessageRowSync(row)
-          return message.type === "compaction" ? message : undefined
+          for (const row of rows) {
+            if (!candidateID) {
+              const data = row.data as Record<string, unknown>
+              // Only a genuine legacy running row may be settled by a no-ID event. An identity-bearing or
+              // explicitly malformed row is not a legacy candidate even if decoding would drop a null marker.
+              if (
+                Object.prototype.hasOwnProperty.call(data, "candidateID") ||
+                Object.prototype.hasOwnProperty.call(data, "summaryID") ||
+                Object.prototype.hasOwnProperty.call(data, "published")
+              )
+                continue
+            }
+            const message = SessionHistory.decodeMessageRowSync(row)
+            if (message.type === "compaction") return message
+          }
+          return undefined
         })
       },
+      hasCompactionCandidate: (candidateID) => SessionCompactionIdentity.used(db, candidateID),
+      updateCompaction: (compaction) =>
+        Effect.gen(function* () {
+          if (event.type === SessionEvent.Compaction.Ended.type) {
+            const row = yield* db
+              .select({ seq: SessionMessageTable.seq })
+              .from(SessionMessageTable)
+              .where(
+                and(
+                  eq(SessionMessageTable.session_id, event.data.sessionID),
+                  eq(SessionMessageTable.id, compaction.id),
+                  eq(SessionMessageTable.type, "compaction"),
+                ),
+              )
+              .get()
+              .pipe(Effect.orDie)
+            if (!row) return yield* Effect.die(new Error("Compaction completion row is missing"))
+            yield* validateCompactionMetadata(db, event, row.seq, replaying)
+            if (event.data.candidateID !== undefined) {
+              const identity = yield* SessionCompactionIdentity.find(db, event.data.candidateID)
+              if (
+                !identity ||
+                identity.role !== "candidate" ||
+                identity.session_id !== event.data.sessionID ||
+                identity.candidate_id !== event.data.candidateID
+              )
+                return yield* Effect.die(new Error("Compaction completion has no reserved candidate identity"))
+              if (event.data.summaryID === undefined || event.data.summaryID === event.data.candidateID)
+                return yield* Effect.die(new Error("Compaction completion has no distinct summary identity"))
+              yield* SessionCompactionIdentity.claimSummary(
+                db,
+                event.data.sessionID,
+                event.data.candidateID,
+                event.data.summaryID,
+              )
+            } else if (event.data.summaryID !== undefined) {
+              return yield* Effect.die(new Error("Compaction summary identity requires a candidate"))
+            }
+          }
+          if (event.type === SessionEvent.Compaction.Published.type) {
+            if (
+              event.data.candidateID === event.data.summaryID ||
+              event.data.candidateID !== compaction.id ||
+              compaction.candidateID !== event.data.candidateID ||
+              compaction.summaryID !== event.data.summaryID
+            )
+              return yield* Effect.die(new Error("Compaction publication does not match the completed pair"))
+            yield* SessionCompactionIdentity.pair(db, {
+              sessionID: event.data.sessionID,
+              candidateID: event.data.candidateID,
+              summaryID: event.data.summaryID,
+            })
+            const row = yield* db
+              .select({ seq: SessionMessageTable.seq })
+              .from(SessionMessageTable)
+              .where(
+                and(
+                  eq(SessionMessageTable.session_id, event.data.sessionID),
+                  eq(SessionMessageTable.id, event.data.candidateID),
+                  eq(SessionMessageTable.type, "compaction"),
+                ),
+              )
+              .get()
+              .pipe(Effect.orDie)
+            if (!row) return yield* Effect.die(new Error("Compaction publication row is missing"))
+            const metadata = isRecord(compaction.metadata) ? compaction.metadata : undefined
+            const unproven = metadata?.checkpointEvidence === SessionHistory.UNPROVEN_LEGACY_EVIDENCE
+            // A live publication may never promote an evidence-unproven checkpoint. The exact historical
+            // Published event may still be consumed during replay, but it remains nonauthoritative.
+            if (unproven && !replaying)
+              return yield* Effect.die(new Error("Compaction publication has no usable retained-range evidence"))
+            if (
+              !unproven &&
+              !(yield* SessionHistory.retainedRangeEligible(db, event.data.sessionID, row.seq, metadata))
+            )
+              return yield* Effect.die(new Error("Compaction publication has no usable retained-range evidence"))
+          }
+          yield* assertUpdateAllowed(db, event, compaction.id, compaction.type)
+          yield* writes.updateCompaction(compaction)
+        }),
       appendMessage: (message) => insertMessage(db, event, message),
     }
-    yield* SessionMessageUpdater.update(adapter, event)
+    const evidence = event.type === SessionEvent.Compaction.Ended.type ? endedEvidence(event) : "none"
+    const unproven =
+      event.type === SessionEvent.Compaction.Ended.type &&
+      evidence === "none" &&
+      (event.data.candidateID !== undefined || replaying)
+    const effective =
+      unproven && event.type === SessionEvent.Compaction.Ended.type
+        ? {
+            ...event,
+            metadata: {
+              ...(event.metadata ?? {}),
+              checkpointEvidence: SessionHistory.UNPROVEN_LEGACY_EVIDENCE,
+            },
+          }
+        : event
+    yield* SessionMessageUpdater.update(adapter, effective)
   })
 }
 
@@ -548,6 +768,7 @@ function messageWrites(db: DatabaseService, event: MessageEvent): Writes {
         .pipe(Effect.orDie)
   })
   const updateMessage = Effect.fnUntraced(function* (message: SessionMessage.Info) {
+    yield* assertUpdateAllowed(db, event, message.id, message.type)
     const stored = yield* SessionBlob.externalize(db, message)
     const { id: _, type, ...data } = encodeStored(stored)
     const parts = message.type === "assistant" && "content" in data ? yield* partRows(message.id) : []
@@ -558,7 +779,13 @@ function messageWrites(db: DatabaseService, event: MessageEvent): Writes {
         time_created: DateTime.toEpochMillis(message.time.created),
         data: parts.length > 0 && "content" in data ? { ...data, content: [] } : data,
       })
-      .where(and(eq(SessionMessageTable.id, message.id), eq(SessionMessageTable.session_id, event.data.sessionID)))
+      .where(
+        and(
+          eq(SessionMessageTable.id, message.id),
+          eq(SessionMessageTable.session_id, event.data.sessionID),
+          eq(SessionMessageTable.type, message.type),
+        ),
+      )
       .returning({ seq: SessionMessageTable.seq })
       .get()
       .pipe(Effect.orDie)
@@ -683,27 +910,35 @@ function partRowWrites(db: DatabaseService, event: MessageEvent): Writes {
   // Assistant content is written only by the part methods below, which also record its blob refs. Envelope updates
   // keep whatever content the row already holds: inline for a legacy row that was never split, [] once it was.
   // json_extract rather than `->`, which the system SQLite on macOS 12 (3.37) can't parse.
-  const updateMessage = (message: SessionMessage.Info) => {
-    const {
-      id: _,
-      type: __,
-      ...data
-    } = encodeMessage(message.type === "assistant" ? { ...message, content: [] } : message)
-    return db
-      .update(SessionMessageTable)
-      .set({
-        ...(event.type === SessionEvent.Step.Started.type
-          ? { time_created: DateTime.toEpochMillis(message.time.created) }
-          : {}),
-        data:
-          message.type === "assistant"
-            ? sql`json_set(${JSON.stringify(data)}, '$.content', json(coalesce(json_extract(${SessionMessageTable.data}, '$.content'), '[]')))`
-            : data,
-      })
-      .where(and(eq(SessionMessageTable.id, message.id), eq(SessionMessageTable.session_id, event.data.sessionID)))
-      .run()
-      .pipe(Effect.orDie)
-  }
+  const updateMessage = (message: SessionMessage.Info) =>
+    Effect.gen(function* () {
+      yield* assertUpdateAllowed(db, event, message.id, message.type)
+      const {
+        id: _,
+        type: __,
+        ...data
+      } = encodeMessage(message.type === "assistant" ? { ...message, content: [] } : message)
+      yield* db
+        .update(SessionMessageTable)
+        .set({
+          ...(event.type === SessionEvent.Step.Started.type
+            ? { time_created: DateTime.toEpochMillis(message.time.created) }
+            : {}),
+          data:
+            message.type === "assistant"
+              ? sql`json_set(${JSON.stringify(data)}, '$.content', json(coalesce(json_extract(${SessionMessageTable.data}, '$.content'), '[]')))`
+              : data,
+        })
+        .where(
+          and(
+            eq(SessionMessageTable.id, message.id),
+            eq(SessionMessageTable.session_id, event.data.sessionID),
+            eq(SessionMessageTable.type, message.type),
+          ),
+        )
+        .run()
+        .pipe(Effect.orDie)
+    })
   const reads = assistantReads(db, event, (row) => Effect.sync(() => SessionHistory.decodeMessageRowSync(row)))
   return {
     ...reads,
@@ -812,6 +1047,19 @@ const insertMessage = Effect.fnUntraced(function* (
   event: SessionEvent.DurableEvent,
   message: SessionMessage.Info | SessionStored.User,
 ) {
+  if (
+    event.type === SessionEvent.Compaction.Started.type &&
+    event.data.candidateID !== undefined &&
+    message.type === "compaction" &&
+    message.candidateID === event.data.candidateID &&
+    message.id === event.data.candidateID
+  ) {
+    // Started claims its candidate and inserts its row in the same projection transaction.
+    yield* SessionCompactionIdentity.claimCandidate(db, event.data.sessionID, event.data.candidateID)
+  } else {
+    // A reserved identity may not become an ordinary message or a second compaction row.
+    yield* SessionCompactionIdentity.assertUnreserved(db, message.id)
+  }
   const stored = yield* SessionBlob.externalize(db, message)
   const { id: _, type, ...data } = encodeStored(stored)
   const timeCreated = DateTime.toEpochMillis(message.time.created)
@@ -1123,7 +1371,56 @@ function projectSession(db: DatabaseService, event: SessionEvent.DurableEvent): 
       })
     case SessionEvent.Compaction.Ended.type:
       return Effect.gen(function* () {
+        const replaying = yield* Bus.Replay
+        if (event.data.candidateID === undefined) {
+          if (event.data.summaryID !== undefined)
+            return yield* Effect.die(new Error("Compaction summary identity requires a candidate"))
+          if (!SessionHistory.isUsableCompactionContent({ text: event.data.text, native: event.data.native }))
+            return yield* Effect.die(new Error("Compaction completion has no usable summary content"))
+          const legacy = yield* db
+            .select({ seq: SessionMessageTable.seq })
+            .from(SessionMessageTable)
+            .where(
+              and(
+                eq(SessionMessageTable.session_id, event.data.sessionID),
+                eq(SessionMessageTable.type, "compaction"),
+                sql`json_type(${SessionMessageTable.data}, '$.status') = 'running'`,
+                sql`json_type(${SessionMessageTable.data}, '$.candidateID') is null`,
+                sql`json_type(${SessionMessageTable.data}, '$.summaryID') is null`,
+                sql`json_type(${SessionMessageTable.data}, '$.published') is null`,
+              ),
+            )
+            .orderBy(desc(SessionMessageTable.seq))
+            .limit(1)
+            .get()
+            .pipe(Effect.orDie)
+          yield* validateCompactionMetadata(db, event, legacy?.seq ?? event.durable.seq, replaying)
+        }
+        const evidence = endedEvidence(event)
         yield* run(db, event)
+        // A candidate-bearing Ended is preparation only. A genuine legacy completion is terminal, but an
+        // old event-only replay without retained-range evidence is not allowed to promote its cutoff.
+        if (event.data.candidateID === undefined && (!replaying || evidence !== "none"))
+          yield* InstructionState.advanceEpoch(db, event.data.sessionID, event.durable.seq)
+      })
+    case SessionEvent.Compaction.Published.type:
+      return Effect.gen(function* () {
+        yield* run(db, event)
+        const row = yield* db
+          .select({ data: SessionMessageTable.data })
+          .from(SessionMessageTable)
+          .where(
+            and(
+              eq(SessionMessageTable.session_id, event.data.sessionID),
+              eq(SessionMessageTable.id, event.data.candidateID),
+              eq(SessionMessageTable.type, "compaction"),
+            ),
+          )
+          .get()
+          .pipe(Effect.orDie)
+        const metadata = row && isRecord(row.data) && isRecord(row.data.metadata) ? row.data.metadata : undefined
+        // The historical evidence-unproven pair records consumption without establishing authority.
+        if ((yield* Bus.Replay) && metadata?.checkpointEvidence === SessionHistory.UNPROVEN_LEGACY_EVIDENCE) return
         yield* InstructionState.advanceEpoch(db, event.data.sessionID, event.durable.seq)
       })
     case SessionEvent.RevertEvent.Staged.type:

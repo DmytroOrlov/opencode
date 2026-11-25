@@ -59,6 +59,7 @@ export type ComposerEditorView = {
   }
   agent?: ComposerSelectControl
   variant?: ComposerSelectControl
+  fallbackVariant?: ComposerSelectControl
   speed?: ComposerSelectControl
   submit: {
     available?: Accessor<boolean>

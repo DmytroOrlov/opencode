@@ -1537,6 +1537,10 @@ for (const row of [
     await send.hover()
     await expectBackground(send, "icon-button-contrast")
     await composer.locator('[data-action="composer-model"]').press("Tab")
+    // The fallback model control follows the model in the row's tab order; neither model here offers a
+    // variant choice, so Send is the next stop after it.
+    await expect(composer.locator('[data-action="composer-fallback-model"]')).toBeFocused()
+    await page.keyboard.press("Tab")
     await expect(send).toBeFocused()
     await expectBackground(send, "icon-button-contrast")
     const message = page.locator('[data-slot="user-message-text"]')

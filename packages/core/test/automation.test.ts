@@ -47,6 +47,7 @@ import { Document, Info } from "@opencode/schema/config"
 import { testEffect } from "./lib/effect"
 import { imagePassthrough } from "./lib/image"
 import { registerToolPlugin } from "./lib/tool"
+import { trackSleeps } from "./lib/clock"
 
 const enabledDirectory = "/enabled"
 const disabledDirectory = "/disabled"
@@ -347,6 +348,20 @@ const pending = Database.Service.use(({ db }) =>
     .pipe(Effect.orDie),
 )
 const pendingIDs = pending.pipe(Effect.map((rows) => rows.map((row) => row.id)))
+/**
+ * Polls an effectful condition on real macrotasks only, without adjusting the test clock. Used after an
+ * adjustment to the exact intended deadline: outstanding fiber hops settle against the frozen virtual time, so
+ * a wait registered late cannot be satisfied by advancing past its deadline.
+ */
+const untilReal = <E, R>(label: string, condition: Effect.Effect<boolean, E, R>) =>
+  Effect.gen(function* () {
+    const deadline = performance.now() + 15_000
+    while (performance.now() < deadline) {
+      if (yield* condition) return
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 1)))
+    }
+    return yield* Effect.die(new Error(`${label} never became true within 15s of real time`))
+  })
 /** Moves pending prompts into the transcript, as a running Session would. */
 const deliver = Effect.gen(function* () {
   const { db } = yield* Database.Service
@@ -1200,17 +1215,48 @@ describe("Automation", () => {
   it.effect("run sleeps until the next automation is due", () =>
     Effect.gen(function* () {
       const automations = yield* setup()
-      const fiber = yield* Effect.forkChild(automations.run)
+      const sleeps = yield* trackSleeps
+      const startedAt = yield* Clock.currentTimeMillis
+      const fiber = yield* Effect.forkChild(automations.run.pipe(Effect.provideService(Clock.Clock, sleeps.clock)))
+      // Park the loop in its bounded idle wait before creating anything, so the waits observed below are the
+      // loop's own registered sleeps rather than whatever phase it happens to be in when the clock moves.
+      yield* untilReal(
+        "automation loop idle wait",
+        Effect.sync(() => sleeps.pending() === 1),
+      )
       const automation = yield* automations.create({
         sessionID,
         name: "soon",
         trigger: { type: "at", at: "in 10 seconds" },
         action: prompt("soon"),
       })
+      // Creating opens the doorbell. Wait in real time only until the loop is parked in its wait until due:
+      // one pending sleep whose cumulative count has stopped moving.
+      let total = -1
+      yield* untilReal(
+        "automation loop due wait",
+        Effect.sync(() => {
+          if (sleeps.pending() !== 1) {
+            total = -1
+            return false
+          }
+          if (sleeps.total() === total) return true
+          total = sleeps.total()
+          return false
+        }),
+      )
+      expect(yield* Clock.currentTimeMillis).toBe(startedAt)
       yield* TestClock.adjust("9 seconds")
       expect(yield* pendingIDs).toEqual([])
       yield* TestClock.adjust("1 second")
-      yield* Effect.yieldNow
+      // The prompt is admitted several fiber hops after the wait fires. Let those hops settle in real time
+      // only, at the frozen ten-second deadline: advancing virtual time again here would let a wait
+      // registered late pass at the wrong deadline.
+      yield* untilReal(
+        "automation admission",
+        pendingIDs.pipe(Effect.map((ids) => ids.includes(messageID(automation, 1)))),
+      )
+      expect(yield* Clock.currentTimeMillis).toBe(startedAt + 10_000)
       expect(yield* pendingIDs).toEqual([messageID(automation, 1)])
       yield* Fiber.interrupt(fiber)
     }),
@@ -1319,9 +1365,15 @@ describe("Automation", () => {
   it.effect("picks up an automation created by another process sharing the DB while idle", () =>
     Effect.gen(function* () {
       const primary = yield* setup()
+      const sleeps = yield* trackSleeps
       const { db } = yield* Database.Service
-      const runner = yield* Effect.forkChild(primary.run)
-      yield* Effect.repeat(Effect.yieldNow, { times: 5 })
+      const runner = yield* Effect.forkChild(primary.run.pipe(Effect.provideService(Clock.Clock, sleeps.clock)))
+      // Park the loop in its bounded idle wait before inserting, so the 30-second adjustment below is the
+      // wake that fires it rather than arriving before its sleep is even registered.
+      yield* untilReal(
+        "automation loop idle wait",
+        Effect.sync(() => sleeps.pending() === 1),
+      )
 
       // Insert directly into SQLite, so primary's in-memory doorbell is never opened.
       const now = yield* Clock.currentTimeMillis
@@ -1344,9 +1396,15 @@ describe("Automation", () => {
         .run()
         .pipe(Effect.orDie)
 
-      // Bounded MAX_SLEEP (30s) wakes the idle loop, claims leadership, and runs the row.
+      // Bounded MAX_SLEEP (30s) wakes the idle loop, claims leadership, and runs the row. The run settles the
+      // row only after admitting its prompt, several hops after the wait fires, so observe the row itself in
+      // real time at the frozen thirty-second deadline instead of advancing virtual time any further.
       yield* TestClock.adjust("30 seconds")
-      yield* Effect.repeat(Effect.yieldNow, { times: 5 })
+      yield* untilReal(
+        "external automation settlement",
+        primary.get(externalID).pipe(Effect.map((row) => row.status === "done")),
+      )
+      expect(yield* Clock.currentTimeMillis).toBe(now + 30_000)
       yield* Fiber.interrupt(runner)
       expect(yield* primary.get(externalID)).toMatchObject({ status: "done", runCount: 1, lastOutcome: "fired" })
     }),
@@ -2089,8 +2147,13 @@ describe("Automation", () => {
         expect(automation.status).toBe("active")
 
         yield* gate.close
+        // Signal when the run reaches plugin activation: its 30s timeout is armed by then, so adjusting the
+        // clock afterwards cannot run ahead of the sleep registration and hang the join.
+        const entered = yield* Latch.make()
+        activationGate = entered.open.pipe(Effect.andThen(gate.await))
         yield* TestClock.adjust("1 minute")
         const running = yield* Effect.forkChild(automations.tick, { startImmediately: true })
+        yield* entered.await.pipe(Effect.timeout("5 seconds"), TestClock.withLive)
         yield* TestClock.adjust("30 seconds")
         yield* Fiber.join(running)
         expect(yield* automations.get(automation.id)).toMatchObject({

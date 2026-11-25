@@ -1120,7 +1120,10 @@ for (const [width, direction] of [
     await page.evaluate((direction) => (document.documentElement.dir = direction), direction)
     const suffix = "\nExisting trailing content".repeat(100)
     await input.fill("Before " + suffix)
-    await input.press("ControlOrMeta+Home")
+    // Chromium on macOS does not bind Meta+Home, while Meta+ArrowUp is the platform's document start chord.
+    // The plain-contenteditable control in this runtime established the difference; other platforms use Control+Home.
+    const documentStart = await page.evaluate(() => (/Mac/i.test(navigator.platform) ? "Meta+ArrowUp" : "Control+Home"))
+    await input.press(documentStart)
     await input.press("ArrowRight")
     const text = "Pasted line /tmp/example.ts 123 \u0645\u0631\u062d\u0628\u0627\n".repeat(100) + "End of paste"
     await page.evaluate((text) => navigator.clipboard.writeText(text), text)
@@ -1728,3 +1731,96 @@ test("pastes into the composer from the session view but not into other inputs",
   await expect(page.locator("#elsewhere")).toBeFocused()
   await expect.poll(() => editor.innerText()).toBe("pasted from the timeline")
 })
+
+test("the fallback chip states a configured model, one that repeats the primary, and a saved no-fallback", async ({
+  page,
+}) => {
+  const configPath = "/home/test/.config/opencode/opencode.jsonc"
+
+  const workspace = await mockWorkspace(page, {
+    name: "FallbackChipStates",
+    directory: "C:/OpenCode/FallbackChipStates",
+    sessions: [{ id: "ses_chip_states", agent: "build", model: { id: "alpha", providerID: "opencode" } }],
+    provider: provider(
+      { id: "alpha", name: "Alpha", variants: { high: {}, low: {} } },
+      { id: "beta", name: "Beta", variants: { high: {}, low: {} } },
+    ),
+    configEntries: [{ type: "document", path: configPath, info: { fallback: "opencode/beta#high" } }],
+  })
+
+  // FR-029/FR-030: arriving at, or passing through, the collision state never writes the config field it is naming.
+  const patches: unknown[] = []
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname === "/api/experimental/config") patches.push(response.status())
+  })
+
+  await page.goto(sessionHref(workspace.sessions[0]!.id))
+  const chip = page.locator('[data-action="composer-fallback-model"]')
+  const controls = page.locator('[data-slot="composer-controls"]')
+  await expect(controls).toBeVisible()
+
+  // 1. A configured fallback other than the primary model: the chip names the model.
+  await expect(chip).toHaveText("Beta")
+  await expect(chip).not.toHaveAttribute("aria-description", "Fallback inactive: it would repeat the primary model")
+
+  // FR-001/FR-003 at this boundary: a pair whose models both offer a choice carries exactly four controls, the two
+  // variant controls resolve under distinct accessible names, and the row keeps primary model → its variant → fallback
+  // model → its variant in each direction's own inline axis. Whether anything overlaps or is clipped stays owned by
+  // the component keeper, which measures that geometry (FR-028: one contract, one owner).
+  const primary = page.locator('[data-action="composer-model"]')
+  const primaryVariant = controls.getByRole("button", { name: "Choose model variant", exact: true })
+  const fallbackVariant = controls.getByRole("button", { name: "Choose fallback model variant", exact: true })
+
+  for (const control of [primary, primaryVariant, chip, fallbackVariant]) await expect(control).toHaveCount(1)
+
+  for (const direction of ["ltr", "rtl"]) {
+    await page.evaluate((value) => (document.documentElement.dir = value), direction)
+
+    const boxes = await Promise.all(
+      [primary, primaryVariant, chip, fallbackVariant].map((control) => control.boundingBox()),
+    )
+
+    const [model, variant, pairModel, pairVariant] = boxes
+
+    if (!model || !variant || !pairModel || !pairVariant)
+      throw new Error(`Missing a control in the row at ${direction}`)
+
+    // One row, so all four share a vertical centre, and each control starts at or past the previous one's end in
+    // that direction's own inline axis, which is the reading order the header states.
+    const centres = [model, variant, pairModel, pairVariant].map((box) => box.y + box.height / 2)
+    expect(Math.max(...centres) - Math.min(...centres)).toBeLessThan(2)
+
+    for (const [from, to] of [
+      [model, variant],
+      [variant, pairModel],
+      [pairModel, pairVariant],
+    ]) {
+      const ahead = direction === "ltr" ? to.x - (from.x + from.width) : from.x - (to.x + to.width)
+      expect(ahead, `${direction}: controls out of reading order`).toBeGreaterThanOrEqual(0)
+    }
+  }
+
+  // 2. The config now names the model this composer shows as its primary: the label is short, and the description
+  // carries the reason, so the two-word label is never the only carrier (FR-029).
+  workspace.config.entries[0] = { type: "document", path: configPath, info: { fallback: "opencode/alpha" } }
+  await workspace.push([{ id: "evt_chip_same_model", created: 1, type: "config.updated", data: {} }])
+  await expect(chip).toHaveText("Same model")
+  await expect(chip).toHaveAttribute("aria-description", "Fallback inactive: it would repeat the primary model")
+  // The primary chip keeps naming its own model, and the picker is still closed: the state was read, not acted on.
+  await expect(page.locator('[data-action="composer-model"]')).toContainText("Alpha")
+  await expect(page.getByRole("dialog", { name: "Select model" })).toHaveCount(0)
+
+  // 3. A saved no-fallback is a DIFFERENT state from the collision above: it reads "None" and keeps no inactive
+  // description, which is what keeps `off` and `inactive` from being interchangeable (SC-014).
+  workspace.config.entries[0] = { type: "document", path: configPath, info: { fallback: null } }
+  await workspace.push([{ id: "evt_chip_none", created: 1, type: "config.updated", data: {} }])
+  await expect(chip).toHaveText("None")
+  await expect(chip).not.toHaveAttribute("aria-description", "Fallback inactive: it would repeat the primary model")
+
+  // Nothing in that sequence wrote the config it was only displaying (FR-029 read with FR-030).
+  expect(patches).toEqual([])
+})
+
+// FR-029/FR-030 with FR-028 and FR-021: a fallback that differs from the primary only by variant is the SAME MODEL, so
+// the composer reads it inactive - and it keeps displaying that slot's recorded variant without ever writing it back.
+// Only the other slot changing makes it active again, and that needs no click in this picker (T021).

@@ -18,6 +18,7 @@ import {
   UserMessage,
 } from "@opencode/ai/effect"
 import type { StreamOptions } from "@opencode/ai/route"
+import { RequestExecutor } from "@opencode/ai/route"
 import type {
   SessionCompaction,
   SessionContext,
@@ -30,7 +31,7 @@ import type {
 import type { Agent } from "@opencode/schema/agent"
 import type { Model } from "@opencode/schema/model"
 import type { Content } from "@opencode/schema/tool"
-import { Cause, Context, Effect, Layer, Result, Stream } from "effect"
+import { Cause, Context, Effect, Layer, Option, Result, Scope, Stream } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { App } from "../app.js"
@@ -366,7 +367,16 @@ export const layer = Layer.effect(
       const request = {
         ...base,
         model: route === base.model.route ? base.model : LanguageModel.update(base.model, { route }),
-        http: { ...base.http, headers: Object.keys(modelHook.headers).length === 0 ? undefined : modelHook.headers },
+        http: {
+          ...base.http,
+          headers: Object.keys(modelHook.headers).length === 0 ? undefined : modelHook.headers,
+          ...((kind === "primary" || kind === "compaction") && model.splashAdaptiveSseTimeout === true
+            ? {
+                splashAdaptiveSseTimeout: true,
+                splashAdaptiveEndpoint: typeof route.endpoint.baseURL === "string" ? route.endpoint.baseURL : undefined,
+              }
+            : {}),
+        },
       }
       const hasHttpHooks =
         (yield* hooks.has("session", "http.request", model.ref.providerID)) ||
@@ -389,15 +399,38 @@ export const layer = Layer.effect(
                       )
                     : HttpClientRequest.fromWeb(before.request)
               const res = yield* handler(sent)
+              const body = [204, 205, 304].includes(res.status)
+                ? null
+                : yield* Stream.toReadableStreamEffect(
+                    res.stream,
+                    res.headers["content-type"]?.includes("text/event-stream") === true
+                      ? { strategy: { highWaterMark: 0 } }
+                      : undefined,
+                  )
+              const response = new Response(body, { status: res.status, headers: res.headers })
+              const executionScope = Option.getOrUndefined(yield* Effect.serviceOption(Scope.Scope))
+              if (body !== null && executionScope !== undefined) {
+                yield* Scope.addFinalizer(
+                  executionScope,
+                  Effect.promise(async () => {
+                    try {
+                      await body.cancel()
+                    } catch {
+                      // The response hook or its consumer already released the bridge.
+                    }
+                  }),
+                )
+              }
               const after = yield* hooks.trigger("session", "http.response", {
                 ...scope,
                 request: before.request,
-                response: new Response(
-                  [204, 205, 304].includes(res.status) ? null : yield* Stream.toReadableStreamEffect(res.stream),
-                  { status: res.status, headers: res.headers },
-                ),
+                response,
               })
-              return HttpClientResponse.fromWeb(sent, after.response)
+              const reconstructed = HttpClientResponse.fromWeb(sent, after.response)
+              // Keep provenance only when the hook preserved this bridge's body (or returned it unchanged), so an
+              // unrelated replacement body cannot inherit an adaptive origin from the discarded response.
+              const attributable = after.response === response || (body !== null && after.response.body === body)
+              return attributable ? RequestExecutor.preserveResponseProvenance(res, reconstructed) : reconstructed
             })
         : undefined
       // HTTP hooks wrap every HTTP request, including the WebSocket fallback path. The route decides
