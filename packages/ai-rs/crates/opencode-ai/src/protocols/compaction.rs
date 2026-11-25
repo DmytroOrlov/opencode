@@ -690,6 +690,7 @@ async fn execute_trigger_compaction(
             fallback,
             driver,
             request: Some(request.clone()),
+            dispatch: executor.dispatch().cloned(),
         };
 
         let mut execution = ws_source.execute(ws_options, exchange).await?;

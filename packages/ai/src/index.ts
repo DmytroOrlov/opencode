@@ -13,6 +13,7 @@ import type { AwaitOptions, JobOptions, Status } from "./generation.js"
 import { Image, type ImageModel, type ImageRequest, type ImageRequestInput } from "./image.js"
 import { MediaIO } from "./media-io.js"
 import { PromiseAIError, type PromiseAIErrorReason } from "./promise-error.js"
+import { TestLayer, type TestClientOptions } from "./promise-layer.js"
 import { Media } from "./promise-media.js"
 import type { PromiseMessageInput } from "./promise-schema.js"
 import { WebSocket } from "./promise-websocket.js"
@@ -25,6 +26,7 @@ import {
   type TriggerCompactOptions,
 } from "./route/client.js"
 import { RequestExecutor } from "./route/executor.js"
+import { CurrentSseRequest } from "./route/transport/http.js"
 import { WebSocketPool } from "./route/transport/websocket-pool.js"
 import {
   AIError,
@@ -204,6 +206,8 @@ const abortable = <A, E, R>(effect: Effect.Effect<A, E, R>, signal: AbortSignal 
       )
 
 const make = (options: ClientOptions = {}) => {
+  if ("layer" in options)
+    throw new TypeError("AI.make no longer accepts layer. Use makeWithLayer from @opencode/ai/testing.")
   // Made on first use, so importing the default client makes no runtime.
   let made: ManagedRuntime.ManagedRuntime<Services, never> | undefined
   let disposed = false
@@ -224,26 +228,46 @@ const make = (options: ClientOptions = {}) => {
     disposed
       ? Promise.reject(disposedError())
       : runtime().runPromise(
-          abortable(scoped(effect, options?.middleware), options?.signal).pipe(
-            Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()),
-          ),
+          abortable(
+            scoped(effect, options?.middleware).pipe(
+              Effect.provideService(CurrentSseRequest, { signal: options?.signal }),
+            ),
+            options?.signal,
+          ).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv())),
         )
 
-  const iterate = <A, E>(stream: Stream.Stream<A, E, Services>, options?: RunOptions): AsyncIterable<A> =>
-    Stream.toAsyncIterable(
-      Stream.unwrap(
-        Effect.suspend(() => (disposed ? Effect.fail(disposedError()) : runtime().contextEffect)).pipe(
-          Effect.map((context): Stream.Stream<A, unknown> => {
-            const signal = options?.signal
-            const events = scoped(stream, options?.middleware)
-            const provided = Context.add(context, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv())
-            if (signal === undefined) return events.pipe(Stream.provideContext(provided))
-            if (signal.aborted) return Stream.fail(signal.reason)
-            return events.pipe(Stream.interruptWhen(abortEffect(signal)), Stream.provideContext(provided))
-          }),
+  const iterate = <A, E>(stream: Stream.Stream<A, E, Services>, options?: RunOptions): AsyncIterable<A> => ({
+    [Symbol.asyncIterator]() {
+      let returned = false
+      const iterator = Stream.toAsyncIterable(
+        Stream.unwrap(
+          Effect.suspend(() => (disposed ? Effect.fail(disposedError()) : runtime().contextEffect)).pipe(
+            Effect.map((context): Stream.Stream<A, unknown> => {
+              const signal = options?.signal
+              const events = scoped(stream, options?.middleware).pipe(
+                Stream.provideService(CurrentSseRequest, {
+                  signal,
+                  consumerReturned: () => returned,
+                }),
+              )
+              const provided = Context.add(context, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv())
+              if (signal === undefined) return events.pipe(Stream.provideContext(provided))
+              if (signal.aborted) return Stream.fail(signal.reason)
+              return events.pipe(Stream.interruptWhen(abortEffect(signal)), Stream.provideContext(provided))
+            }),
+          ),
         ),
-      ),
-    )
+      )[Symbol.asyncIterator]()
+      return {
+        next: () => iterator.next(),
+        return: () => {
+          returned = true
+          return iterator.return!()
+        },
+        throw: (error?: unknown) => iterator.throw!(error),
+      }
+    },
+  })
 
   // `run` and `iterate` apply `middleware` around the whole call, so the LLM call gets none of its own.
   const generate = <
@@ -494,7 +518,8 @@ export type Client = ReturnType<typeof make>
 /** Builds a client with its own `fetch`, `middleware`, or `webSocket`. Close it with `dispose()` or `await using` when `webSocket: true`. */
 export const AI = { make }
 
-const clientLayer = (options: ClientOptions) => {
+const clientLayer = (options: ClientOptions | TestClientOptions) => {
+  if (TestLayer in options) return options[TestLayer]
   const http = options.fetch === undefined ? layerFetch : layerWith(RequestExecutor.fetchHttpWith(options.fetch))
   const base =
     options.webSocket === undefined

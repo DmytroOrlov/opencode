@@ -1,0 +1,303 @@
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { createHash, randomUUID } from "node:crypto"
+import { once } from "node:events"
+import { mkdir, readFile, writeFile, mkdtemp } from "node:fs/promises"
+import { createServer } from "node:http"
+import { createRequire } from "node:module"
+import { join, resolve } from "node:path"
+import { tmpdir } from "node:os"
+import { setTimeout as delay } from "node:timers/promises"
+
+const root = resolve(import.meta.dirname, "../../../..")
+const { chromium } = createRequire(join(root, "services/site/package.json"))("playwright-core")
+const assets = join(root, "packages/desktop/target/web")
+// Only a disposable recipe environment may start the source server.
+export async function observe(complete) {
+  assert(process.env.FORKSYNC_NATIVE_PROCESS_OWNER, "Run through script/n.py")
+  const workspace = await mkdtemp(join(tmpdir(), "web-"))
+  const project = join(workspace, "project")
+  const directory = join(workspace, "config", "opencode")
+  await mkdir(directory, { recursive: true })
+  await mkdir(project)
+  const config = join(directory, "opencode.json")
+  const inference = []
+  const active = Promise.withResolvers()
+  function stream(res, model) {
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    const chunk = (delta, extra = {}, finish_reason = null) =>
+      res.write(
+        "data: " +
+          JSON.stringify({
+            id: "local",
+            object: "chat.completion.chunk",
+            created: 1,
+            model,
+            choices: [{ index: 0, delta, finish_reason }],
+            ...extra,
+          }) +
+          "\n\n",
+      )
+    return {
+      chunk,
+      finish: (extra = {}) => {
+        chunk({}, { usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 }, ...extra }, "stop")
+        res.end("data: [DONE]\n\n")
+      },
+    }
+  }
+  const provider = createServer(async (req, res) => {
+    assert.equal(req.method, "POST")
+    assert.equal(req.url, "/v1/chat/completions")
+    let body = ""
+    for await (const part of req) body += part
+    const request = JSON.parse(body)
+    assert.equal(request.stream, true)
+    assert(Object.hasOwn(models, request.model))
+    if (!request.tools) {
+      // Background calls such as title generation must never count as a foreground fallback.
+      const title = stream(res, request.model)
+      title.chunk({ role: "assistant", content: "Local title" })
+      title.finish()
+      return
+    }
+    inference.push(request.model)
+    if (request.model === "beta") return res.writeHead(400).end("scripted refusal")
+    assert.equal(request.model, "gamma")
+    assert.deepEqual(inference, ["beta", "gamma"])
+    active.resolve(stream(res, request.model))
+  })
+  provider.listen(0, "127.0.0.1")
+  await once(provider, "listening")
+  const models = Object.fromEntries(
+    ["Alpha", "Beta", "Gamma"].map((name) => [
+      name.toLowerCase(),
+      {
+        name,
+        limit: { context: 64000, output: 4096 },
+        capabilities: { tools: true, input: ["text"], output: ["text"] },
+        variants: [{ id: "fast" }, { id: "slow" }],
+      },
+    ]),
+  )
+  await writeFile(
+    config,
+    JSON.stringify(
+      {
+        model: "local/alpha",
+        agents: { title: { model: "local/alpha" } },
+        fallback: null,
+        update: "disable",
+        share: "disabled",
+        snapshots: false,
+        providers: {
+          local: {
+            name: "Fixture",
+            package: "@opencode/ai/providers/openai-compatible",
+            settings: {
+              baseURL: "http://127.0.0.1:" + provider.address().port + "/v1",
+              apiKey: "fixture",
+            },
+            models,
+          },
+        },
+      },
+      null,
+      2,
+    ),
+  )
+  const password = randomUUID()
+  const cli = spawn(
+    "bun",
+    [join(import.meta.dirname, "source-cli.ts"), "serve", "--hostname", "127.0.0.1", "--port", "0"],
+    {
+      cwd: project,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        HOME: workspace,
+        OPENCODE_TEST_HOME: workspace,
+        OPENCODE_PASSWORD: password,
+        OPENCODE_DISABLE_FILEWATCHER: "true",
+        OPENCODE_DISABLE_MODELS_FETCH: "true",
+        OPENCODE_DISABLE_AUTOUPDATE: "true",
+        OPENCODE_WEB_DIR: assets,
+        XDG_CONFIG_HOME: join(workspace, "config"),
+        XDG_DATA_HOME: join(workspace, "data"),
+        XDG_CACHE_HOME: join(workspace, "cache"),
+        XDG_STATE_HOME: join(workspace, "state"),
+      },
+    },
+  )
+  const exited = once(cli, "exit")
+  let output = ""
+  for (const stream of [cli.stdout, cli.stderr])
+    stream.on("data", (b) => {
+      output += b.toString()
+    })
+  let browser
+  try {
+    let origin
+    for (let i = 0; i < 200 && cli.exitCode === null; i++) {
+      origin = output.match(/server listening on (http:\/\/127\.0\.0\.1:\d+)/)?.[1]
+      if (origin) break
+      await delay(100)
+    }
+    if (!origin) throw new Error("CLI failed: " + output.replaceAll(password, "[redacted]").slice(-1200))
+    const auth = "Basic " + Buffer.from("opencode:" + password).toString("base64")
+    const get = async (path) => {
+      const response = await fetch(origin + path, {
+        headers: { authorization: auth },
+        redirect: "error",
+        signal: AbortSignal.timeout(20000),
+      })
+      assert.equal(response.status, 200, path)
+      return response
+    }
+    browser = await chromium.launch({ headless: true })
+    const query = new URLSearchParams({
+      server: origin,
+      password,
+      directory: project,
+      language: "en",
+      "sidebar-closed": "1",
+    })
+    const digest = (data) => createHash("sha256").update(data).digest("hex")
+    for (const file of ["index.html", "boot.js", "app.js"]) {
+      const response = await get(file === "index.html" ? "/" : "/" + file)
+      assert.equal(
+        digest(new Uint8Array(await response.arrayBuffer())),
+        digest(await readFile(join(assets, file))),
+        file,
+      )
+    }
+    const expected = await readFile(join(assets, "app_bg.wasm"))
+    const hash = digest(expected)
+    const open = async (touch) => {
+      const context = await browser.newContext({
+        serviceWorkers: "block",
+        httpCredentials: { username: "opencode", password, origin },
+        ...(touch
+          ? { isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } }
+          : { deviceScaleFactor: 2, viewport: { width: 1250, height: 850 } }),
+      })
+      // Interception disables the HTTP cache. Read back the exact observed asset separately.
+      await context.route("**/*", (route) =>
+        new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+      )
+      const page = await context.newPage()
+      page.setDefaultTimeout(18000)
+      const transferred = page.waitForResponse((r) => new URL(r.url()).pathname === "/app_bg.wasm")
+      await page.goto(origin + "/?" + query, { waitUntil: "domcontentloaded" })
+      const wasm = await transferred
+      assert.equal(wasm.status(), 200)
+      const url = new URL(wasm.url())
+      assert.equal(url.origin, origin)
+      const button = (name) => page.getByRole("button", { name, exact: true })
+      await button("Choose model: Alpha").waitFor()
+      const size = await page.evaluate(
+        (url) => performance.getEntriesByName(url).map((e) => [e.decodedBodySize, e.transferSize]),
+        wasm.url(),
+      )
+      console.log("wasm", size, hash)
+      assert(size.some(([decoded, bytes]) => decoded === expected.byteLength && bytes > 0))
+      assert.equal(digest(new Uint8Array(await (await get(url.pathname + url.search)).arrayBuffer())), hash)
+      // Rune's mirrored accessibility nodes describe the layout. Send real input to the canvas.
+      async function press(locator) {
+        await locator.waitFor()
+        await locator.evaluate(
+          (el) =>
+            new Promise((resolve) => {
+              let prev,
+                stable = 0
+              const poll = () => {
+                const r = JSON.stringify(el.getBoundingClientRect())
+                stable = r === prev ? stable + 1 : 0
+                prev = r
+                if (stable >= 5) resolve()
+                else requestAnimationFrame(poll)
+              }
+              poll()
+            }),
+        )
+        const box = await locator.boundingBox()
+        assert(box && box.width > 0 && box.height > 0)
+        const x = box.x + box.width / 2,
+          y = box.y + box.height / 2
+        if (touch) await page.touchscreen.tap(x, y)
+        else await page.mouse.click(x, y)
+      }
+      async function fallback(from, to) {
+        await press(button("Choose fallback model: " + from))
+        const dialog = page.getByRole("dialog")
+        const option = dialog.getByRole("option", { name: to, exact: true })
+        await option.waitFor()
+        const written = page.waitForResponse(
+          (r) => r.request().method() === "PATCH" && new URL(r.url()).pathname === "/api/experimental/config",
+        )
+        if (touch) await press(option)
+        else {
+          await page.keyboard.type(to.toLowerCase())
+          await dialog.getByRole("option", { name: "Alpha", exact: true }).waitFor({ state: "hidden" })
+          await page.keyboard.press("Enter")
+        }
+        const response = await written
+        assert.equal(response.status(), 204)
+        const value = { providerID: "local", model: to.toLowerCase() }
+        assert.deepEqual(response.request().postDataJSON(), { fallback: value })
+        await button("Choose fallback model: " + to).waitFor()
+        await dialog.waitFor({ state: "hidden" })
+        const entries = await (await get("/api/config")).json()
+        assert.deepEqual(
+          entries.findLast((e) => e.type === "document" && Object.hasOwn(e.info, "fallback"))?.info.fallback,
+          value,
+        )
+        assert.deepEqual(JSON.parse(await readFile(config)).fallback, value)
+      }
+      return { page, button, press, fallback }
+    }
+    const { page, button, press, fallback } = await open(false)
+    await fallback("None", "Gamma")
+    await press(button("Choose model: Alpha"))
+    const menu = page.getByRole("menu")
+    await press(menu.getByRole("option", { name: "Beta", exact: true }))
+    await button("Choose model: Beta").waitFor()
+    await page.keyboard.press("Escape")
+    await press(page.getByRole("form").getByRole("combobox"))
+    await page.keyboard.type("local measurement")
+    await page.keyboard.press("Enter")
+    const run = await Promise.race([
+      active.promise,
+      delay(12000, null, { ref: false }).then(() => {
+        throw Error("No fallback")
+      }),
+    ])
+    assert.deepEqual(inference, ["beta", "gamma"])
+    await complete(page, run)
+    await page.getByRole("button", { name: "Copy response (1)" }).waitFor()
+
+    await page.context().close()
+    const mobile = await open(true)
+    await mobile.fallback("Gamma", "Beta")
+    await mobile.press(mobile.button("Choose model: Alpha"))
+    await mobile.press(mobile.page.getByRole("option", { name: "Gamma", exact: true }).last())
+    await mobile.button("Choose model: Gamma").waitFor()
+    await mobile.button("Choose fallback model: Beta").waitFor()
+    assert.deepEqual(inference, ["beta", "gamma"])
+  } finally {
+    await browser?.close()
+    cli.kill("SIGTERM")
+    provider.closeAllConnections()
+    provider.close()
+    const [code, signal] = await exited
+    assert(code === 143 || signal === "SIGTERM")
+  }
+  console.log("served Web keyboard=Gamma mouse=Beta refused=Beta completed=Gamma touch=Gamma/Beta persisted")
+}
+
+if (import.meta.main)
+  await observe(async (page, run) => {
+    run.chunk({ role: "assistant", content: "Local response" })
+    run.finish()
+    await page.getByText("Local response", { exact: true }).waitFor()
+  })

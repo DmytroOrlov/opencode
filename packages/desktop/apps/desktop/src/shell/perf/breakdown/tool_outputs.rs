@@ -533,8 +533,14 @@ fn compaction_heap_bytes(c: &Compaction) -> usize {
     c.id.capacity()
         .saturating_add(c.summary.capacity())
         .saturating_add(
-            c.error
-                .as_ref()
-                .map_or(0, |(k, m)| k.capacity().saturating_add(m.capacity())),
+            c.error.as_deref().map_or(0, |pair| {
+                std::mem::size_of_val(pair) + pair.0.capacity() + pair.1.capacity()
+            }),
+        )
+        .saturating_add(
+            match &c.checkpoint {
+                opencode_kit::model::Checkpoint::Pending(id) | opencode_kit::model::Checkpoint::Published(id) => id.len(),
+                _ => 0,
+            },
         )
 }
