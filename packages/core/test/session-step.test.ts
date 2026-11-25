@@ -113,7 +113,7 @@ for (const fixture of [
           agent: Agent.defaultID,
           model,
           prepared: {
-            retry: () => Effect.void,
+            retry: () => Effect.succeed({ retry: false as const }),
             request: ai.request({ model: model.model, prompt: "Run one tool", toolChoice: fixture.toolChoice }),
             options: {},
             executeTool: () =>
@@ -219,7 +219,7 @@ it.effect("records the cost the endpoint reports instead of the catalog price", 
       agent: Agent.defaultID,
       model,
       prepared: {
-        retry: () => Effect.void,
+        retry: () => Effect.succeed({ retry: false as const }),
         request: ai.request({ model: model.model, prompt: "Hello" }),
         options: {},
         executeTool: () => Effect.die("no tools"),
@@ -305,7 +305,7 @@ const stopTwoTools = (how: {
         agent: Agent.defaultID,
         model,
         prepared: {
-          retry: () => Effect.void,
+          retry: () => Effect.succeed({ retry: false as const }),
           request: ai.request({ model: model.model, prompt: "Run two tools" }),
           options: {},
           executeTool: (input) =>

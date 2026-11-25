@@ -104,6 +104,21 @@ export const SessionMessageTable = sqliteTable(
   ],
 )
 
+/**
+ * Durable compaction identity reservations. This is deliberately not a foreign key of the session or message
+ * tables: deleting a session, message, revert or fork must never release an identity for reuse.
+ */
+export const SessionCompactionIdentityTable = sqliteTable(
+  "session_compaction_identity",
+  {
+    id: text().$type<SessionMessage.ID>().primaryKey(),
+    session_id: text().$type<SessionSchema.ID>().notNull(),
+    candidate_id: text().$type<SessionMessage.ID>().notNull(),
+    role: text().$type<"candidate" | "summary">().notNull(),
+  },
+  (table) => [index("session_compaction_identity_owner_idx").on(table.session_id, table.candidate_id)],
+)
+
 export const SessionPartTable = sqliteTable(
   "session_part",
   {

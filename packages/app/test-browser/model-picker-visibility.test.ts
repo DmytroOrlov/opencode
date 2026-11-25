@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { createRequire } from "node:module"
-import { createSignal, onMount, type JSX } from "solid-js"
+import { createContext, createSignal, onCleanup, onMount, useContext, type JSX } from "solid-js"
 import { createComponent, render } from "solid-js/web"
 import type { ModelSelection } from "@/providers/models/selection"
 
@@ -33,7 +33,7 @@ Bun.plugin({
 
 const { MemoryRouter, Route } = await import("@solidjs/router")
 
-const { DialogProvider, useDialog } = await import("@opencode/ui/context/dialog")
+const { DialogProvider, useDialog, useDialogLayer } = await import("@opencode/ui/context/dialog")
 
 const { ThemeProvider } = await import("@opencode/ui/theme/context")
 
@@ -415,3 +415,84 @@ describe("ProviderModelSections direct provider visibility menu", () => {
     expect(container.textContent).toContain("Custom action")
   })
 })
+
+for (const method of ["show", "push"] as const) {
+  for (const held of [true, false]) {
+    test(`dialog ${method} uses the session owner with Home exit ${held ? "held" : "complete"}`, async () => {
+      const scope = createContext("home")
+      const disposed = Promise.withResolvers<void>()
+      const seen: string[] = []
+      let count = 0
+      let home!: ReturnType<typeof useDialog>
+      let session!: ReturnType<typeof useDialog>
+      const root = document.createElement("div")
+      document.body.append(root)
+
+      const cleanup = render(
+        () =>
+          createComponent(DialogProvider, {
+            get children() {
+              home = useDialog()
+
+              return createComponent(scope.Provider, {
+                value: "session",
+                get children() {
+                  session = useDialog()
+
+                  return null
+                },
+              })
+            },
+          }),
+        root,
+      )
+
+      cleanups.push(cleanup)
+
+      const record = () => {
+        seen.push(useContext(scope))
+
+        return null
+      }
+
+      await home.show(() => {
+        useDialogLayer()?.setExitDuration(held ? 60_000 : 0)
+        onCleanup(() => {
+          count++
+          disposed.resolve()
+        })
+
+        return record()
+      }, undefined, "palette")
+      const closed = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+
+      const nested = (index: number) => () => {
+        useDialogLayer()?.setExitDuration(held ? 60_000 : 0)
+        onCleanup(closed[index].resolve)
+
+        return record()
+      }
+
+      await session.push(nested(0), undefined, "nested")
+      session.close("nested")
+      await session.push(nested(1), undefined, "replacement")
+      expect(seen).toEqual(["home", "home", "home"])
+      session.close("replacement")
+      home.close("palette")
+
+      if (!held) await Promise.all([disposed.promise, ...closed.map((item) => item.promise)])
+      expect(count).toBe(held ? 0 : 1)
+      expect(session.active).toBeUndefined()
+
+      const abort = new AbortController()
+      abort.abort()
+      await session[method](record, undefined, "palette", abort.signal)
+      expect(seen).toHaveLength(3)
+      await session[method](record, undefined, "palette")
+      expect(seen).toEqual(["home", "home", "home", "session"])
+      cleanup()
+      cleanups.pop()
+      expect(count).toBe(1)
+    })
+  }
+}

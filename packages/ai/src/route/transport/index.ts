@@ -2,6 +2,7 @@ import type { Effect, Scope, Stream } from "effect"
 import { Endpoint } from "../endpoint.js"
 import { Auth } from "../auth.js"
 import type { HttpMiddleware, Interface as RequestExecutorInterface } from "../executor.js"
+import type { GenerationDispatch } from "../generation.js"
 import type { WebSocketChannelExecutor } from "./websocket-channel.js"
 import type { AIError, HttpContext, LLMRequest } from "../../schema/index.js"
 
@@ -20,6 +21,7 @@ export interface TransportExecution<Frame> {
 
 export interface TransportExecuteOptions {
   readonly webSocket?: WebSocketChannelExecutor
+  readonly dispatch?: GenerationDispatch
 }
 
 export interface Transport<Body, Prepared, Frame> {

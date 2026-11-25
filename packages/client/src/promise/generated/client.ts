@@ -2308,9 +2308,14 @@ export function make(options: ClientOptions) {
             {
               method: "PATCH",
               path: `/api/experimental/config`,
-              body: { shell: input?.["shell"], agents: input?.["agents"], experimental: input?.["experimental"] },
+              body: {
+                shell: input?.["shell"],
+                agents: input?.["agents"],
+                experimental: input?.["experimental"],
+                fallback: input?.["fallback"],
+              },
               successStatus: 204,
-              declaredStatuses: [400, 401, 404],
+              declaredStatuses: [400, 401, 404, 500],
               empty: true,
             },
             requestOptions,

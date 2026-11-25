@@ -9,7 +9,7 @@ import {
   type ToolCall,
 } from "@opencode/ai/effect"
 import type { Agent } from "@opencode/schema/agent"
-import { Cause, Clock, Data, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect"
+import { Cause, Clock, Data, Deferred, Effect, Exit, Fiber, Option, Stream, Tracer } from "effect"
 import { SessionError } from "@opencode/schema/session-error"
 import { Bus } from "../../bus.js"
 import { Permission } from "../../permission.js"
@@ -40,6 +40,17 @@ export type Outcome = Data.TaggedEnum<{
   TrimMedia: {}
   RequireSignature: {}
   OutputLimit: { readonly needsContinuation: boolean }
+  /**
+   * An ordinary retry was declined or exhausted, yet the failed attempt settled durably and left no call
+   * with an unknown external effect, so a DIFFERENT provider/model identity may serve the next generation
+   * without a retry event or backoff. `cause` is the original failing error, so a runner that finds no
+   * eligible identity reproduces this exact terminal failure instead of inventing a new one.
+   */
+  DistinctOnly: {
+    readonly cause: AIError
+  }
+  /** The prepared generation was no longer the newest accepted intent when the provider was about to run. */
+  Superseded: {}
 }>
 export const Outcome = Data.taggedEnum<Outcome>()
 
@@ -72,11 +83,24 @@ interface Input {
   readonly recoverMedia?: (failure: AIError, request: LLMRequest) => Effect.Effect<boolean>
   /** Records that the route rejects empty thinking signatures, so the retry drops unsigned thinking. */
   readonly recoverSignature: Effect.Effect<boolean>
+  /** Called synchronously once the accepted dispatch seam claims the physical attempt. */
+  readonly onDispatch?: () => void
+  /**
+   * Asked one last time at the provider-consumption boundary. A prepared generation whose fallback
+   */
+  readonly fresh?: Effect.Effect<boolean>
+}
+
 }
 
 const TOOLS_INTERRUPTED = { type: "aborted", message: "Tool execution interrupted" } as const
 const STEP_INTERRUPTED = { type: "aborted", message: "Step interrupted" } as const
 const RESULT_MISSING = { type: "tool.result-missing", message: "Provider did not return a tool result" } as const
+const RESULT_UNRECORDED = {
+  type: "tool.result-missing",
+  message: "Tool result could not be durably recorded",
+} as const
+
 
 /** Captures Location-scoped dependencies without introducing another service or execution loop. */
 export const make = Effect.gen(function* () {
@@ -85,21 +109,27 @@ export const make = Effect.gen(function* () {
   const snapshots = yield* Snapshot.Service
   const toolOutput = yield* ToolOutput.Service
 
-  const attempt = Effect.fn("SessionStep.attempt")(function* (input: Input) {
-    // The start snapshot only has to exist before local tools run, which cannot happen before Step.Started,
-    // so it is captured while the provider request is in flight instead of delaying it.
-    const pendingStartSnapshot = yield* snapshots.capture().pipe(Effect.forkScoped)
-    const started = yield* Clock.currentTimeMillis
-    let firstOutputAt: number | undefined
-    const modelAttributes = {
-      "gen_ai.provider.name": input.model.ref.providerID,
-      "gen_ai.request.model": input.model.ref.id,
+  // has accepted the prepared generation, so a superseded generation owns none of them.
+  const attempt = Effect.fnUntraced(function* (input: Input) {
     }
-    yield* Effect.annotateCurrentSpan({
-      ...modelAttributes,
-      "gen_ai.agent.name": input.agent,
-      ...(input.retryAttempt === undefined ? {} : { "opencode.retry.attempt": input.retryAttempt }),
     })
+    let retired = false
+    const physical = Effect.fnUntraced(function* () {
+      const modelAttributes = {
+        "gen_ai.provider.name": input.model.ref.providerID,
+        "gen_ai.request.model": input.model.ref.id,
+      }
+      let attemptSpan: Tracer.Span | undefined
+      let attemptClaimed = false
+      yield* Effect.addFinalizer(() =>
+        Effect.gen(function* () {
+          retired = true
+          attemptSpan?.end(yield* Clock.currentTimeNanos, Exit.void)
+      // The start snapshot only has to exist before local tools run, which cannot happen before Step.Started,
+      // so it is captured while the provider request is in flight instead of delaying it.
+      const pendingStartSnapshot = yield* snapshots.capture().pipe(Effect.forkScoped)
+      const started = yield* Clock.currentTimeMillis
+      let firstOutputAt: number | undefined
     const metadataKey = input.model.model.api.metadataKey ?? input.model.model.provider
     const publisher = createStreamEventPublisher(bus, {
       sessionID: input.sessionID,
@@ -144,11 +174,49 @@ export const make = Effect.gen(function* () {
       })
     }
 
+    // Attempt-owned work starts only after the actual selected sender accepts this generation. Setup above is
+    // harmless; an accepted newer intent during lazy compile/auth therefore discards this one before it owns a
+    // span, sequence, request or event.
+    const claimAttempt = Effect.fnUntraced(function* () {
+      attemptSpan = yield* Effect.makeSpan("SessionStep.attempt", {
+        attributes: {
+          ...modelAttributes,
+          "gen_ai.agent.name": input.agent,
+          ...(input.retryAttempt === undefined ? {} : { "opencode.retry.attempt": input.retryAttempt }),
+        },
+      })
+    const annotateAttempt = (attributes: Record<string, unknown>) => {
+      for (const [key, value] of Object.entries(attributes)) attemptSpan?.attribute(key, value)
+    }
+    // One claim per logical generation. The first accepted selected send mints the attempt; later permitted
+    // replacement sends (for example a definitive WS rejection falling back to HTTP) only revalidate freshness.
+    const dispatch: GenerationDispatch = {
+      accept: Effect.suspend(() =>
+        Effect.gen(function* () {
+          if (retired) return false
+          if (!attemptClaimed) {
+            if (input.fresh !== undefined && !(yield* input.fresh)) {
+              retired = true
+              return false
+            }
+            attemptClaimed = true
+            yield* claimAttempt()
+            input.onDispatch?.()
+            return true
+          }
+          if (input.fresh !== undefined && !(yield* input.fresh)) {
+            retired = true
+            return false
+          }
+          return true
+        }),
+      ),
+    }
+
     // Provider and tool fibers retain per-source order without a shared writer queue.
     // A local execution starts only after its Tool.Called publication completes.
     // Read to the end, not just the finish event, so the next request can reuse this response.
     // The span covers only the provider stream, so model time separates from tools, which run in this consumer.
-    const providerStream = llm.stream(input.prepared.request, input.prepared.options).pipe(
       Stream.withSpan("LLM.stream", { attributes: modelAttributes }),
       Stream.runForEach((event) =>
         Effect.gen(function* () {
@@ -188,6 +256,9 @@ export const make = Effect.gen(function* () {
         const streamDefect =
           Exit.isFailure(stream) && Cause.hasDies(stream.cause) ? Cause.squash(stream.cause) : undefined
         const streamInterrupted = Exit.hasInterrupts(stream)
+        // The selected sender rejected this generation before any provider request was admitted. It owns no
+        if (streamFailure !== undefined && streamFailure instanceof AIError && isGenerationSuperseded(streamFailure))
+          return Outcome.Superseded()
         // Cancelled before the start snapshot existed: record nothing, as when the capture preceded the request.
         if (
           Exit.isFailure(stream) &&
@@ -307,8 +378,29 @@ export const make = Effect.gen(function* () {
           // The publisher dies on an invariant violation in provider data, such as a repeated tool call id.
           // Settle the assistant and its tools with that defect before the cause leaves the step.
           (streamDefect !== undefined && recorded.outputStarted ? toSessionError(streamDefect) : undefined)
+        const ambiguousDelivery =
+          llmFailure?.reason._tag === "Transport" &&
+          llmFailure.reason.transport === "websocket" &&
+          llmFailure.reason.delivery === "ambiguous"
+        // Replay safety, asked once every tool fiber has ended and before any cleanup below can synthesize a
+        // terminal event for a call that never produced one itself. Only AFFIRMATIVE durable-result evidence
+        // counts: a local call's own durable result, or a hosted call the provider itself answered (a
+        // provider-returned error result included, because the provider answered for it). A local call that
+        // ended in a failure IT published settled its RECORD, not the question of what it already did — so it
+        // disqualifies BOTH an ordinary retry and a distinct generation. A tool fiber that ended in a DEFECT
+        // disqualifies them too. The publisher owns the durable-result fact; this runner keeps ownership.
+        const replaySafe = tools.failure === undefined && publisher.allCalledToolsHaveResults()
+        // A call that was claimed, settled, and then failed to publish its result must still be terminal in
+        // durable history before the assistant completes. The durable-result evidence was read above, so this
+        // repair cannot grant ordinary retry or distinct recovery; it only prevents a later turn from
+        // reconstructing an assistant tool-call with no corresponding tool result.
+        const repaired = yield* publisher.failUnrecordedTools(RESULT_UNRECORDED)
+        if (repaired && llmError === undefined)
+          yield* publisher.failAssistant(
+            tools.failure === undefined ? RESULT_UNRECORDED : toSessionError(Cause.squash(tools.failure)),
+          )
         const tokens = recorded.finish?.usage
-        yield* Effect.annotateCurrentSpan({
+        const attemptAttributes = {
           ...(firstOutputAt === undefined ? {} : { "opencode.llm.first_output_ms": firstOutputAt - started }),
           ...(recorded.finish === undefined ? {} : { "gen_ai.response.finish_reasons": [recorded.finish.finish] }),
           ...(tokens?.inputTokens === undefined ? {} : { "gen_ai.usage.input_tokens": tokens.inputTokens }),
@@ -320,8 +412,11 @@ export const make = Effect.gen(function* () {
             ? {}
             : { "gen_ai.usage.cache_creation.input_tokens": tokens.cacheWriteInputTokens }),
           ...(llmFailure === undefined ? {} : { "error.type": llmFailure.reason._tag }),
-        })
+        }
+        yield* Effect.annotateCurrentSpan(attemptAttributes)
+        annotateAttempt(attemptAttributes)
         if (
+          !ambiguousDelivery &&
           input.recoverContinuation &&
           llmFailure?.reason._tag === "Transport" &&
           (llmFailure.reason.recovery === "retry-full" || llmFailure.reason.recovery === "rotate-and-retry-full") &&
@@ -329,6 +424,7 @@ export const make = Effect.gen(function* () {
         )
           return Outcome.RecoverFull()
         const retry =
+          !ambiguousDelivery &&
           llmFailure &&
           llmError &&
           llmFailure.details.kind !== "context-overflow" &&
@@ -342,7 +438,16 @@ export const make = Effect.gen(function* () {
                 ),
               )
             : undefined
-        if (llmError && retry?.retry && !recorded.outputStarted) {
+        if (
+          llmError &&
+          replaySafe &&
+          retry?.retry &&
+          tools.declines.length === 0 &&
+          !tools.interrupted &&
+          !streamInterrupted &&
+          input.interruption?.() !== "user" &&
+          !recorded.outputStarted
+        ) {
           // Retry state projects onto the existing assistant, even before it has produced output.
           yield* publisher.startAssistant()
           return Outcome.Retry({ error: llmError, decision: retry })
@@ -390,7 +495,10 @@ export const make = Effect.gen(function* () {
                     .pipe(Effect.orElseSucceed(() => undefined))
               : undefined
           const usage = record.finish ? SessionUsage.record(record.finish.usage, input.model.cost) : undefined
-          if (usage) yield* Effect.annotateCurrentSpan("opencode.usage.cost_usd", usage.cost)
+          if (usage) {
+            yield* Effect.annotateCurrentSpan("opencode.usage.cost_usd", usage.cost)
+            attemptSpan?.attribute("opencode.usage.cost_usd", usage.cost)
+          }
           if (record.failure) yield* publisher.publishStepFailure({ ...usage, snapshot, files })
           if (record.finish && usage && !record.failure)
             yield* bus.publish(SessionEvent.Step.Ended, {
@@ -405,8 +513,29 @@ export const make = Effect.gen(function* () {
             })
         }
 
-        if (llmError && retry?.retry && tools.declines.length === 0 && !tools.interrupted)
+        if (llmError && replaySafe && retry?.retry && tools.declines.length === 0 && !tools.interrupted)
           return Outcome.Retry({ error: llmError, decision: retry, freshAssistant: true })
+
+        // Distinct-only recovery. An ordinary retry was declined by the classifier or the hook, or its schedule
+        // ran out, yet this failed attempt settled durably and no call left an unknown external effect, so the
+        // runner may serve the next generation from a DIFFERENT provider/model identity — with no retry event,
+        // no backoff and no further primary request. `cause` carries the original failure so a runner that finds
+        // no eligible identity reproduces this terminal failure exactly.
+        if (
+          !ambiguousDelivery &&
+          llmError &&
+          replaySafe &&
+          retry !== undefined &&
+          !retry.retry &&
+          tools.declines.length === 0 &&
+          !tools.interrupted &&
+          !streamInterrupted &&
+          input.interruption?.() !== "user" &&
+          Exit.isFailure(stream) &&
+          streamFailure instanceof AIError &&
+          streamFailure.reason._tag !== "ContentPolicy"
+        )
+          return Outcome.DistinctOnly({ cause: streamFailure })
 
         if (Exit.isFailure(stream)) return yield* Effect.failCause(stream.cause)
         if (tools.declines.length > 0) {
@@ -424,7 +553,10 @@ export const make = Effect.gen(function* () {
         return Outcome.Completed({ needsContinuation })
       }),
     )
-  }, Effect.scoped)
+    }, Effect.scoped)
+
+    return yield* physical()
+  })
 
   return { attempt }
 })

@@ -245,6 +245,7 @@ export function createHomeSessionsController(home: HomeController) {
             [...fetchedSessions(), ...(scoped.isPending ? [] : (scoped.data?.().sessions ?? []))],
             ctx.data.session.known(),
           ),
+          { source: "home" },
         )
         .filter((session) => session.time.archived === undefined),
       HOME_SESSION_LIMIT,

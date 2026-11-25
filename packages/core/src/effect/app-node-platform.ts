@@ -4,6 +4,7 @@ import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http"
 import { Socket } from "effect/socket"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { httpClient } from "@opencode/util/effect/app-node-platform"
+import { CurrentFetchTransform } from "@opencode/util/effect/fetch-transform"
 import { ClientTls } from "#client-tls"
 import { WebSocketConstructor } from "./websocket-constructor.js"
 
@@ -12,9 +13,13 @@ const withoutBunTimeout = Layer.effect(
   HttpClient.HttpClient,
   Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient
-    return HttpClient.transformResponse(
-      client,
-      Effect.provideService(FetchHttpClient.RequestInit, { timeout: false } as BunFetchRequestInit),
+    return HttpClient.transformResponse(client, (effect) =>
+      Effect.gen(function* () {
+        const init = Option.getOrElse(yield* Effect.serviceOption(FetchHttpClient.RequestInit), () => ({}))
+        return yield* effect.pipe(
+          Effect.provideService(FetchHttpClient.RequestInit, { ...init, timeout: false } as BunFetchRequestInit),
+        )
+      }),
     )
   }),
 )
@@ -38,9 +43,11 @@ const withClientCertificate = Layer.effect(
             }),
           })
         const init: RequestInit = Option.getOrElse(yield* Effect.serviceOption(FetchHttpClient.RequestInit), () => ({}))
+        const transform = yield* CurrentFetchTransform
+        const selected = transform(sender.fetch)
         return yield* HttpClient.execute(request).pipe(
           Effect.provide(FetchHttpClient.layer),
-          Effect.provideService(FetchHttpClient.Fetch, sender.fetch),
+          Effect.provideService(FetchHttpClient.Fetch, selected as typeof globalThis.fetch),
           Effect.provideService(FetchHttpClient.RequestInit, {
             ...init,
             ...sender.init,

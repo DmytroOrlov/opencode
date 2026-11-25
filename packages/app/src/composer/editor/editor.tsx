@@ -100,6 +100,7 @@ export type ComposerEditorProps = {
   borderUnderlay?: boolean
   class?: string
   modelControl?: JSX.Element
+  fallbackControl?: JSX.Element
   modelControlsVisible?: boolean
   attachKeybind?: string[]
   attachShortcut?: string
@@ -570,6 +571,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
                     title={i18n.t("ui.promptInput.chooseAgent")}
                     keybind={["Mod", "."]}
                     control={control}
+                    class="!px-0"
                   />
                 )}
               </Show>
@@ -583,7 +585,20 @@ export function ComposerEditor(props: ComposerEditorProps) {
                         title={i18n.t("ui.promptInput.chooseVariant")}
                         keybind={["Shift", "Mod", "D"]}
                         control={control}
-                        class={control.current() === "default" ? "composer-variant-default" : undefined}
+                        class={control.current() === "default" ? "!px-0 composer-variant-default" : "!px-0"}
+                      />
+                    </Show>
+                  )}
+                </Show>
+                <Show when={props.fallbackControl}>{props.fallbackControl}</Show>
+                <Show when={view.fallbackVariant} keyed>
+                  {(control) => (
+                    <Show when={control.options().length > 0}>
+                      <ComposerEditorConfiguredSelect
+                        mobileDrawer
+                        title={i18n.t("ui.promptInput.chooseFallbackVariant")}
+                        control={control}
+                        class={control.current() === "default" ? "!px-0 composer-variant-default" : "!px-0"}
                       />
                     </Show>
                   )}
@@ -1140,6 +1155,7 @@ function ComposerEditorAddMenu(props: {
 
   return (
     <Tooltip
+      contentClass="composer-toolbar-tooltip"
       placement="top"
       value={
         <>
@@ -1289,6 +1305,7 @@ function ComposerEditorSelect(props: {
   return (
     <Tooltip
       inactive={props.mobileDrawer && mobile()}
+      contentClass="composer-toolbar-tooltip"
       placement="top"
       value={
         <>

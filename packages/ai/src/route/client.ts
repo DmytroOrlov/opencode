@@ -5,6 +5,7 @@ import { resolve } from "./credential.js"
 import { Endpoint } from "./endpoint.js"
 import { RequestExecutor } from "./executor.js"
 import type { HttpMiddleware, TransportRuntime, WebSocketChannelExecutor } from "./transport/index.js"
+import type { GenerationDispatch } from "./generation.js"
 import { applyCachePolicy } from "../cache-policy.js"
 import { costFacts, estimateCost } from "../cost.js"
 import { applyEffortUpdates } from "../effort-updates.js"
@@ -47,6 +48,8 @@ export interface TextOperations {
 export interface StreamOptions {
   readonly http?: HttpMiddleware
   readonly webSocket?: WebSocketChannelExecutor
+  /** Internal physical-generation claim supplied by the owning Step at the actual selected send. */
+  readonly dispatch?: GenerationDispatch
 }
 
 export interface StreamMethod {

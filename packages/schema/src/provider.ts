@@ -93,6 +93,7 @@ export const Settings = Schema.StructWithRest(
     timeout: Timeout,
     headerTimeout: Timeout,
     chunkTimeout: Timeout,
+    splashAdaptiveSseTimeout: Schema.Boolean.pipe(optional),
     compaction: Compaction.pipe(optional),
     cache: Cache.pipe(optional),
     transport: Transport.pipe(optional),

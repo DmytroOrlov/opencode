@@ -43,9 +43,13 @@ import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
 import { ThinkingSignature } from "./thinking-signature.js"
 
-export interface Selection {
+export interface Identity {
   readonly session: SessionSchema.Info
   readonly agent: Agent.Selection & { readonly info: Agent.Info }
+}
+
+export interface Selection extends Identity {
+  readonly resolved?: SessionRunnerModel.Resolved
   readonly instructions: Instructions.List
   readonly tools: Tool.Snapshot
   readonly replModeKey?: string
@@ -67,6 +71,9 @@ export interface Loaded {
  * capabilities they need; request preparation stays separate from selection.
  */
 export interface Interface {
+  /** Recovery chooses its model after agent selection, before model-dependent discovery. */
+  readonly identify: (sessionID: SessionSchema.ID) => Effect.Effect<Identity, AgentNotFoundError>
+  readonly snapshot: (identity: Identity, resolved?: SessionRunnerModel.Resolved) => Effect.Effect<Selection>
   /** Selects the Session, agent, instructions, and tools used by subsequent work. */
   readonly select: (sessionID: SessionSchema.ID) => Effect.Effect<Selection, AgentNotFoundError>
   /** Resolves the model and active history for that selection. */
@@ -161,7 +168,7 @@ const layer = Layer.effect(
       return { agent, primary, selected }
     })
 
-    const select = Effect.fn("SessionContext.select")(function* (sessionID: SessionSchema.ID) {
+    const identify = Effect.fn("SessionContext.identify")(function* (sessionID: SessionSchema.ID) {
       const session = yield* store.get(sessionID)
       if (!session) return yield* Effect.die(new Error(`Session not found: ${sessionID}`))
       if (session.location.directory !== location.directory || session.location.workspaceID !== location.workspaceID)
@@ -170,12 +177,28 @@ const layer = Layer.effect(
       yield* mcpTools.flush
       const agent = yield* agents.select(session.agent)
       if (!agent.info) return yield* new AgentNotFoundError({ sessionID: session.id, agent: session.agent ?? agent.id })
+      return { session, agent: { ...agent, info: agent.info } }
+    })
+
+    const snapshot = Effect.fn("SessionContext.snapshot")(function* (
+      identity: Identity,
+      resolved?: SessionRunnerModel.Resolved,
+    ) {
+      const { agent } = identity
+      const session = resolved ? { ...identity.session, model: resolved.ref } : identity.session
       // Session permissions narrow discovery the same way they narrow the tool snapshot.
       const policy = Permission.Policy.fromRules(agent.info.permissions, session.permissions ?? [])
       const [selected, hasWebSearch, fullCodeMode, replFlag, opencodeApi, agentsFlag, agentsImplementation] =
         yield* Effect.all(
           [
-            models.select(session, model.available).pipe(Effect.orElseSucceed(() => undefined)),
+            // Use the same catalog identity and API route that the recovery resolved. A live lookup
+            // here could pair a newly published alias with the previous request's route.
+            resolved
+              ? Effect.succeed({ id: resolved.ref.id, modelID: resolved.model.id })
+              : models.select(session, model.available).pipe(
+                  Effect.map((item) => item.info),
+                  Effect.orElseSucceed(() => undefined),
+                ),
             websearch.available(),
             flags.enabled("full_codemode"),
             flags.enabled("codemode_repl"),
@@ -188,7 +211,7 @@ const layer = Layer.effect(
       // The flag alone isn't enough: the plugin that runs agent() and llm() registers only if it was on at startup.
       const codeModeAgents = agentsFlag && agentsImplementation !== undefined
       const fallbackRef = session.model ?? agent.info.model
-      const policyModel = selected?.info ?? (fallbackRef && Model.Info.default(fallbackRef.providerID, fallbackRef.id))
+      const policyModel = selected ?? (fallbackRef && Model.Info.default(fallbackRef.providerID, fallbackRef.id))
       const full = fullCodeMode && Tool.codeModeAvailable(policy)
       const mode = {
         full,
@@ -217,13 +240,14 @@ const layer = Layer.effect(
           references: referenceInstructions.load(),
           mcp: mcpInstructions.load(tools),
           machines: machineInstructions.load(),
-          entries: entries.load(sessionID),
+          entries: entries.load(session.id),
         },
         { concurrency: "unbounded" },
       )
       return {
         session,
-        agent: { ...agent, info: agent.info },
+        agent,
+        resolved,
         // Ordered from most to least shared across sessions so the baseline stays a reusable
         // prompt-cache prefix: user-level catalog and guidance, then project instructions, then
         // the date and environment, which vary by day and directory.
@@ -249,8 +273,12 @@ const layer = Layer.effect(
       }
     })
 
+    const select = (sessionID: SessionSchema.ID) =>
+      identify(sessionID).pipe(Effect.flatMap((identity) => snapshot(identity)))
+
     const load = Effect.fn("SessionContext.load")(function* (selection: Selection) {
-      const model = yield* resolveModel(selection.session, { kind: "primary", agent: selection.agent.id })
+      const model =
+        selection.resolved ?? (yield* resolveModel(selection.session, { kind: "primary", agent: selection.agent.id }))
       const history = yield* SessionHistory.entriesForRunner(
         db,
         selection.session.id,
@@ -267,7 +295,7 @@ const layer = Layer.effect(
       }
     })
 
-    return Service.of({ select, load, resolveModel, selectTitle, request })
+    return Service.of({ identify, snapshot, select, load, resolveModel, selectTitle, request })
   }),
 )
 

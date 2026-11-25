@@ -2,6 +2,7 @@ import { castDraft, produce, type WritableDraft } from "immer"
 import { absurd, DateTime, Effect, Schema } from "effect"
 import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
+import { SessionHistory } from "./history.js"
 
 export interface Adapter {
   readonly getAgent: () => Effect.Effect<SessionMessage.AgentSelected["agent"] | undefined>
@@ -11,7 +12,8 @@ export interface Adapter {
   readonly getLatestAssistant: () => Effect.Effect<SessionMessage.Assistant | undefined>
   readonly getAssistant: (messageID: SessionMessage.ID) => Effect.Effect<SessionMessage.Assistant | undefined>
   readonly getShell: (shellID: SessionMessage.Shell["shellID"]) => Effect.Effect<SessionMessage.Shell | undefined>
-  readonly getCompaction: () => Effect.Effect<SessionMessage.Compaction | undefined>
+  readonly getCompaction: (candidateID?: SessionMessage.ID) => Effect.Effect<SessionMessage.Compaction | undefined>
+  readonly hasCompactionCandidate: (candidateID: SessionMessage.ID) => Effect.Effect<boolean>
   readonly updateAssistant: (assistant: SessionMessage.Assistant) => Effect.Effect<void>
   readonly appendAssistantPart: (
     messageID: SessionMessage.ID,
@@ -428,19 +430,64 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent): Effe
         }
       })
     case "session.compaction.started":
-      return adapter.appendMessage(
-        SessionMessage.CompactionRunning.make({
-          id: event.data.inputID ?? SessionMessage.ID.fromEvent(event.id),
-          type: "compaction",
-          status: "running",
-          metadata: event.metadata,
-          reason: event.data.reason,
-          summary: "",
-          time: { created },
-        }),
-      )
+      return Effect.gen(function* () {
+        if (event.data.candidateID && (yield* adapter.hasCompactionCandidate(event.data.candidateID)))
+          return yield* Effect.die(new Error("Compaction candidate identity was already used"))
+        yield* adapter.appendMessage(
+          SessionMessage.CompactionRunning.make({
+            id: event.data.candidateID ?? event.data.inputID ?? SessionMessage.ID.fromEvent(event.id),
+            type: "compaction",
+            status: "running",
+            metadata: event.metadata,
+            reason: event.data.reason,
+            summary: "",
+            candidateID: event.data.candidateID,
+            published: event.data.candidateID === undefined ? undefined : false,
+            time: { created },
+          }),
+        )
+      })
     case "session.compaction.ended":
       return Effect.gen(function* () {
+        const metadata =
+          event.data.checkpointMetadata === undefined
+            ? event.metadata
+            : { ...(event.metadata ?? {}), ...event.data.checkpointMetadata }
+        const usable = SessionHistory.isUsableCompactionContent({
+          text: event.data.text,
+          native: event.data.native,
+        })
+        if (event.data.candidateID) {
+          const current = yield* adapter.getCompaction(event.data.candidateID)
+          if (
+            current?.status !== "running" ||
+            current.id !== event.data.candidateID ||
+            current.candidateID !== event.data.candidateID ||
+            current.reason !== event.data.reason ||
+            event.data.summaryID === undefined ||
+            event.data.summaryID === event.data.candidateID ||
+            !usable
+          )
+            return yield* Effect.die(new Error("Compaction completion does not match a usable running candidate"))
+          yield* adapter.updateCompaction({
+            ...current,
+            status: "completed",
+            metadata,
+            reason: event.data.reason,
+            model: event.data.model,
+            native: event.data.native,
+            summary: event.data.text,
+            cost: event.data.cost,
+            tokens: event.data.tokens,
+            candidateID: event.data.candidateID,
+            summaryID: event.data.summaryID,
+            published: false,
+          })
+          return
+        }
+        if (event.data.summaryID !== undefined)
+          return yield* Effect.die(new Error("Compaction summary identity requires a candidate"))
+        if (!usable) return yield* Effect.die(new Error("Compaction completion has no usable summary content"))
         const current = yield* adapter.getCompaction()
         const running = current?.status === "running" ? current : undefined
         const completed = SessionMessage.Compaction.make({
@@ -448,10 +495,10 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent): Effe
           type: "compaction",
           status: "completed",
           metadata: running
-            ? event.metadata
-              ? { ...running.metadata, ...event.metadata }
-              : running.metadata
-            : event.metadata,
+            ? metadata === undefined
+              ? running.metadata
+              : { ...running.metadata, ...metadata }
+            : metadata,
           reason: event.data.reason,
           model: event.data.model,
           native: event.data.native,
@@ -463,8 +510,47 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent): Effe
         if (running) return yield* adapter.updateCompaction(completed)
         yield* adapter.appendMessage(completed)
       })
+    case "session.compaction.published":
+      return Effect.gen(function* () {
+        const current = yield* adapter.getCompaction(event.data.candidateID)
+        if (
+          current?.status !== "completed" ||
+          current.id !== event.data.candidateID ||
+          current.candidateID !== event.data.candidateID ||
+          current.summaryID !== event.data.summaryID ||
+          current.published !== false ||
+          !SessionHistory.isUsableCompactionContent({
+            text: current.summary,
+            native: current.native,
+          })
+        )
+          return yield* Effect.die(new Error("Compaction publication does not match a usable completed pair"))
+        yield* adapter.updateCompaction({ ...current, published: true })
+      })
     case "session.compaction.failed":
       return Effect.gen(function* () {
+        if (event.data.candidateID) {
+          const current = yield* adapter.getCompaction(event.data.candidateID)
+          if (
+            current?.status !== "running" ||
+            current.id !== event.data.candidateID ||
+            current.candidateID !== event.data.candidateID ||
+            current.reason !== event.data.reason
+          )
+            return yield* Effect.die(new Error("Compaction failure does not match a running candidate"))
+          yield* adapter.updateCompaction({
+            ...current,
+            status: "failed",
+            metadata: current.metadata ?? event.metadata,
+            reason: event.data.reason,
+            error: event.data.error,
+            cost: event.data.cost,
+            tokens: event.data.tokens,
+            candidateID: event.data.candidateID,
+            published: false,
+          })
+          return
+        }
         const current = yield* adapter.getCompaction()
         const failed = SessionMessage.CompactionFailed.make({
           id: current?.id ?? event.data.inputID ?? SessionMessage.ID.fromEvent(event.id),

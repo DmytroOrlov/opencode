@@ -134,6 +134,7 @@ export interface Resolved {
   readonly transport?: Provider.Transport
   /** Milliseconds without streamed data before a WebSocket exchange fails; `false` disables the limit. */
   readonly chunkTimeout?: number | false
+  readonly splashAdaptiveSseTimeout?: boolean
 }
 
 export type MediaError =
@@ -270,7 +271,11 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
           ...built.options,
           http: {
             ...built.options?.http,
-            timeout: { total: timeouts.timeout, headers: timeouts.headerTimeout, chunk: timeouts.chunkTimeout },
+            timeout: {
+              total: timeouts.timeout,
+              headers: timeouts.headerTimeout,
+              chunk: timeouts.splashAdaptiveSseTimeout ? undefined : timeouts.chunkTimeout,
+            },
             encoding: defaultEncoding(resolved, configured, built.api.baseURL),
             tls: Provider.tls(configured),
           },
@@ -589,6 +594,10 @@ export const layer = Layer.effect(
         // The WebSocket transport can't present a client certificate, so `tls` keeps the model on HTTP.
         transport: Provider.tls(provider?.settings ?? {}) ? "http" : provider?.settings?.transport,
         chunkTimeout: Provider.timeout(provider?.settings?.chunkTimeout),
+        splashAdaptiveSseTimeout: Provider.timeouts(runtimeInfo.settings ?? {}, runtimeInfo.family)
+          .splashAdaptiveSseTimeout
+          ? true
+          : undefined,
       }
     })
     const loadMedia = Effect.fnUntraced(function* <K extends MediaModel["kind"]>(ref: Ref, kind: K) {
