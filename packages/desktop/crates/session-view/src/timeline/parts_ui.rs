@@ -417,7 +417,6 @@ pub(super) struct TurnFooterFacts<'a> {
     pub(super) narrow: bool,
     pub(super) model: Option<&'a model::ModelRef>,
     pub(super) duration: Option<(i64, i64)>,
-    pub(super) tps: Option<f64>,
 }
 
 #[inline(never)]
@@ -454,16 +453,10 @@ pub(super) fn turn_footer_facts(t: &Transcript, message: usize) -> TurnFooterFac
     let duration = done
         .zip(started.or(first_step))
         .map(|(done, since)| (done, ((done - since).max(0) as f64 / 1000.0).round() as i64));
-    let last = t.messages[message..end]
-        .iter()
-        .rposition(|m| matches!(m, Message::Assistant(_)))
-        .map_or(message, |n| message + n);
-    let tps = t.tokens_per_second(last);
     TurnFooterFacts {
         narrow,
         model,
         duration,
-        tps,
     }
 }
 
@@ -476,11 +469,34 @@ fn capitalize_variant(variant: &str) -> Option<String> {
     })
 }
 
+/// The completed-hover rate for this turn (contract 45): only the latest successfully
+/// completed physical attempt represented by the row/group contributes its own final
+/// measurement — never a turn aggregate, an average, or a borrowed older attempt's rate.
+/// Eligibility mirrors the former web `latestCompletedAttempt` + `selectFinalGenerationRate`:
+/// the message completed without error, and its retained attempt reached `complete`.
+pub(super) fn turn_footer_rate<S: crate::TimelineHost>(s: &S, t: &Transcript, message: usize) -> Option<String> {
+    let prompt = t.prev_turn_boundary_before(message);
+    let from = prompt.map_or(0, |i| i + 1);
+    let end = t.next_turn_boundary_from(message).unwrap_or(t.messages.len());
+    let attempt = t.messages[from..end].iter().rev().find_map(|m| match m {
+        Message::Assistant(a)
+            if a.completed.get().is_some_and(|done| done > 0)
+                && a.cold.as_deref().is_none_or(|cold| cold.error.is_none() && cold.failure.is_none()) =>
+        {
+            Some(a)
+        }
+        _ => None,
+    })?;
+    let state = s.telemetry_attempt(&t.session, &attempt.id)?;
+    crate::telemetry::final_rate(&state)
+}
+
 #[inline(never)]
 pub(super) fn hash_reply_meta(
     facts: &TurnFooterFacts<'_>,
     model_name: Option<String>,
     now_min: Option<i64>,
+    rate: Option<&str>,
 ) -> u64 {
     let mut h = DefaultHasher::new();
     facts.narrow.hash(&mut h);
@@ -499,7 +515,7 @@ pub(super) fn hash_reply_meta(
     } else {
         false.hash(&mut h);
     }
-    facts.tps.map(f64::to_bits).hash(&mut h);
+    rate.hash(&mut h);
     h.finish()
 }
 
@@ -508,6 +524,7 @@ pub(super) fn build_reply_meta(
     facts: &TurnFooterFacts<'_>,
     model_name: Option<String>,
     now_min: Option<i64>,
+    rate: Option<String>,
 ) -> Vec<(String, bool, Option<String>)> {
     let mut items = Vec::new();
     if let Some(m) = facts.model {
@@ -530,20 +547,15 @@ pub(super) fn build_reply_meta(
                 seconds = opencode_i18n::integer(total % 60)
             )
         };
+        // No permanent completed-generation tok/s item (fork D-T): the rate rides only this
+        // duration hover, and only from the latest successfully completed physical attempt
+        // (`turn_footer_rate`) — never as a visible footer item or turn aggregate.
+        let tip = match (tip, rate) {
+            (Some(tip), Some(rate)) => Some(format!("{tip} \u{00b7} {rate}")),
+            (None, Some(rate)) => Some(rate),
+            (tip, None) => tip,
+        };
         items.push((label, false, tip));
-    }
-    // The turn's tokens per second through its last step (`session-timeline-row.tsx:550-564`), to
-    // one decimal ("42.0 tok/s", `message-content.tsx:1204-1213`; the TUI's `toFixed(1)`,
-    // `routes/session/index.tsx:2065-2067`).
-    if let Some(tps) = facts.tps {
-        items.push((
-            opencode_i18n::t!(
-                "ui.message.tokensPerSecond",
-                value = opencode_i18n::fraction_digits(tps, 1, 1)
-            ),
-            false,
-            None,
-        ));
     }
     items
 }

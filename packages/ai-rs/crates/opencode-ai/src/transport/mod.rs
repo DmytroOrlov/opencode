@@ -171,9 +171,7 @@ fn loopback_host(hostname: &str) -> bool {
 }
 
 /// Adaptive calibration applies only when the actual request URL shares the configured endpoint's
-/// loopback origin (scheme + host + port, both loopback) — the TS `sameLoopbackOrigin`. The Rust
-/// transport has a single sender seam, so origin equality is the provenance available here; a
-/// middleware that replaced the body under the same URL is not distinguishable (documented divergence).
+/// loopback origin (scheme + host + port, both loopback).
 pub fn same_loopback_origin(configured: Option<&str>, actual: &str) -> bool {
     let Some(configured) = configured else {
         return false;
@@ -362,6 +360,20 @@ pub trait Transport: Send + Sync {
         &self,
         request: HttpRequest,
     ) -> BoxFuture<'_, std::result::Result<HttpResponse, TransportError>>;
+
+    /// Send and identify the final response URL for origin-scoped timing.
+    /// Override to attest the final URL, forwarding it through wrappers.
+    /// An empty URL means unknown and retains ordinary timeout policy.
+    fn send_with_url(
+        &self,
+        request: HttpRequest,
+    ) -> BoxFuture<'_, std::result::Result<(HttpResponse, String), TransportError>> {
+        Box::pin(async move {
+            self.send(request)
+                .await
+                .map(|response| (response, String::new()))
+        })
+    }
 }
 
 /// Composable HTTP middleware applied around every provider request.
@@ -374,6 +386,31 @@ pub trait HttpMiddleware: Send + Sync + 'static {
     ) -> BoxFuture<'static, std::result::Result<HttpResponse, TransportError>>;
 }
 
+// Only the original stream from the selected sender may use adaptive timing.
+// A weak lifetime token prevents a replacement body at a recycled address
+// from acquiring the original response's provenance.
+struct SentStream {
+    url: String,
+    body: usize,
+    alive: std::sync::Weak<()>,
+}
+
+fn body_id(body: &BodyStream) -> usize {
+    body.as_ref().get_ref() as *const _ as *const () as usize
+}
+
+fn is_sse(response: &HttpResponse) -> bool {
+    if matches!(response.status, 101 | 204 | 205 | 304) {
+        return false;
+    }
+    response.header("content-type").is_some_and(|value| {
+        value
+            .split(';')
+            .next()
+            .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/event-stream"))
+    })
+}
+
 /// Owned continuation handle passed to [`HttpMiddleware::handle`].
 #[derive(Clone)]
 pub struct Next {
@@ -381,6 +418,7 @@ pub struct Next {
     middlewares: Arc<[Arc<dyn HttpMiddleware>]>,
     index: usize,
     dispatch: Option<GenerationDispatch>,
+    sent: Option<Arc<std::sync::OnceLock<SentStream>>>,
 }
 
 impl Next {
@@ -395,6 +433,7 @@ impl Next {
                 middlewares: self.middlewares,
                 index: self.index + 1,
                 dispatch: self.dispatch,
+                sent: self.sent,
             };
             current.handle(request, next)
         } else {
@@ -408,7 +447,28 @@ impl Next {
                 {
                     return Err(generation_superseded());
                 }
-                transport.send(request).await
+                let Some(sent) = self.sent else {
+                    return transport.send(request).await;
+                };
+                let request_url = request.url.clone();
+                let (mut response, url) = transport.send_with_url(request).await?;
+                if response.status < 400
+                    && is_sse(&response)
+                    && same_loopback_origin(Some(&request_url), &url)
+                {
+                    let token = Arc::new(());
+                    let alive = Arc::downgrade(&token);
+                    response.body = Box::pin(response.body.map(move |item| {
+                        let _ = &token;
+                        item
+                    }));
+                    let _ = sent.set(SentStream {
+                        url,
+                        body: body_id(&response.body),
+                        alive,
+                    });
+                }
+                Ok(response)
             })
         }
     }
@@ -554,7 +614,13 @@ impl RequestExecutor {
             .and_then(|d| started.checked_add(d));
         let headers_timeout = timeouts.effective_headers();
 
+        let sent = self
+            .adaptive
+            .as_ref()
+            .filter(|p| p.adaptive)
+            .map(|_| Arc::new(std::sync::OnceLock::new()));
         let send_fut = Next {
+            sent: sent.clone(),
             transport: self.transport.clone(),
             middlewares: Arc::from(chain),
             index: 0,
@@ -586,28 +652,36 @@ impl RequestExecutor {
         // explicit chunk timeout (explicit or disabled chunk always wins), and the configured loopback
         // origin matching the actual request URL. The tracker exists whenever a policy is present so the
         // terminal summary observes fixed timing honestly when adaptive does not govern.
-        let tracker = self.adaptive.as_ref().map(|policy| {
-            let eligible = policy.adaptive
-                && timeouts.chunk.is_none()
-                && same_loopback_origin(policy.endpoint.as_deref(), &url);
-            let (fixed_source, fixed_ms) = match timeouts.chunk {
-                Some(crate::schema::options::Timeout::Disabled) => {
-                    (ReadDeadlineSource::Disabled, 0)
-                }
-                Some(crate::schema::options::Timeout::Duration(d)) => {
-                    (ReadDeadlineSource::Explicit, duration_ms(d))
-                }
-                None => (ReadDeadlineSource::FixedDefault, 900_000),
-            };
-            AdaptiveTracker::new(
-                eligible,
-                policy.summary.clone(),
-                started,
-                Instant::now(),
-                fixed_source,
-                fixed_ms,
-            )
-        });
+        let tracker = self
+            .adaptive
+            .as_ref()
+            .filter(|_| is_sse(&response))
+            .map(|policy| {
+                let eligible = policy.adaptive
+                    && timeouts.chunk.is_none()
+                    && sent.as_ref().and_then(|s| s.get()).is_some_and(|source| {
+                        source.alive.strong_count() > 0
+                            && source.body == body_id(&response.body)
+                            && same_loopback_origin(policy.endpoint.as_deref(), &source.url)
+                    });
+                let (fixed_source, fixed_ms) = match timeouts.chunk {
+                    Some(crate::schema::options::Timeout::Disabled) => {
+                        (ReadDeadlineSource::Disabled, 0)
+                    }
+                    Some(crate::schema::options::Timeout::Duration(d)) => {
+                        (ReadDeadlineSource::Explicit, duration_ms(d))
+                    }
+                    None => (ReadDeadlineSource::FixedDefault, 900_000),
+                };
+                AdaptiveTracker::new(
+                    eligible,
+                    policy.summary.clone(),
+                    started,
+                    Instant::now(),
+                    fixed_source,
+                    fixed_ms,
+                )
+            });
         let timed_body = wrap_timed_body(
             response.body,
             timeouts.effective_chunk(),
@@ -859,7 +933,7 @@ impl AdaptiveTracker {
                     .map(|started| duration_ms(at.duration_since(started)))
             })
         });
-        sink(SseTransportSummary {
+        let summary = SseTransportSummary {
             terminal_outcome: outcome,
             response_header_wait_ms: duration_ms(self.established.duration_since(self.started)),
             sse_stream_duration_ms: duration_ms(at.duration_since(self.established)),
@@ -874,7 +948,8 @@ impl AdaptiveTracker {
             adaptive_basis_wait_ms: self.selected.and_then(|(_, _, basis)| basis),
             timeout_read_wait_ms,
             timeout_source,
-        });
+        };
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink(summary)));
     }
 }
 
@@ -1422,6 +1497,15 @@ mod tests {
     fn one_chunk_transport() -> Arc<dyn Transport> {
         struct OneChunk;
         impl Transport for OneChunk {
+            fn send_with_url(
+                &self,
+                request: HttpRequest,
+            ) -> BoxFuture<'_, std::result::Result<(HttpResponse, String), TransportError>>
+            {
+                let url = request.url.clone();
+                Box::pin(async move { self.send(request).await.map(|response| (response, url)) })
+            }
+
             fn send(
                 &self,
                 _request: HttpRequest,
@@ -1431,13 +1515,132 @@ mod tests {
                         futures_util::stream::once(async { Ok(Bytes::from_static(b"hello")) });
                     Ok(HttpResponse {
                         status: 200,
-                        headers: BTreeMap::new(),
+                        headers: BTreeMap::from([(
+                            "content-type".into(),
+                            "text/event-stream".into(),
+                        )]),
                         body: Box::pin(body),
                     })
                 })
             }
         }
         Arc::new(OneChunk)
+    }
+
+    #[tokio::test]
+    async fn adaptive_requires_sender_origin_and_original_sse_body() {
+        struct SendOnly(Arc<dyn Transport>);
+        impl Transport for SendOnly {
+            fn send(
+                &self,
+                request: HttpRequest,
+            ) -> BoxFuture<'_, std::result::Result<HttpResponse, TransportError>> {
+                self.0.send(request)
+            }
+        }
+        for (host, substitute, json, status, expected) in [
+            ("127.0.0.1:8888", false, false, 200, Some(true)),
+            ("127.0.0.1:8889", false, false, 200, Some(false)),
+            ("remote.invalid:8888", false, false, 200, Some(false)),
+            ("wrapper", false, false, 200, Some(false)),
+            ("127.0.0.1:8888", true, false, 200, Some(false)),
+            ("127.0.0.1:8888", false, true, 200, None),
+            ("127.0.0.1:8888", false, false, 204, None),
+        ] {
+            let (seen, sink) = summary_recorder();
+            let transport: Arc<dyn Transport> = if host == "wrapper" {
+                Arc::new(SendOnly(one_chunk_transport()))
+            } else {
+                one_chunk_transport()
+            };
+            let host = if host == "wrapper" {
+                "127.0.0.1:8888"
+            } else {
+                host
+            };
+            let middleware = middleware_fn(move |mut request, next| async move {
+                request.url = format!("http://{host}/v1");
+                let mut response = next.run(request).await?;
+                response.status = status;
+                if substitute {
+                    response.body = Box::pin(futures_util::stream::empty());
+                }
+                if json {
+                    response
+                        .headers
+                        .insert("content-type".into(), "application/json".into());
+                }
+                Ok(response)
+            });
+            let exec = RequestExecutor::new(transport, vec![middleware]).with_adaptive(Some(
+                AdaptiveSsePolicy {
+                    adaptive: true,
+                    endpoint: Some("http://127.0.0.1:8888".into()),
+                    summary: Some(sink),
+                },
+            ));
+            exec.execute(
+                HttpRequest::new("POST", "http://127.0.0.1:8888/v1"),
+                TimeoutConfig::default(),
+                &[],
+            )
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+            let reports = seen.lock().unwrap();
+            assert_eq!(reports.len(), usize::from(expected.is_some()));
+            assert_eq!(
+                reports
+                    .first()
+                    .map(|r| r.splash_adaptive_sse_timeout_eligible),
+                expected
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_sse_read_reports_once_even_if_the_sink_panics() {
+        let (seen, record) = summary_recorder();
+        let broken = middleware_fn(|request, next| async move {
+            let mut response = next.run(request).await?;
+            response.body = Box::pin(futures_util::stream::once(async {
+                Err(TransportError::new("stream interrupted"))
+            }));
+            Ok(response)
+        });
+        let exec = RequestExecutor::new(one_chunk_transport(), vec![broken]).with_adaptive(Some(
+            AdaptiveSsePolicy {
+                adaptive: true,
+                endpoint: Some("http://127.0.0.1:8888".into()),
+                summary: Some(Arc::new(move |summary| {
+                    record(summary);
+                    panic!("observer failed");
+                })),
+            },
+        ));
+        let mut response = exec
+            .execute(
+                HttpRequest::new("POST", "http://127.0.0.1:8888/v1"),
+                TimeoutConfig {
+                    chunk: Some(crate::schema::options::Timeout::Disabled),
+                    ..TimeoutConfig::default()
+                },
+                &[],
+            )
+            .await
+            .unwrap();
+        assert!(response.body.next().await.unwrap().is_err());
+        assert!(response.body.next().await.is_none());
+        drop(response);
+        let reports = seen.lock().unwrap();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].terminal_outcome, TerminalOutcome::OtherError);
+        assert_eq!(
+            reports[0].read_deadline_source,
+            Some(ReadDeadlineSource::Disabled)
+        );
     }
 
     fn summary_recorder() -> (
@@ -1530,7 +1733,10 @@ mod tests {
                 Box::pin(async {
                     Ok(HttpResponse {
                         status: 200,
-                        headers: BTreeMap::new(),
+                        headers: BTreeMap::from([(
+                            "content-type".into(),
+                            "text/event-stream".into(),
+                        )]),
                         body: Box::pin(futures_util::stream::pending()),
                     })
                 })

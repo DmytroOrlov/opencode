@@ -28,6 +28,7 @@ pub(super) struct DesktopHalfFields {
     pub(super) pages: Tracked<crate::session_pages::State>,
     pub(super) opening: Tracked<Option<crate::session_pages::Opening>>,
     pub(super) store: Tracked<Box<peer::Link>>,
+    pub(super) telemetry: Tracked<crate::session::events::telemetry::TelemetryStore>,
     pub(super) jobs: crate::jobs::ServerJobs,
     /// Per-server worktree inventory, managed worktrees, last-used worktree, and branch picker.
     pub(super) new_worktree: Tracked<crate::new_worktree::NewWorktree>,

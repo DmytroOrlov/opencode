@@ -8,7 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- Compaction honors dispatch vetoes.
+- Custom transports that implement only `send` retain ordinary SSE timing. Forward `send_with_url` with the final response URL to opt into local adaptive timing.
+
+- Compaction honors dispatch vetoes and reports terminal SSE timing. Adaptive timing checks the final sender and original event stream after middleware.
 
 ### Added
 
