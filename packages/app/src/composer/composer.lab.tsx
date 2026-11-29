@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, on, onMount, type JSX } from "solid-js"
+import { For, Show, createEffect, createMemo, on, onMount, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { ModelSelection } from "@/providers/models/selection"
 import type { ModelBadge } from "@/usage/limits"
@@ -12,6 +12,12 @@ import { promptLength } from "./prompt-parts"
 import { SessionPreview } from "@/session/story-model"
 import { Skill } from "@opencode/schema/skill"
 import { resolveSessionComposerSelection } from "@/session/composer/selection"
+import {
+  liveTelemetryForStep,
+  telemetrySteps,
+  type ComposerTelemetryStoryAccess,
+  type TelemetryStep,
+} from "./telemetry-story"
 
 const pixel = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
 
@@ -87,6 +93,8 @@ function ComposerStory(props: {
   /** File search waits for the story's "Return files" button, like a slow server. */
   fileSearch?: boolean
   suggestionBoundary?: () => HTMLElement | undefined
+  /** Story-only live telemetry accessor; production receives the session owner's accessor. */
+  telemetry?: ComposerTelemetryStoryAccess
 }) {
   const [fileSearch, setFileSearch] = createStore<{ pending?: string }>({})
   let returnFiles: (() => void) | undefined
@@ -455,6 +463,7 @@ function ComposerStory(props: {
         model={model}
         borderUnderlay
         suggestionBoundary={props.suggestionBoundary}
+        telemetry={props.telemetry ? { live: props.telemetry } : undefined}
       />
       <Show when={props.fileSearch}>
         <button
@@ -507,6 +516,40 @@ type FlowArgs = {
   fallbackState?: "model" | "off" | "inactive" | "unavailable"
   fallbackHidden?: boolean
   fallbackHiddenSpeed?: boolean
+  step?: TelemetryStep
+}
+
+function TelemetryLifecycleStory(props: FlowArgs) {
+  const [state, setState] = createStore<{ step: TelemetryStep }>({ step: props.step ?? "prefill-37" })
+  const telemetry = createMemo(() => liveTelemetryForStep(state.step))
+
+  return (
+    <div class="mx-auto flex w-[min(920px,calc(100vw-32px))] flex-col gap-3">
+      <div class="flex flex-wrap items-center gap-2 rounded-lg border border-v2-border-border-base bg-v2-background-bg-base p-2">
+        <label class="flex items-center gap-2 text-13-regular text-v2-text-text-muted">
+          Telemetry state
+          <select
+            data-slot="telemetry-story-step"
+            class="h-8 rounded-md border border-v2-border-border-base bg-v2-background-bg-base px-2 text-13-regular"
+            value={state.step}
+            onChange={(event) => {
+              // SAFETY: the option values come from `telemetrySteps`, whose ids are TelemetryStep.
+              const next = event.currentTarget.value as TelemetryStep
+              setState("step", next)
+            }}
+          >
+            <For each={telemetrySteps}>{(step) => <option value={step.id}>{step.label}</option>}</For>
+          </select>
+        </label>
+        <output data-slot="telemetry-story-value" class="text-12-regular text-v2-text-text-faint">
+          <Show when={telemetry()} fallback="No live value">
+            {(live) => `${live().phase} · ${live().generationState}`}
+          </Show>
+        </output>
+      </div>
+      <ComposerStory {...props} telemetry={telemetry} />
+    </div>
+  )
 }
 
 export default {
@@ -698,6 +741,18 @@ export const ToolbarOverflow = {
       <ComposerStory {...args} longLabels />
     </div>
   ),
+}
+
+export const TelemetryLifecycle = {
+  args: {
+    prompt: text("Keep the live telemetry slot compact"),
+    working: true,
+    alternate: "queue",
+    longLabels: true,
+    label: "Streaming",
+    step: "prefill-37",
+  },
+  render: (args: FlowArgs) => <TelemetryLifecycleStory {...args} />,
 }
 
 export const DemoFirstClassSkillIDs = {

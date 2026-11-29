@@ -11,6 +11,7 @@ import {
   Show,
   Suspense,
   lazy,
+  type Accessor,
   type JSX,
 } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -31,6 +32,8 @@ import { MenuScroll } from "@opencode/ui/menu-scroll"
 import { Tooltip } from "@opencode/ui/tooltip"
 import { AttachmentCard } from "@opencode/session-ui/attachment-card"
 import { useMarkdown } from "@opencode/session-ui/context/markdown"
+import { formatLiveTelemetry } from "@opencode/session-ui/timeline/generation-telemetry"
+import type { LiveTelemetry } from "@/session/telemetry"
 import { ProgressCircle } from "@opencode/ui/progress-circle"
 import type { Upload } from "../attachments/uploads"
 import { CommentCard, commentCardTarget, quoteTooltip } from "@opencode/session-ui/comment-card"
@@ -100,6 +103,23 @@ export type ComposerEditorProps = {
   queueFirstLabel?: string
   exitShellKeybind?: string[]
   suggestionBoundary?: () => HTMLElement | undefined
+  telemetry?: {
+    live: Accessor<LiveTelemetry | undefined>
+  }
+}
+
+function ComposerTelemetry(props: { value: string | undefined; class?: string }) {
+  // The wrapper inherits the row's direction so its logical inline margins follow RTL. Only the value itself is LTR.
+  return (
+    <Show when={props.value}>
+      <span
+        data-slot="composer-telemetry"
+        class={`me-1 inline-flex min-w-[92px] shrink-0 items-center whitespace-nowrap text-[13px] font-[440] leading-[var(--line-height-compact)] tracking-[-0.04px] tabular-nums text-v2-text-text-faint ${props.class ?? ""}`}
+      >
+        <span dir="ltr">{props.value}</span>
+      </span>
+    </Show>
+  )
 }
 
 export function ComposerEditor(props: ComposerEditorProps) {
@@ -187,6 +207,10 @@ export function ComposerEditor(props: ComposerEditorProps) {
   }
 
   const mode = createMemo(() => props.controller.mode())
+
+  const telemetryText = createMemo(() =>
+    mode() === "normal" ? formatLiveTelemetry(props.telemetry?.live()?.measurement, i18n.locale()) : undefined,
+  )
 
   const buttons = createMemo(() => ({
     opacity: mode() === "normal" ? 1 : 0,
@@ -584,6 +608,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
                   </span>
                 </Button>
               </Show>
+              <ComposerTelemetry value={telemetryText()} />
               <ComposerEditorSubmitButton
                 mode={mode()}
                 stopping={view.submit.stopping()}
@@ -599,10 +624,13 @@ export function ComposerEditor(props: ComposerEditorProps) {
         </div>
       </form>
       <Show when={touch()}>
-        <Show when={dock()} fallback={<ComposerEditorTouchBar controller={props.controller} />}>
+        <Show
+          when={dock()}
+          fallback={<ComposerEditorTouchBar controller={props.controller} telemetryText={telemetryText()} />}
+        >
           {(mount) => (
             <Portal mount={mount()}>
-              <ComposerEditorTouchBar controller={props.controller} docked />
+              <ComposerEditorTouchBar controller={props.controller} docked telemetryText={telemetryText()} />
             </Portal>
           )}
         </Show>
@@ -1612,7 +1640,7 @@ function ComposerEditorSubmitButton(props: {
 // The composer's actions on a touch device, where Return only adds a line: this bar is the one way to send, steer,
 // queue or stop, and every target is at least 44px. Docked, it spans the bottom of the shell, which is the top of the
 // keyboard while one is open. Buttons keep the editor focused so the keyboard stays open.
-function ComposerEditorTouchBar(props: { controller: ComposerEditorModel; docked?: boolean }) {
+function ComposerEditorTouchBar(props: { controller: ComposerEditorModel; docked?: boolean; telemetryText?: string }) {
   const i18n = useI18n()
   const view = props.controller.view
   const keep = (event: MouseEvent) => event.preventDefault()
@@ -1714,6 +1742,7 @@ function ComposerEditorTouchBar(props: { controller: ComposerEditorModel; docked
         </For>
       </Show>
       <div class="flex-1" />
+      <ComposerTelemetry value={props.telemetryText} class="ms-2" />
       <Show
         when={!view.submit.stopping()}
         fallback={

@@ -10564,6 +10564,7 @@
                     "session.archived",
                     "session.unarchived",
                     "session.usage.updated",
+                    "session.telemetry",
                     "session.deleted",
                     "session.forked",
                     "session.inbox.delivered",
@@ -10678,6 +10679,7 @@
                           "session.archived",
                           "session.unarchived",
                           "session.usage.updated",
+                          "session.telemetry",
                           "session.deleted",
                           "session.forked",
                           "session.inbox.delivered",
@@ -19716,6 +19718,12 @@
               }
             ]
           },
+          "mlxTelemetry": {
+            "type": "boolean"
+          },
+          "splashTelemetry": {
+            "type": "boolean"
+          },
           "splashAdaptiveSseTimeout": {
             "type": "boolean"
           },
@@ -25093,6 +25101,12 @@
               }
             ]
           },
+          "mlxTelemetry": {
+            "type": "boolean"
+          },
+          "splashTelemetry": {
+            "type": "boolean"
+          },
           "splashAdaptiveSseTimeout": {
             "type": "boolean"
           },
@@ -28500,6 +28514,9 @@
           },
           {
             "$ref": "#/components/schemas/session.usage.updated"
+          },
+          {
+            "$ref": "#/components/schemas/session.telemetry"
           },
           {
             "$ref": "#/components/schemas/session.deleted"
@@ -33015,6 +33032,110 @@
           }
         },
         "required": ["id", "created", "type", "durable", "data"],
+        "additionalProperties": false
+      },
+      "session.telemetry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Event.ID"
+          },
+          "created": {
+            "type": "number"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["session.telemetry"]
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location.Ref"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "sessionID": {
+                "$ref": "#/components/schemas/Session.ID"
+              },
+              "assistantMessageID": {
+                "$ref": "#/components/schemas/Session.Message.ID"
+              },
+              "attemptID": {
+                "$ref": "#/components/schemas/Event.ID"
+              },
+              "attemptSequence": {
+                "type": "integer",
+                "maximum": 9007199254740991,
+                "exclusiveMinimum": 0
+              },
+              "phase": {
+                "type": "string",
+                "enum": ["start", "prefill", "decode", "complete", "discard"]
+              },
+              "generationState": {
+                "type": "string",
+                "enum": ["awaiting-output", "output-started", "stream-ended"]
+              },
+              "measurements": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "metric": {
+                          "type": "string",
+                          "enum": ["prefill-progress"]
+                        },
+                        "processed": {
+                          "type": "number"
+                        },
+                        "total": {
+                          "type": "number"
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": ["provider-native", "estimated"]
+                        },
+                        "approximate": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": ["metric", "processed", "total", "source", "approximate"],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "metric": {
+                          "type": "string",
+                          "enum": ["decode-rate"]
+                        },
+                        "tokensPerSecond": {
+                          "type": "number"
+                        },
+                        "source": {
+                          "type": "string",
+                          "enum": ["provider-native", "estimated"]
+                        },
+                        "approximate": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": ["metric", "tokensPerSecond", "source", "approximate"],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "required": ["sessionID", "assistantMessageID", "attemptID", "attemptSequence", "phase", "measurements"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "created", "type", "data"],
         "additionalProperties": false
       },
       "session.text.delta": {

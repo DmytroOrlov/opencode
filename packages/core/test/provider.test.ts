@@ -67,6 +67,8 @@ describe("Provider", () => {
         apiKey: "secret",
         reasoningEffort: "high",
         chunkTimeout: 1000,
+        mlxTelemetry: true,
+        splashTelemetry: false,
         splashAdaptiveSseTimeout: true,
         compaction: { type: "native" },
         cache: { ttl: "1h" },

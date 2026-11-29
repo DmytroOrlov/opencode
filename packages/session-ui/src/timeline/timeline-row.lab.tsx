@@ -11,6 +11,7 @@ import type { SessionDocument } from "../document"
 import { SessionTimeline } from "./session-timeline"
 import { CommentCard, commentCardTarget } from "../message/comment-card"
 import type { ReasoningMode } from "./projection"
+import type { TimelineTelemetry } from "./generation-telemetry"
 import { CurrentSessionProviders, CurrentSessionTimelineStory } from "../storybook/current-session-story"
 import {
   CURRENT_SESSION_ID,
@@ -71,13 +72,73 @@ export const StreamingReasoningAndText = {
   ),
 }
 
+type ResponseSpeedProvenance = "native" | "estimated" | "approximate-native"
+
+const responseSpeedTelemetry = (args: {
+  measured: boolean
+  provenance: ResponseSpeedProvenance
+  laterToolOnly: boolean
+}) => {
+  const replyRate =
+    args.provenance === "native"
+      ? ({ metric: "decode-rate", tokensPerSecond: 46.9, source: "provider-native", approximate: false } as const)
+      : ({
+          metric: "decode-rate",
+          tokensPerSecond: 46.9,
+          source: args.provenance === "estimated" ? "estimated" : "provider-native",
+          approximate: true,
+        } as const)
+
+  return (assistantMessageID: string): TimelineTelemetry | undefined => {
+    if (assistantMessageID === "msg_speed_inspect")
+      return {
+        attemptID: "evt_speed_inspect",
+        attemptSequence: 1,
+        phase: "complete",
+        measurements: [{ metric: "decode-rate", tokensPerSecond: 48, source: "provider-native", approximate: false }],
+      }
+
+    if (assistantMessageID === "msg_speed_reply" && args.measured)
+      return {
+        attemptID: "evt_speed_reply",
+        attemptSequence: 2,
+        phase: "complete",
+        measurements: [replyRate],
+      }
+
+    if (assistantMessageID === "msg_speed_tool" && args.laterToolOnly)
+      return {
+        attemptID: "evt_speed_tool",
+        attemptSequence: 3,
+        phase: "complete",
+        measurements: [{ metric: "decode-rate", tokensPerSecond: 12.3, source: "provider-native", approximate: false }],
+      }
+
+    return undefined
+  }
+}
+
 export const ResponseSpeed = {
-  args: { measured: true, steered: false },
-  render: (args: { measured: boolean; steered: boolean }) => (
+  args: {
+    measured: true,
+    steered: false,
+    provenance: "native",
+    laterToolOnly: false,
+    renderer: "current",
+  },
+  render: (args: {
+    measured: boolean
+    steered: boolean
+    provenance: ResponseSpeedProvenance
+    laterToolOnly: boolean
+    renderer: "current" | "next"
+  }) => (
     <CurrentSessionTimelineStory
       title="Response speed"
-      description="Hover the response to reveal tokens per second across both model steps."
+      description="Hover the response to reveal its own request-local tokens per second, not the turn aggregate."
       width="720px"
+      renderer={args.renderer}
+      telemetry={responseSpeedTelemetry(args)}
       document={{
         sessionID: CURRENT_SESSION_ID,
         status: { type: "idle" },
@@ -125,6 +186,36 @@ export const ResponseSpeed = {
               completed: STORY_TIME + 302_000,
             },
           },
+          ...(args.laterToolOnly
+            ? [
+                {
+                  id: "msg_speed_tool",
+                  type: "assistant" as const,
+                  agent: "build",
+                  model: STORY_MODEL,
+                  content: [
+                    {
+                      type: "tool" as const,
+                      id: "tool_speed_later",
+                      name: "read",
+                      state: {
+                        status: "completed" as const,
+                        input: { path: "src/a.ts" },
+                        content: [{ type: "text" as const, text: "read" }],
+                        metadata: {},
+                      },
+                      time: {
+                        created: STORY_TIME + 302_100,
+                        ran: STORY_TIME + 302_200,
+                        completed: STORY_TIME + 302_300,
+                      },
+                    },
+                  ],
+                  tokens: { input: 10, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+                  time: { created: STORY_TIME + 302_100, completed: STORY_TIME + 302_300 },
+                },
+              ]
+            : []),
           { id: "msg_speed_idle", type: "idle", outcome: "succeeded", time: { created: STORY_TIME + 302_000 } },
         ],
       }}
@@ -604,6 +695,31 @@ export const PromptWithAttachments = {
       presentation={attachmentsAndCommentsPresentation}
       width="480px"
     />
+  ),
+}
+
+export const QuoteAttachments = {
+  render: () => (
+    <div
+      style={{
+        padding: "24px",
+        display: "grid",
+        "grid-template-columns": "minmax(0, 1fr)",
+        gap: "8px",
+        width: "360px",
+        "max-width": "100%",
+      }}
+    >
+      <CommentCard comment="Remove this" target={{ type: "quote", text: "The menu is hovered." }} wide />
+      <CommentCard
+        comment="Can we make this smaller?"
+        target={{
+          type: "quote",
+          text: "It has a 32px minimum, capped at the track height. The remaining space is reserved for the timeline content.",
+        }}
+        wide
+      />
+    </div>
   ),
 }
 

@@ -355,6 +355,7 @@ function MessageTimelineView(
     },
     actions: props.actions,
     timelineDetail: props.data.timelineDetail,
+    telemetry: props.data.telemetry,
     disclosure: virtualized.disclosure,
     centered: () => props.centered,
     padding: turnPadding,
