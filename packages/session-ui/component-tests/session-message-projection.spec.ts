@@ -1,48 +1,129 @@
 import { expect, story } from "../../stories/playwright/story"
 
-story("reveals turn speed with the response footer", async ({ mount, page }) => {
-  const timeline = await mount("current-session-timeline-rows--response-speed", { args: { steered: true } })
+const responseSpeedRenderers = ["current", "next"] as const
 
-  const footer = timeline.locator('[data-slot="text-part-copy-wrapper"]').last()
+async function mountResponseSpeed(
+  mount: (
+    id: string,
+    options?: { args?: Record<string, string | boolean> },
+  ) => Promise<import("@playwright/test").Locator>,
+  args: Record<string, string | boolean>,
+) {
+  return mount("current-session-timeline-rows--response-speed", { args })
+}
 
-  const meta = footer.locator('[data-slot="text-part-meta"]')
+story("reveals request-local speed with the response footer", async ({ mount, page }) => {
+  for (const renderer of responseSpeedRenderers) {
+    await page.setViewportSize({ width: 1000, height: 844 })
+    const timeline = await mountResponseSpeed(mount, { steered: true, renderer })
+    const footer = timeline.locator('[data-slot="text-part-copy-wrapper"]').last()
+    const meta = footer.locator('[data-slot="text-part-meta"]')
+    const speed = meta.locator('[data-slot="text-part-meta-speed"]')
 
-  const speed = meta.locator('[data-slot="text-part-meta-speed"]')
-
-  await page.evaluate(() => document.fonts.ready.then(() => undefined))
-  await expect(meta.locator('[data-slot="text-part-meta-item"]').last()).toHaveText("5m 2s")
-  await expect(speed).toHaveText("·60.0 tok/s")
-  await timeline.getByText("The timeline checks passed.", { exact: false }).hover()
-  await expect(footer).toHaveCSS("opacity", "1")
-  await expect(speed).toBeVisible()
-
-  for (const width of [1000, 390]) {
-    await page.setViewportSize({ width, height: 844 })
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+    await expect(meta.locator('[data-slot="text-part-meta-item"]').last()).toHaveText("5m 2s")
+    await expect(speed).toHaveText("·46.9 tok/s")
+    await expect(meta).not.toContainText("48.0")
+    await expect(meta).not.toContainText("60.0")
+    await expect(timeline.locator('[data-component="session-generation-rate"]')).toHaveCount(0)
     await timeline.getByText("The timeline checks passed.", { exact: false }).hover()
+    await expect(footer).toHaveCSS("opacity", "1")
     await expect(speed).toBeVisible()
-    expect(
-      await speed.evaluate((element) => {
-        const box = element.getBoundingClientRect()
 
-        const parent = element.parentElement!.getBoundingClientRect()
+    for (const width of [1000, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      await timeline.getByText("The timeline checks passed.", { exact: false }).hover()
+      await expect(speed).toBeVisible()
+      expect(
+        await speed.evaluate((element) => {
+          const box = element.getBoundingClientRect()
 
-        return box.left >= parent.left && box.right <= parent.right + 1
-      }),
-    ).toBe(true)
-    await footer.getByRole("button", { name: "Copy response", exact: true }).hover()
-    await expect(speed).toBeVisible()
+          const parent = element.parentElement!.getBoundingClientRect()
+
+          return box.left >= parent.left && box.right <= parent.right + 1
+        }),
+      ).toBe(true)
+      await footer.getByRole("button", { name: "Copy response", exact: true }).hover()
+      await expect(speed).toBeVisible()
+    }
   }
 })
 
-story("omits turn speed when a model step has no streaming time", async ({ mount }) => {
-  const timeline = await mount("current-session-timeline-rows--response-speed", { args: { measured: false } })
+story("omits request-local speed when the owning request has no retained telemetry", async ({ mount }) => {
+  for (const renderer of responseSpeedRenderers) {
+    const timeline = await mountResponseSpeed(mount, { measured: false, renderer })
+    const meta = timeline.locator('[data-slot="text-part-meta"]').last()
 
-  const meta = timeline.locator('[data-slot="text-part-meta"]')
+    await timeline.getByText("The timeline checks passed.", { exact: false }).hover()
+    await meta.hover()
+    await expect(meta).toContainText("5m 2s")
+    await expect(meta.locator('[data-slot="text-part-meta-speed"]')).toHaveCount(0)
+    await expect(timeline.locator('[data-slot="text-part-meta-speed"]')).toHaveCount(0)
+  }
+})
 
-  await timeline.getByText("The timeline checks passed.", { exact: false }).hover()
-  await meta.hover()
-  await expect(meta).toContainText("5m 2s")
-  await expect(meta.locator('[data-slot="text-part-meta-speed"]')).toHaveCount(0)
+story("keeps provenance and ignores older or later unrelated rates", async ({ mount }) => {
+  for (const renderer of responseSpeedRenderers) {
+    for (const [provenance, expected] of [
+      ["native", "·46.9 tok/s"],
+      ["estimated", "·~46.9 tok/s"],
+      ["approximate-native", "·~46.9 tok/s"],
+    ] as const) {
+      const timeline = await mountResponseSpeed(mount, { renderer, provenance })
+      const footer = timeline.locator('[data-slot="text-part-copy-wrapper"]').last()
+      const meta = footer.locator('[data-slot="text-part-meta"]')
+      const speed = meta.locator('[data-slot="text-part-meta-speed"]')
+
+      await timeline.getByText("The timeline checks passed.", { exact: false }).hover()
+      await expect(speed).toHaveText(expected)
+      await expect(meta).not.toContainText("48.0")
+      await expect(meta).not.toContainText("60.0")
+      await expect(timeline.locator('[data-component="session-generation-rate"]')).toHaveCount(0)
+    }
+
+    const timeline = await mountResponseSpeed(mount, { renderer, laterToolOnly: true })
+    const footer = timeline.locator('[data-slot="text-part-copy-wrapper"]').last()
+
+    await timeline.getByText("The timeline checks passed.", { exact: false }).hover()
+    await expect(footer.locator('[data-slot="text-part-meta-speed"]')).toHaveText("·46.9 tok/s")
+    await expect(timeline.locator('[data-slot="text-part-meta-speed"]')).toHaveCount(1)
+    await expect(timeline.locator('[data-component="session-generation-rate"]')).toHaveCount(0)
+  }
+})
+
+story("omits speed after telemetry loss instead of reconstructing it from history", async ({ mount }) => {
+  for (const renderer of responseSpeedRenderers) {
+    const timeline = await mountResponseSpeed(mount, { measured: false, renderer })
+    const meta = timeline.locator('[data-slot="text-part-meta"]').last()
+
+    await timeline.getByText("The timeline checks passed.", { exact: false }).hover()
+    await expect(meta).toContainText("5m 2s")
+    await expect(meta.locator('[data-slot="text-part-meta-speed"]')).toHaveCount(0)
+    await expect(timeline.locator('[data-component="session-generation-rate"]')).toHaveCount(0)
+    await expect(timeline.getByText("48.0 tok/s", { exact: false })).toHaveCount(0)
+    await expect(meta).not.toContainText("0.0 tok/s")
+  }
+})
+
+story("keeps quote attachment icons fixed while long text truncates", async ({ mount, page }) => {
+  const gallery = await mount("current-session-timeline-rows--quote-attachments")
+
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+
+  for (const title of ["Remove this", "Can we make this smaller?"]) {
+    const icon = gallery
+      .locator('[data-component="attachment-card"]')
+      .filter({ hasText: title })
+      .locator('[data-slot="icon-svg"]')
+
+    await expect(icon).toHaveCSS("width", "12px")
+    await expect(icon).toHaveCSS("height", "12px")
+  }
+
+  const label = gallery.locator('[data-slot="attachment-card-label"]').filter({ hasText: "It has a 32px minimum" })
+
+  expect(await label.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
+  await expect(label).toHaveCSS("text-overflow", "ellipsis")
 })
 
 story.describe("message actions menu", () => {

@@ -669,6 +669,7 @@ export function ActiveSessionComposerRegion(props: {
                     borderUnderlay
                     readOnly={props.model.queue.undoing()}
                     suggestionBoundary={props.suggestionBoundary}
+                    telemetry={props.session.telemetry}
                   />
                 </VoiceComposer>
               </Show>

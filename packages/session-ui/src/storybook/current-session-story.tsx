@@ -4,6 +4,9 @@ import { DataProvider, type ReadMediaUrlFn, type TurnDiffSource } from "../conte
 import type { SessionUserActions } from "../message/current-message"
 import type { SessionUserPresentation } from "../timeline/session-timeline"
 import { SessionTimeline } from "../timeline/session-timeline"
+import { timelinePresets } from "../timeline/detail"
+import type { TimelineTelemetry } from "../timeline/generation-telemetry"
+import { NextSessionTimeline } from "../timeline-next/stories/session-timeline"
 import { FileComponentProvider } from "@opencode/ui/context/file"
 import { Button } from "@opencode/ui/button"
 import { Show, createMemo, createSignal, type JSX } from "solid-js"
@@ -99,6 +102,8 @@ export function CurrentSessionTimelineStory(props: {
   turnDiffs?: boolean
   turnDiff?: TurnDiffSource
   readMedia?: ReadMediaUrlFn
+  renderer?: "current" | "next"
+  telemetry?: (assistantMessageID: string) => TimelineTelemetry | undefined
 }) {
   // Inline story documents rebuild their messages on every prop read, and the timeline projection keys text by identity.
   const document = createMemo(() => props.document)
@@ -138,14 +143,27 @@ export function CurrentSessionTimelineStory(props: {
           {(revision) => (
             <div data-story-revision={revision}>
               <CurrentSessionProviders document={document()} readMedia={props.readMedia} turnDiff={props.turnDiff}>
-                <SessionTimeline
-                  document={document()}
-                  presentation={props.presentation}
-                  actions={actions}
-                  shellToolDefaultOpen={props.shellToolDefaultOpen}
-                  editToolDefaultOpen={props.editToolDefaultOpen}
-                  turnDiffs={props.turnDiffs}
-                />
+                <Show
+                  when={props.renderer !== "next"}
+                  fallback={
+                    <NextSessionTimeline
+                      document={document()}
+                      timelineDetail={timelinePresets[2]!.value}
+                      turnDiffs={props.turnDiffs}
+                      telemetry={props.telemetry}
+                    />
+                  }
+                >
+                  <SessionTimeline
+                    document={document()}
+                    presentation={props.presentation}
+                    actions={actions}
+                    shellToolDefaultOpen={props.shellToolDefaultOpen}
+                    editToolDefaultOpen={props.editToolDefaultOpen}
+                    turnDiffs={props.turnDiffs}
+                    telemetry={props.telemetry}
+                  />
+                </Show>
               </CurrentSessionProviders>
             </div>
           )}

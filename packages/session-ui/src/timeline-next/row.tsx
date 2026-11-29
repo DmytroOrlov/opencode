@@ -35,6 +35,7 @@ import { FileChangeRuns, fileRuns, runDisclosureKey, ScriptChanges, taskAgentNam
 import { SessionRetry } from "../components/session-retry"
 import { SessionError } from "../components/session-error"
 import type { TimelineDetail } from "../timeline/detail"
+import { selectFinalGenerationRate, type TimelineTelemetry } from "../timeline/generation-telemetry"
 import { TimelineRow, type PartRef } from "../timeline/timeline-row"
 import { userMessageRuns, userRunSpring } from "../timeline/user-runs"
 import { IDLE_TURN_PHASE, sameRef, viewTurnPhase } from "../timeline/turn-phase-machine"
@@ -93,6 +94,8 @@ export function createNextTimelineRowRenderer(input: {
   actions?: SessionUserActions
   timelineDetail: Accessor<TimelineDetail>
   foldUserMessages?: Accessor<boolean>
+  /** The session owner's retained per-assistant-message attempt telemetry. */
+  telemetry?: (assistantMessageID: string) => TimelineTelemetry | undefined
   disclosure: {
     value: (key: string) => boolean | undefined
     set: (key: string, open: boolean) => void
@@ -672,20 +675,23 @@ export function createNextTimelineRowRenderer(input: {
       return value.steps.length > 0 ? value : undefined
     })
 
-    const turnTokensPerSecond = createMemo(() => {
+    // The response footer's own successfully completed physical attempt owns the final rate. If it has no measurement,
+    // the rate is omitted; an older attempt of that message is never borrowed to fill it, and a later unrelated message
+    // in the turn is not this represented attempt.
+    const finalGenerationRate = createMemo(() => {
       const current = ref()
 
       if (!current || copyContentID(row().userMessageID) !== current.partID) return undefined
 
-      const messages = input.projection.assistantMessagesByParent().get(row().userMessageID) ?? emptyAssistantMessages
+      const owner = message()
 
-      const last = messages.at(-1)
+      if (!owner) return undefined
 
-      if (!last) return undefined
-
-      return SessionTurn.tokensPerSecond(turns().messages, last, {
-        index: turns().indexes.get(last.id),
-        legacy: turns().legacy,
+      return selectFinalGenerationRate({
+        error: Boolean(owner.error),
+        completed: owner.time.completed !== undefined,
+        finish: owner.finish,
+        telemetry: input.telemetry?.(owner.id),
       })
     })
 
@@ -703,7 +709,7 @@ export function createNextTimelineRowRenderer(input: {
                 showAssistantCopyPartID={copyContentID(row().userMessageID)}
                 keepCopyVisible={latestCopyTurn() === row().userMessageID}
                 turnDurationMs={duration(row().userMessageID)}
-                turnTokensPerSecond={turnTokensPerSecond()}
+                finalGenerationRate={finalGenerationRate()}
                 sources={turnSourcesValue()}
                 onOpenSources={() => sourcesHost?.open(row().userMessageID)}
                 defaultOpen={defaultOpen()}

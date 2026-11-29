@@ -7,6 +7,12 @@ import type { ComposerModel } from "./model"
 import { createComposerEditor } from "./editor/interaction"
 import type { ComposerPersistedState, ComposerSuggestion } from "./types"
 import { promptLength } from "./prompt-parts"
+import {
+  liveTelemetryForStep,
+  telemetrySteps,
+  type ComposerTelemetryStoryAccess,
+  type TelemetryStep,
+} from "./telemetry-story"
 
 // Every state of the real composer on a phone. On a touch device the composer shows its touch bar and Return only
 // adds a line; anywhere else the same page shows the desktop toolbar, which is the point.
@@ -94,7 +100,7 @@ const text = (content: string): ComposerPersistedState["prompt"] => [
   { type: "text", content, start: 0, end: content.length },
 ]
 
-function TouchComposer(props: { state: State; dock?: boolean }) {
+function TouchComposer(props: { state: State; telemetry?: ComposerTelemetryStoryAccess; dock?: boolean }) {
   const working = ["working", "steer", "queue", "editing"].includes(props.state)
 
   const [session, setSession] = createStore<{ working: boolean; fresh: boolean; log: string[]; variant: string }>({
@@ -236,14 +242,14 @@ function TouchComposer(props: { state: State; dock?: boolean }) {
         </Show>
       </div>
       <div class="shrink-0 px-2 pb-2">
-        <Composer model={model} borderUnderlay />
+        <Composer model={model} borderUnderlay telemetry={props.telemetry ? { live: props.telemetry } : undefined} />
       </div>
     </>
   )
 }
 
-function TouchStates(props: { state: State; dock?: boolean }) {
-  const [view, setView] = createStore({ state: props.state, generation: 0 })
+function TouchStates(props: { state: State; telemetry?: TelemetryStep; dock?: boolean }) {
+  const [view, setView] = createStore({ state: props.state, generation: 0, telemetry: props.telemetry ?? "none" })
   createEffect(
     on(
       () => props.state,
@@ -257,6 +263,7 @@ function TouchStates(props: { state: State; dock?: boolean }) {
   touch.addEventListener("change", sync)
   onCleanup(() => touch.removeEventListener("change", sync))
   const key = createMemo(() => `${view.state}:${view.generation}`)
+  const telemetry = createMemo<ComposerTelemetryStoryAccess>(() => () => liveTelemetryForStep(view.telemetry))
 
   return (
     <div
@@ -288,8 +295,26 @@ function TouchStates(props: { state: State; dock?: boolean }) {
           {device.touch ? "touch" : "mouse"}
         </span>
       </header>
+      <div class="flex shrink-0 items-center gap-2 border-b border-v2-border-border-base px-3 py-2">
+        <label class="flex min-w-0 flex-1 items-center gap-2 text-12-regular text-v2-text-text-faint">
+          Telemetry
+          <select
+            data-slot="telemetry-story-step"
+            aria-label="Telemetry state"
+            class="h-8 min-w-0 flex-1 rounded-md border border-v2-border-border-base bg-v2-background-bg-base px-2 text-12-regular"
+            value={view.telemetry}
+            onChange={(event) => {
+              // SAFETY: the option values come from `telemetrySteps`, whose ids are TelemetryStep.
+              const next = event.currentTarget.value as TelemetryStep
+              setView("telemetry", next)
+            }}
+          >
+            <For each={telemetrySteps}>{(step) => <option value={step.id}>{step.label}</option>}</For>
+          </select>
+        </label>
+      </div>
       <Show keyed when={key()}>
-        <TouchComposer state={view.state} dock={props.dock} />
+        <TouchComposer state={view.state} telemetry={telemetry()} dock={props.dock} />
       </Show>
       {/* Stands in for the shell's slot, so the touch bar docks to the bottom as it does in the app. */}
       <Show when={props.dock !== false}>
@@ -302,11 +327,22 @@ function TouchStates(props: { state: State; dock?: boolean }) {
 export default {
   title: "OpenCode/Composer/Touch",
   parameters: { layout: "fullscreen" },
-  args: { state: "steer", dock: true },
+  args: { state: "steer", telemetry: "none", dock: true },
   argTypes: {
     state: { control: "select", options: states.map((state) => state.id) },
+    telemetry: { control: "select", options: telemetrySteps.map((step) => step.id) },
   },
-  render: (args: { state: State; dock?: boolean }) => <TouchStates state={args.state} dock={args.dock} />,
+  render: (args: { state: State; telemetry: TelemetryStep; dock?: boolean }) => (
+    <TouchStates state={args.state} telemetry={args.telemetry} dock={args.dock} />
+  ),
 }
 
 export const States = {}
+
+export const TelemetryDocked = {
+  args: { state: "steer", telemetry: "estimate", dock: true },
+}
+
+export const TelemetryUndocked = {
+  args: { state: "steer", telemetry: "estimate", dock: false },
+}

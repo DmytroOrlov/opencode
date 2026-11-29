@@ -17,6 +17,17 @@ import { useWorkspaceLocation, WorkspaceLocationContext } from "@/workspaces/loc
 import { createTimelineCacheEntryState, transitionTimelineCacheEntry } from "./cache-machine"
 import type { TimelineSessionSource } from "./controller"
 
+// data-model.md SessionModelTelemetry.live and .attempt
+export function gateTimelineTelemetry(
+  telemetry: TimelineSessionSource["telemetry"],
+  active: Accessor<boolean>,
+): TimelineSessionSource["telemetry"] {
+  return {
+    live: () => (active() ? telemetry.live() : undefined),
+    attempt: (id) => (active() ? telemetry.attempt(id) : undefined),
+  }
+}
+
 export function createTimelineCache(
   session: TimelineSessionSource,
   render: (source: TimelineSessionSource, active: Accessor<boolean>) => JSX.Element,
@@ -100,6 +111,7 @@ export function createTimelineCache(
                 status: select(session.data.status),
               },
               history: { messages: select(session.history.messages) },
+              telemetry: gateTimelineTelemetry(session.telemetry, active),
             },
             active,
           )

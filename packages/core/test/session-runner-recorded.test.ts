@@ -6,6 +6,7 @@ import { Database } from "@opencode/core/database/database"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNodePlatform } from "@opencode/core/effect/app-node-platform"
 import { LayerNode } from "@opencode/util/effect/layer-node"
+import { httpClientLayer } from "@opencode/util/effect/app-node-platform"
 import { Bus } from "@opencode/core/bus"
 import { EventTable } from "@opencode/core/event/sql"
 import { Permission } from "@opencode/core/permission"
@@ -40,6 +41,7 @@ import { IdentityPlugin } from "@opencode/core/plugin/identity"
 import { describe, expect } from "bun:test"
 import { eq } from "drizzle-orm"
 import { Effect, Layer, Option, Tracer } from "effect"
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import path from "node:path"
 import { testEffect } from "./lib/effect"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
@@ -54,7 +56,35 @@ if (process.env.RECORD === "true") {
   HttpRecorder.removeCassetteSync(cassetteName, { directory: cassetteDirectory })
 }
 const cassette = HttpRecorder.layerFetch(cassetteName, { directory: cassetteDirectory })
-const executor = RequestExecutor.layer.pipe(Layer.provide(cassette))
+// Keep the real platform sender and its request-local generation claim. Replace only the final fetch with
+// the cassette, rather than bypassing the sender by replacing its entire HttpClient.
+const recordedSender = Layer.unwrap(
+  Effect.gen(function* () {
+    const recorded = yield* HttpClient.HttpClient
+    const context = yield* Effect.context<never>()
+    return httpClientLayer(async (input, init) => {
+      const web = input instanceof Request ? new Request(input, init) : new Request(String(input), init)
+      return Effect.runPromiseWith(context)(
+        Effect.gen(function* () {
+          const request = HttpClientRequest.fromWeb(web)
+          const sent = web.body
+            ? HttpClientRequest.bodyUint8Array(
+                request,
+                new Uint8Array(yield* Effect.promise(() => web.arrayBuffer())),
+                web.headers.get("content-type") ?? undefined,
+              )
+            : request
+          const response = yield* recorded.execute(sent)
+          const replay = HttpClientResponse.toWeb(response)
+          if (Option.isNone(replay)) return yield* Effect.die("Expected a Web response from the cassette")
+          return replay.value
+        }),
+        { signal: web.signal },
+      )
+    })
+  }),
+).pipe(Layer.provide(cassette))
+const executor = RequestExecutor.layer.pipe(Layer.provide(recordedSender))
 const client = LLMClient.layer.pipe(Layer.provide(executor))
 const permission = permissionLayer()
 const model = OpenAIChat.route
@@ -265,8 +295,10 @@ describe("SessionRunnerLLM recorded", () => {
       expect(turn.filter((span) => span.attributes.get("session.id") !== sessionID).map((span) => span.name)).toEqual(
         [],
       )
-      const attempt = turn.find((span) => span.name === "SessionStep.attempt")
-      expect(Object.fromEntries(attempt?.attributes ?? [])).toMatchObject({
+      const attempts = turn.filter((span) => span.name === "SessionStep.attempt")
+      expect(attempts).toHaveLength(1)
+      const attempt = attempts[0]!
+      expect(Object.fromEntries(attempt.attributes)).toMatchObject({
         "gen_ai.agent.name": "build",
         "gen_ai.provider.name": "openai",
         "gen_ai.request.model": "gpt-4o-mini",
@@ -275,15 +307,34 @@ describe("SessionRunnerLLM recorded", () => {
         "gen_ai.usage.output_tokens": 2,
         "opencode.usage.cost_usd": 0,
       })
-      expect(attempt?.attributes.get("opencode.llm.first_output_ms")).toBeNumber()
-      // The provider stream has its own span under the attempt, so model time splits from tool time.
-      const stream = turn.find((span) => span.name === "LLM.stream")
-      expect(Option.getOrUndefined(stream!.parent)?.spanId).toBe(attempt!.spanId)
-      expect(Object.fromEntries(stream!.attributes)).toMatchObject({
+      expect(attempt.attributes.get("opencode.llm.first_output_ms")).toBeNumber()
+      // The provider stream starts before the sender can accept a physical attempt. The late claim therefore
+      // belongs beneath the stream's trace context, not the other way around. The stream and attempt retain
+      // separate lifetimes (provider work versus the accepted generation and its settlement).
+      const streams = turn.filter((span) => span.name === "LLM.stream")
+      expect(streams).toHaveLength(1)
+      const stream = streams[0]!
+      const ancestors: string[] = []
+      let parent = Option.getOrUndefined(attempt.parent)
+      while (parent !== undefined && !ancestors.includes(parent.spanId)) {
+        ancestors.push(parent.spanId)
+        const recordedParent = turn.find((span) => span.spanId === parent!.spanId)
+        parent = recordedParent === undefined ? undefined : Option.getOrUndefined(recordedParent.parent)
+      }
+      if (!ancestors.includes(stream.spanId)) {
+        console.error("Recorded trace ancestry:", turn.map((span) => ({
+          name: span.name,
+          id: span.spanId,
+          parent: Option.getOrUndefined(span.parent)?.spanId,
+        })))
+      }
+      expect(ancestors).toContain(stream.spanId)
+      expect(Object.fromEntries(stream.attributes)).toMatchObject({
         "gen_ai.provider.name": "openai",
         "gen_ai.request.model": "gpt-4o-mini",
       })
-      expect(stream!.status._tag).toBe("Ended")
+      expect(stream.status._tag).toBe("Ended")
+      expect(attempt.status._tag).toBe("Ended")
     }).pipe(Effect.withSpan("fixture.request")),
   )
 })

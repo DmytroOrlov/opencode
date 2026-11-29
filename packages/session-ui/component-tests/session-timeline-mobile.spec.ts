@@ -25,7 +25,7 @@ story.describe("touch timeline", () => {
     await expect(responseMeta).not.toBeEmpty()
     await expect(responseMeta).not.toContainText("Build")
     await expect(responseMeta).not.toContainText("Sonnet")
-    await expect(responseMeta.locator('[data-slot="text-part-meta-speed"]')).toHaveText("·60.0 tok/s")
+    await expect(responseMeta.locator('[data-slot="text-part-meta-speed"]')).toHaveText("·46.9 tok/s")
     await expect(responseMeta.locator('[data-slot="text-part-meta-speed"]')).toBeHidden()
   })
 

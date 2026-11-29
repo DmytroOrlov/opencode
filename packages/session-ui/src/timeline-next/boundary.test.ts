@@ -14,6 +14,9 @@ const folder = path.join(packages, "session-ui/src/timeline-next")
 // The places that choose which timeline to show.
 const switches = ["app/src/session/timeline/controller.tsx", "app/src/session/timeline/message-timeline.tsx"]
 
+// The component-test story selects either renderer explicitly, without reading the setting.
+const storyRenderers = ["session-ui/src/storybook/current-session-story.tsx"]
+
 // The setting itself and where it is offered.
 const setting = [
   ...switches,
@@ -33,7 +36,9 @@ describe("New timeline boundary", () => {
       (file) => !inFolder(file.path) && /["'](@opencode\/session-ui\/|(\.\.\/)+)timeline-next\b/.test(file.text),
     )
 
-    expect(importers.map((file) => file.name).filter((name) => !switches.includes(name))).toEqual([])
+    expect(
+      importers.map((file) => file.name).filter((name) => !switches.includes(name) && !storyRenderers.includes(name)),
+    ).toEqual([])
   })
 
   test("only the setting's own files and the switches read the experiment", async () => {

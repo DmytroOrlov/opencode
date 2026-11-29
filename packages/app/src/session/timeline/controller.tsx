@@ -68,6 +68,7 @@ export type TimelineSessionSource = {
   identity: Pick<SessionModel["identity"], "params" | "sessionID" | "sessionKey">
   data: Pick<SessionModel["data"], "info" | "parent" | "parentID" | "status">
   history: Pick<SessionModel["history"], "messages">
+  telemetry: SessionModel["telemetry"]
 }
 
 export function createTimelineController(input: {
@@ -436,6 +437,9 @@ export function createTimelineController(input: {
       reasoningMode,
       shellToolPartsExpanded,
       editToolPartsExpanded,
+      // data-model.md SessionModelTelemetry.attempt and .live
+      telemetry: input.session.telemetry.attempt,
+      liveTelemetry: input.session.telemetry.live,
     },
     title: {
       view: createMemo(() => selectSessionHeaderTitleView(titleState())),

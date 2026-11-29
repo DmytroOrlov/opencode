@@ -29,6 +29,35 @@ async function reachByTab(page: Page, input: Locator, key: string) {
   throw new Error(`Tab never reached "${key}" from the draft`)
 }
 
+const telemetrySlot = (component: Locator) => component.locator('[data-slot="composer-telemetry"]')
+
+const storyTelemetryStep = (component: Locator) => component.locator('[data-slot="telemetry-story-step"]')
+
+/**
+ * Updates the story fixture without moving focus, so a test can prove that a
+ * telemetry publication does not steal the editor's or a control's focus. The
+ * fixture is a presentation input, not a production publication clock.
+ */
+async function setStoryTelemetryStep(component: Locator, step: string) {
+  await storyTelemetryStep(component).evaluate((element, value) => {
+    // SAFETY: the fixture's `data-slot="telemetry-story-step"` is the story's native <select>.
+    const select = element as HTMLSelectElement
+    select.value = value
+    select.dispatchEvent(new Event("change", { bubbles: true }))
+  }, step)
+}
+
+function sameBox(
+  actual: { x: number; y: number; width: number; height: number } | null,
+  expected: { x: number; y: number; width: number; height: number } | null,
+) {
+  if (!actual || !expected) throw new Error("Missing a measured box")
+  expect(Math.abs(actual.x - expected.x)).toBeLessThan(0.6)
+  expect(Math.abs(actual.y - expected.y)).toBeLessThan(0.6)
+  expect(Math.abs(actual.width - expected.width)).toBeLessThan(0.6)
+  expect(Math.abs(actual.height - expected.height)).toBeLessThan(0.6)
+}
+
 const modelControlTargets = (component: Locator) =>
   [
     ["composer-model", component.locator('[data-action="composer-model"]')],
@@ -1479,14 +1508,209 @@ story("offers the other slot's unlisted speed sibling as a row with its pair var
   await expect(dialog).toBeHidden()
 })
 
+story(
+  "renders one composer live slot only for an applicable attempt and keeps the toolbar stable",
+  async ({ mount, page }) => {
+    const component = await mount("opencode-composer-flow--telemetry-lifecycle", {
+      args: { alternate: "queue", longLabels: true, working: true },
+    })
+
+    const composer = component.locator('[data-component="composer"]')
+    const input = component.getByRole("textbox", { name: "Prompt", exact: true })
+    const controls = component.locator('[data-slot="composer-controls"]')
+    const actions = component.locator('[data-slot="composer-actions"]')
+    const slot = telemetrySlot(component)
+    const submit = component.locator('[data-action="composer-submit"]')
+    const alternate = component.locator('[data-action="composer-alternate-delivery"]')
+    const attach = component.locator('[data-action="composer-attach"]')
+    const model = component.locator('[data-action="composer-model"]')
+    const fallback = component.locator('[data-action="composer-fallback-model"]')
+    const variant = component.getByRole("button", { name: "Choose model variant", exact: true })
+    const chooseStep = (step: string) => storyTelemetryStep(component).selectOption(step)
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+
+    const labels = async () => ({
+      model: await model.textContent(),
+      fallback: await fallback.textContent(),
+      variant: await variant.textContent(),
+    })
+
+    await chooseStep("none")
+    await expect(slot).toHaveCount(0)
+    await expect(actions).toBeVisible()
+    await expect(controls).toBeVisible()
+    await expect(submit).toBeVisible()
+    await expect(alternate).toBeVisible()
+    await expect(attach).toBeVisible()
+    await expect(model).toBeVisible()
+    await expect(fallback).toBeVisible()
+    await expect(variant).toBeVisible()
+    const idleControls = await controls.boundingBox()
+    const idleActions = await actions.boundingBox()
+    const idleComposer = await composer.boundingBox()
+    const idleSubmit = await submit.boundingBox()
+    const idleLabels = await labels()
+
+    if (!idleControls || !idleActions || !idleComposer || !idleSubmit) throw new Error("Missing idle geometry")
+
+    await chooseStep("prefill-37")
+    await expect(slot).toHaveCount(1)
+    await expect(slot).toHaveText("context 37%")
+    await expect(slot.locator('[dir="ltr"]')).toHaveText("context 37%")
+    await expect(slot).toHaveCSS("white-space", "nowrap")
+    await expect(slot).toHaveCSS("font-variant-numeric", "tabular-nums")
+    expect(await slot.evaluate((element) => element.tabIndex)).toBe(-1)
+    expect(await slot.evaluate((element) => element.closest('[data-slot="composer-actions"]') !== null)).toBe(true)
+    expect(
+      await slot.evaluate((element) =>
+        Boolean(element.nextElementSibling?.querySelector('[data-action="composer-submit"]')),
+      ),
+    ).toBe(true)
+    expect(await slot.evaluate((element) => element.closest('[data-slot="composer-controls"]') === null)).toBe(true)
+    const firstControls = await controls.boundingBox()
+    const firstActions = await actions.boundingBox()
+
+    if (!firstControls || !firstActions) throw new Error("Missing prefill geometry")
+    expect(firstControls.width).toBeLessThan(idleControls.width)
+    expect(firstActions.width).toBeGreaterThan(idleActions.width)
+    sameBox(await submit.boundingBox(), idleSubmit)
+    expect((await composer.boundingBox())!.height).toBeCloseTo(idleComposer.height, 1)
+    expect((await actions.boundingBox())!.height).toBeCloseTo(idleActions.height, 1)
+    expect(await labels()).toEqual(idleLabels)
+    expect(await composer.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+
+    const widths: number[] = []
+    const slotWidths = new Map<string, number>()
+    const controlsWidths = new Map<string, number>()
+    const liveSlot = await slot.elementHandle()
+    const liveEditor = await input.elementHandle()
+
+    if (!liveSlot || !liveEditor) throw new Error("Missing live handles")
+
+    for (const [step, text] of [
+      ["prefill-37", "context 37%"],
+      ["prefill-100", "context 100%"],
+      ["estimate", "~46.9 tok/s"],
+      ["native", "46.9 tok/s"],
+      ["large", "~1,234.6 tok/s"],
+    ] as const) {
+      await chooseStep(step)
+      await expect(slot).toHaveText(text)
+      const box = await slot.boundingBox()
+      const controlsBox = await controls.boundingBox()
+
+      if (!box || !controlsBox) throw new Error(`Missing geometry for ${step}`)
+      widths.push(box.width)
+      slotWidths.set(step, box.width)
+      controlsWidths.set(step, controlsBox.width)
+      expect(box.width).toBeCloseTo(92, 1)
+      expect(await liveSlot.evaluate((element) => element.isConnected)).toBe(true)
+      expect(await liveEditor.evaluate((element) => element.isConnected)).toBe(true)
+      sameBox(await submit.boundingBox(), idleSubmit)
+    }
+
+    expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(1)
+    expect(slotWidths.get("estimate")).toBeCloseTo(slotWidths.get("native")!, 1)
+    expect(slotWidths.get("large")).toBeCloseTo(slotWidths.get("native")!, 1)
+    expect(controlsWidths.get("estimate")).toBeCloseTo(controlsWidths.get("native")!, 1)
+    expect(controlsWidths.get("large")).toBeCloseTo(controlsWidths.get("native")!, 1)
+
+    await controls.evaluate((element) => {
+      element.scrollLeft = 40
+    })
+    const groupedScroll = await controls.evaluate((element) => element.scrollLeft)
+
+    expect(groupedScroll).toBeGreaterThan(0)
+    await setStoryTelemetryStep(component, "large")
+    await expect(slot).toHaveText("~1,234.6 tok/s")
+    await expect.poll(() => controls.evaluate((element) => element.scrollLeft)).toBe(groupedScroll)
+    await setStoryTelemetryStep(component, "native")
+    await expect(slot).toHaveText("46.9 tok/s")
+    await expect.poll(() => controls.evaluate((element) => element.scrollLeft)).toBe(groupedScroll)
+    expect(await liveSlot.evaluate((element) => element.isConnected)).toBe(true)
+    sameBox(await submit.boundingBox(), idleSubmit)
+
+    for (const [step, text] of [
+      ["native-47-5", "47.5 tok/s"],
+      ["native-48-0", "48.0 tok/s"],
+      ["native-51-2", "51.2 tok/s"],
+    ] as const) {
+      await setStoryTelemetryStep(component, step)
+      await expect(slot).toHaveText(text)
+      expect(await slot.evaluate((element) => element.closest('[data-slot="composer-actions"]') !== null)).toBe(true)
+      sameBox(await submit.boundingBox(), idleSubmit)
+    }
+
+    await chooseStep("output-gap")
+    await expect(slot).toHaveCount(0)
+    await expect(submit).toBeVisible()
+
+    await chooseStep("native")
+    await expect(slot).toHaveText("46.9 tok/s")
+    const slotHandle = await slot.elementHandle()
+    const editorHandle = await input.elementHandle()
+
+    if (!slotHandle || !editorHandle) throw new Error("Missing live handles")
+    const steadySubmit = await submit.boundingBox()
+    const steadySlot = await slot.boundingBox()
+
+    await setStoryTelemetryStep(component, "native-unchanged")
+    await expect(slot).toHaveText("46.9 tok/s")
+    expect(await slotHandle.evaluate((element) => element.isConnected)).toBe(true)
+    expect(await editorHandle.evaluate((element) => element.isConnected)).toBe(true)
+    sameBox(await submit.boundingBox(), steadySubmit)
+    sameBox(await slot.boundingBox(), steadySlot)
+
+    for (const step of ["native-47-5", "native-48-0", "native-51-2", "native-47-5", "native-48-0", "native-51-2"]) {
+      await setStoryTelemetryStep(component, step)
+      await expect(slot).toHaveCount(1)
+    }
+
+    expect(await slotHandle.evaluate((element) => element.isConnected)).toBe(true)
+    expect(await editorHandle.evaluate((element) => element.isConnected)).toBe(true)
+    sameBox(await submit.boundingBox(), steadySubmit)
+
+    await input.click()
+    await expect(input).toBeFocused()
+    await setStoryTelemetryStep(component, "native-47-5")
+    await expect(input).toBeFocused()
+    await model.focus()
+    await expect(model).toBeFocused()
+    await setStoryTelemetryStep(component, "native-48-0")
+    await expect(model).toBeFocused()
+
+    await controls.evaluate((element) => {
+      element.scrollLeft = 24
+    })
+    const scrollBefore = await controls.evaluate((element) => element.scrollLeft)
+    await setStoryTelemetryStep(component, "native-51-2")
+    await expect.poll(() => controls.evaluate((element) => element.scrollLeft)).toBe(scrollBefore)
+    await expect(model).toBeVisible()
+
+    await chooseStep("stream-ended")
+    await expect(slot).toHaveCount(0)
+    expect(await slotHandle.evaluate((element) => element.isConnected)).toBe(false)
+    expect(await editorHandle.evaluate((element) => element.isConnected)).toBe(true)
+    await expect.poll(async () => (await controls.boundingBox())!.width).toBeCloseTo(idleControls.width, 0)
+    expect((await composer.boundingBox())!.height).toBeCloseTo(idleComposer.height, 1)
+    expect((await actions.boundingBox())!.height).toBeCloseTo(idleActions.height, 1)
+    expect((await submit.boundingBox())!.x).toBeCloseTo(idleSubmit.x, 1)
+
+    await chooseStep("complete")
+    await expect(slot).toHaveCount(0)
+    await expect(submit).toBeVisible()
+    expect((await composer.boundingBox())!.height).toBeCloseTo(idleComposer.height, 1)
+  },
+)
+
 story("reaches and operates all four model controls at a 372px RTL composer", async ({ mount, page }) => {
   await page.setViewportSize({ width: 452, height: 720 })
 
   const boxes = new Map<string, { target: { x: number; width: number }; viewport: { x: number; width: number } }>()
 
   for (const key of controlKeys) {
-    const component = await mount("opencode-composer-flow--model-and-variant", {
-      args: { alternate: "queue", longLabels: true, working: true, fallbackVariant: true },
+    const component = await mount("opencode-composer-flow--telemetry-lifecycle", {
+      args: { alternate: "queue", longLabels: true, working: true, step: "large", fallbackVariant: true },
       globals: { direction: "rtl" },
     })
 
@@ -1508,6 +1732,15 @@ story("reaches and operates all four model controls at a 372px RTL composer", as
     expect(await composer.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
 
     if (key === controlKeys[0]) {
+      const slot = telemetrySlot(component)
+      await expect(slot).toHaveCount(1)
+      await expect(slot).toHaveText("~1,234.6 tok/s")
+      expect((await slot.boundingBox())!.width).toBeCloseTo(92, 1)
+      expect(
+        await slot.evaluate((element) =>
+          Boolean(element.nextElementSibling?.querySelector('[data-action="composer-submit"]')),
+        ),
+      ).toBe(true)
       await expect(component.locator('[data-action="composer-submit"]')).toBeVisible()
       await expect(component.locator('[data-action="composer-alternate-delivery"]')).toBeVisible()
       await expect(component.locator('[data-action="composer-attach"]')).toBeVisible()
@@ -1541,8 +1774,8 @@ story(
     const boxes = new Map<string, { target: { x: number; width: number }; viewport: { x: number; width: number } }>()
 
     for (const key of controlKeys) {
-      const component = await mount("opencode-composer-flow--model-and-variant", {
-        args: { alternate: "none", longLabels: false, working: true, fallbackVariant: true },
+      const component = await mount("opencode-composer-flow--telemetry-lifecycle", {
+        args: { alternate: "none", longLabels: false, working: true, step: "large", fallbackVariant: true },
       })
 
       await page.evaluate(() => document.fonts.ready.then(() => undefined))
@@ -1563,6 +1796,10 @@ story(
       expect(await composer.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
 
       if (key === controlKeys[0]) {
+        const slot = telemetrySlot(component)
+        await expect(slot).toHaveCount(1)
+        await expect(slot).toHaveText("~1,234.6 tok/s")
+        expect((await slot.boundingBox())!.width).toBeCloseTo(92, 1)
         await expect(component.locator('[data-action="composer-submit"]')).toBeVisible()
         await expect(component.locator('[data-action="composer-attach"]')).toBeVisible()
       }
@@ -1592,8 +1829,8 @@ story("documents and operates the 280px composer stress case", async ({ mount, p
   await page.setViewportSize({ width: 360, height: 720 })
 
   for (const key of controlKeys) {
-    const component = await mount("opencode-composer-flow--model-and-variant", {
-      args: { alternate: "queue", longLabels: true, working: true, fallbackVariant: true },
+    const component = await mount("opencode-composer-flow--telemetry-lifecycle", {
+      args: { alternate: "queue", longLabels: true, working: true, step: "large", fallbackVariant: true },
       globals: { direction: "rtl" },
     })
 
@@ -1616,9 +1853,35 @@ story("documents and operates the 280px composer stress case", async ({ mount, p
     expect(await composer.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
 
     if (key === controlKeys[0]) {
+      const slot = telemetrySlot(component)
+      const actions = component.locator('[data-slot="composer-actions"]')
+      await expect(slot).toHaveCount(1)
+      await expect(slot).toHaveText("~1,234.6 tok/s")
+      await expect(slot).toHaveCSS("white-space", "nowrap")
+      expect(
+        await slot.evaluate((element) => {
+          const range = document.createRange()
+          range.selectNodeContents(element)
+
+          return range.getBoundingClientRect().width <= element.getBoundingClientRect().width + 1
+        }),
+      ).toBe(true)
+      expect(
+        await slot.evaluate((element) =>
+          Boolean(element.nextElementSibling?.querySelector('[data-action="composer-submit"]')),
+        ),
+      ).toBe(true)
+      expect(await slot.evaluate((element) => element.closest('[data-slot="composer-actions"]') !== null)).toBe(true)
       await expect(component.locator('[data-action="composer-submit"]')).toBeVisible()
       await expect(component.locator('[data-action="composer-alternate-delivery"]')).toBeVisible()
       await expect(component.locator('[data-action="composer-attach"]')).toBeVisible()
+      const slotBox = await slot.boundingBox()
+      const actionBox = await actions.boundingBox()
+
+      if (!slotBox || !actionBox) throw new Error("Missing narrow slot geometry")
+      expect(slotBox.x).toBeGreaterThanOrEqual(actionBox.x - 1)
+      expect(slotBox.x + slotBox.width).toBeLessThanOrEqual(actionBox.x + actionBox.width + 1)
+      expect(slotBox.y + slotBox.height).toBeLessThanOrEqual(composerBox.y + composerBox.height + 1)
     }
 
     await reachByTab(page, input, key)
@@ -1631,6 +1894,157 @@ story("documents and operates the 280px composer stress case", async ({ mount, p
     await operateFocusedControl(page, control)
   }
 })
+
+story.describe("touch live telemetry", () => {
+  story.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+
+  for (const dock of [true, false] as const) {
+    story(
+      `pins the slot outside the scrolling model controls (${dock ? "docked" : "undocked"})`,
+      async ({ mount, page }) => {
+        const component = await mount(
+          dock ? "opencode-composer-touch--telemetry-docked" : "opencode-composer-touch--telemetry-undocked",
+        )
+
+        const composer = component.locator('[data-component="composer"]')
+        const controls = component.locator('[data-slot="composer-controls"]')
+        const slot = telemetrySlot(component)
+        const bar = component.locator('[data-slot="composer-touch-bar"]')
+        const mountPoint = component.locator('[data-slot="composer-touch-bar-mount"]')
+        const input = component.getByRole("textbox", { name: "Prompt", exact: true })
+        await page.evaluate(() => document.fonts.ready.then(() => undefined))
+
+        await expect(slot).toHaveCount(1)
+        await expect(slot).toHaveText("~46.9 tok/s")
+        // The approved touch placement is the existing bar's trailing action region: one slot, not a second row beside
+        // the composer, and never inside the scrolling model controls.
+        expect(await slot.evaluate((element) => element.closest('[data-slot="composer-controls"]') === null)).toBe(true)
+        expect(await slot.evaluate((element) => element.closest('[data-slot="composer-touch-bar"]') !== null)).toBe(
+          true,
+        )
+        expect(await bar.evaluate((element) => element.closest('[data-slot="composer-controls"]') === null)).toBe(true)
+        expect(
+          await bar.evaluate((element) => element.closest('[data-slot="composer-touch-bar-mount"]') !== null),
+        ).toBe(dock)
+        await expect(mountPoint).toHaveCount(dock ? 1 : 0)
+        await expect(component.locator('[data-action="composer-submit"]')).toBeVisible()
+        await expect(component.locator('[data-action="composer-attach-file"]')).toBeVisible()
+        await expect(component.locator('[data-action="composer-commands"]')).toBeVisible()
+        await expect(component.locator('[data-action="composer-context"]')).toBeVisible()
+        await expect(component.locator('[data-action="composer-shell"]')).toBeVisible()
+        await expect(component.locator('[data-action="composer-alternate-delivery"]')).toBeVisible()
+
+        const barActions = await bar
+          .locator("[data-action]")
+          .evaluateAll((elements) => elements.map((element) => element.getAttribute("data-action")))
+
+        expect(barActions).toEqual([
+          "composer-attach-file",
+          "composer-commands",
+          "composer-context",
+          "composer-shell",
+          "composer-alternate-delivery",
+          "composer-submit",
+        ])
+
+        const slotBox = await slot.boundingBox()
+        const composerBox = await composer.boundingBox()
+        const barBox = await bar.boundingBox()
+        const rowHeight = await slot.evaluate((element) => element.parentElement!.getBoundingClientRect().height)
+
+        if (!slotBox || !composerBox || !barBox) throw new Error("Missing touch geometry")
+        // The approved placement is the existing touch bar's trailing region, so the slot shares the bar's own row
+        // instead of adding a second 44px telemetry row under the composer.
+        expect(Math.abs(rowHeight - barBox.height)).toBeLessThan(1)
+        expect(slotBox.x).toBeGreaterThanOrEqual(composerBox.x)
+        expect(slotBox.x + slotBox.width).toBeLessThanOrEqual(composerBox.x + composerBox.width + 1)
+        expect(await slot.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+
+        for (const direction of ["ltr", "rtl"] as const) {
+          await component.evaluate((element, value) => element.setAttribute("dir", value), direction)
+          await expect(slot).toHaveText("~46.9 tok/s")
+          const box = await slot.boundingBox()
+
+          if (!box) throw new Error(`Missing ${direction} slot box`)
+          expect(box.x + box.width).toBeLessThanOrEqual(composerBox.x + composerBox.width + 1)
+          expect(box.x).toBeGreaterThanOrEqual(composerBox.x - 1)
+        }
+
+        await input.click()
+        await expect(input).toBeFocused()
+        await setStoryTelemetryStep(component, "native")
+        await expect(input).toBeFocused()
+        await expect(slot).toHaveText("46.9 tok/s")
+        const variant = controls.getByRole("button", { name: "Choose model variant", exact: true })
+        await variant.focus()
+        await expect(variant).toBeFocused()
+        await setStoryTelemetryStep(component, "native-47-5")
+        await expect(variant).toBeFocused()
+        const focusedBox = await variant.boundingBox()
+        const controlsBox = await controls.boundingBox()
+
+        if (!focusedBox || !controlsBox) throw new Error("Missing focused control geometry")
+        expect(focusedBox.x).toBeGreaterThanOrEqual(controlsBox.x - 0.5)
+        expect(focusedBox.x + focusedBox.width).toBeLessThanOrEqual(controlsBox.x + controlsBox.width + 0.5)
+
+        await storyTelemetryStep(component).selectOption("none")
+        await expect(slot).toHaveCount(0)
+        await expect(bar).toBeVisible()
+        expect(
+          await bar
+            .locator("[data-action]")
+            .evaluateAll((elements) => elements.map((element) => element.getAttribute("data-action"))),
+        ).toEqual(barActions)
+        await storyTelemetryStep(component).selectOption("estimate")
+        await expect(slot).toHaveText("~46.9 tok/s")
+        await expect(bar).toBeVisible()
+      },
+    )
+  }
+
+  story("has no slot in the shell presentation", async ({ mount }) => {
+    const component = await mount("opencode-composer-touch--telemetry-docked", { args: { state: "shell" } })
+    await expect(telemetrySlot(component)).toHaveCount(0)
+    await expect(component.locator('[data-action="composer-exit-shell"]')).toBeVisible()
+  })
+
+  story("shows the full grouped German value at 390px", async ({ mount, page }) => {
+    const component = await mount("opencode-composer-touch--telemetry-docked", {
+      args: { telemetry: "large" },
+      globals: { locale: "de" },
+    })
+
+    const slot = telemetrySlot(component)
+    const controls = component.locator('[data-slot="composer-controls"]')
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+    await expect(slot).toHaveCount(1)
+    await expect(slot).toHaveText("~1.234,6 tok/s")
+    await expect(slot).toHaveCSS("white-space", "nowrap")
+    expect(
+      await slot.evaluate((element) => {
+        const range = document.createRange()
+        range.selectNodeContents(element)
+
+        return range.getBoundingClientRect().width <= element.getBoundingClientRect().width + 1
+      }),
+    ).toBe(true)
+    expect(await slot.evaluate((element) => element.closest('[data-slot="composer-controls"]') === null)).toBe(true)
+    await expect(controls).toHaveCSS("overflow-x", "auto")
+  })
+})
+
+for (const [id, dock] of [
+  ["session-composer-docks--question", '[data-component="dock-prompt"][data-kind="question"]'],
+  ["session-composer-docks--permission-responding", '[data-component="dock-prompt"][data-kind="permission"]'],
+  ["session-composer-docks--web-search", '[data-component="session-websearch-dock"]'],
+] as const) {
+  story(`keeps ${id} free of the primary telemetry slot`, async ({ mount }) => {
+    const component = await mount(id)
+    await expect(component.locator(dock)).toBeVisible()
+    await expect(component.locator('[data-component="composer"]')).toHaveCount(0)
+    await expect(component.locator('[data-slot="composer-telemetry"]')).toHaveCount(0)
+  })
+}
 
 // Upstream assertion retained and adapted to the restored pair row: the last scrolling control is now the fallback
 // chip, so Shift+Tab from Send lands there instead of on the primary variant control.

@@ -6,6 +6,7 @@ import { useData } from "../context"
 import type { TimelineDetail } from "./detail"
 import { createReactiveTimelineProjection, TimelineRow, type ReasoningMode } from "./projection"
 import { createSessionTimelineRowRenderer, type SessionUserPresentation } from "./session-timeline-row"
+import type { TimelineTelemetry } from "./generation-telemetry"
 
 export type { SessionUserPresentation } from "./session-timeline-row"
 
@@ -18,6 +19,7 @@ export type SessionTimelineProps = {
   editToolDefaultOpen?: boolean
   timelineDetail?: TimelineDetail
   turnDiffs?: boolean
+  telemetry?: (assistantMessageID: string) => TimelineTelemetry | undefined
   class?: string
 }
 
@@ -47,6 +49,7 @@ export function SessionTimeline(props: SessionTimelineProps) {
     shellToolDefaultOpen: () => props.shellToolDefaultOpen ?? false,
     editToolDefaultOpen: () => props.editToolDefaultOpen ?? false,
     timelineDetail: props.timelineDetail && (() => props.timelineDetail!),
+    telemetry: props.telemetry,
     disclosure: {
       value: (key) => toolOpen[key],
       set: (key, open) => setToolOpen(key, open),

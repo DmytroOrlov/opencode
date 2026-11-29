@@ -12,6 +12,7 @@ import { useSessionLayout } from "./session-layout"
 import { useTabs } from "@/shell/tabs/tabs"
 import { useServer } from "@/runtime/server/current"
 import type { ServerCtx } from "@/runtime/server/runtime"
+import { createTelemetryOwner } from "./telemetry"
 
 const emptyMessages: SessionMessageInfo[] = []
 
@@ -32,6 +33,15 @@ export function useSessionModel() {
     const id = sessionID()
 
     return id ? data.session.get(id) : undefined
+  })
+
+  const directory = createMemo(() => info()?.location.directory ?? location().directory)
+
+  const telemetry = createTelemetryOwner({
+    sessionID,
+    sessionKey: layout.sessionKey,
+    events: server.ctx.sdk.event,
+    location: directory,
   })
 
   const parentID = createMemo(() => {
@@ -83,7 +93,7 @@ export function useSessionModel() {
     project,
     isDesktop,
     workspace: {
-      directory: createMemo(() => info()?.location.directory ?? location().directory),
+      directory,
       current: createMemo(() => sessionInWorkspace(server.ctx.sync.data.project, info(), location().directory)),
     },
     identity: {
@@ -111,6 +121,7 @@ export function useSessionModel() {
       visibleUserMessages,
       lastUserMessage: createMemo(() => visibleUserMessages().at(-1)),
     },
+    telemetry: { live: telemetry.live, attempt: telemetry.attempt },
     layout: {
       tabs: layout.tabs,
       view: layout.view,

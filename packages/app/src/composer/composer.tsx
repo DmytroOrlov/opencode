@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
+import { Show, createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { createMediaQuery } from "@solid-primitives/media"
 import { Badge } from "@opencode/ui/badge"
@@ -25,6 +25,7 @@ import {
 } from "./model-chip-machine"
 import type { ComposerFallbackStatus } from "@/session/composer/selection"
 import type { ModelKey, ModelSelection } from "@/providers/models/selection"
+import type { LiveTelemetry } from "@/session/telemetry"
 
 /**
  * What a chip says about a model it can identify while the workspace catalog cannot name it: the picker's existing
@@ -62,6 +63,9 @@ export function Composer(props: {
   borderUnderlay?: boolean
   readOnly?: boolean
   suggestionBoundary?: () => HTMLElement | undefined
+  telemetry?: {
+    live: Accessor<LiveTelemetry | undefined>
+  }
 }) {
   const dialog = useDialog()
   const command = useCommand()
@@ -107,6 +111,7 @@ export function Composer(props: {
         queueFirstLabel={language.t("session.queue.first")}
         exitShellKeybind={[formatKeybind("esc", language.t)]}
         suggestionBoundary={props.suggestionBoundary}
+        telemetry={props.telemetry}
         modelControl={
           <ComposerModelControl
             loading={props.model.model.loading}
