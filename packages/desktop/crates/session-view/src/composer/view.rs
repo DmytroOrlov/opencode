@@ -317,6 +317,7 @@ fn toolbar_frame(
     flight: Option<&str>,
     items: Vec<El>,
     trailing_items: Vec<El>,
+    telemetry: Option<El>,
     submit: Option<El>,
 ) -> El {
     let slot = submit.map(|b| {
@@ -329,13 +330,14 @@ fn toolbar_frame(
             None => s,
         }
     });
-    let trailing = (!trailing_items.is_empty() || slot.is_some()).then(|| {
+    let trailing = (!trailing_items.is_empty() || telemetry.is_some() || slot.is_some()).then(|| {
         let cluster = row()
             .key("toolbar-trailing")
             .h(28.0)
             .center_y()
             .shrink()
             .children(trailing_items)
+            .children(telemetry)
             .children(slot);
         match flight {
             Some(f) => cluster
@@ -752,7 +754,10 @@ fn composer_build<S: ComposerHost>(
                 let trailing_items = s.composer_toolbar_trailing(p, scope);
                 let items = s.composer_toolbar_items(p, scope, busy && ready(s));
                 let submit = (!docked).then(|| make_submit(s, p, scope, shell));
-                toolbar_frame(face_tr, flight.as_deref(), items, trailing_items, submit)
+                // One live telemetry slot in normal (non-shell) mode, inline before the
+                // submit button; absent without reserved space when nothing is live.
+                let telemetry = (!shell).then(|| s.composer_telemetry(p)).flatten();
+                toolbar_frame(face_tr, flight.as_deref(), items, trailing_items, telemetry, submit)
             });
             let secret = (!shell).then(|| s.composer_secret_editor(p)).flatten();
             let chips = (!shell).then(|| attachments::chips(s, p)).flatten();
