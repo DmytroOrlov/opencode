@@ -54,11 +54,12 @@ export async function observe(complete) {
     const request = JSON.parse(body)
     assert.equal(request.stream, true)
     assert(Object.hasOwn(models, request.model))
+    assert(!/splashTelemetry|mlxTelemetry/.test(body), "private option on provider wire")
     if (!request.tools) {
       // Background calls such as title generation must never count as a foreground fallback.
       const title = stream(res, request.model)
       title.chunk({ role: "assistant", content: "Local title" })
-      title.finish()
+      title.finish({ timings: { predicted_per_second: 22.1 } })
       return
     }
     inference.push(request.model)
@@ -97,6 +98,7 @@ export async function observe(complete) {
             settings: {
               baseURL: "http://127.0.0.1:" + provider.address().port + "/v1",
               apiKey: "fixture",
+              splashTelemetry: true,
             },
             models,
           },

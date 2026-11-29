@@ -236,6 +236,8 @@ it.effect("projects request settings, headers, and body overlays", () =>
 
     const input = model("@ai-sdk/google", {
       apiKey: "secret",
+      mlxTelemetry: true,
+      splashTelemetry: true,
       splashAdaptiveSseTimeout: true,
       thinkingConfig: { thinkingBudget: 1024 },
       compaction: { type: "native" },
@@ -271,11 +273,14 @@ it.effect("projects request settings, headers, and body overlays", () =>
       "encoding",
       "timeout",
       "transport",
+      "mlxTelemetry",
+      "splashTelemetry",
       "splashAdaptiveSseTimeout",
     ])
       expect(options).not.toHaveProperty(key)
     // Per-request options are flattened under the package's provider key, and telemetry never belongs there.
     const requestOptions = prepared.providerOptions?.google ?? {}
+    for (const key of ["mlxTelemetry", "splashTelemetry", "splashAdaptiveSseTimeout", "timeout", "cache", "encoding"])
       expect(requestOptions).not.toHaveProperty(key)
   }),
 )

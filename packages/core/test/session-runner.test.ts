@@ -152,6 +152,25 @@ const fullOutputModel = testModel("full-output", { context: 262_144, output: 262
 const unknownContextModel = testModel("unknown-context", { context: 0, output: 32_000 })
 const undersizedContextModel = testModel("undersized-context", { context: 1, output: 1_000 })
 const recoveryModel = testModel("recovery", { context: 200_000, output: 1_000 })
+const mlxHeldModel = languageModel({
+  id: "mlx-held",
+  provider: "fake",
+  api: ChatCompletions.with({
+    baseURL: "https://api.openai.com/v1",
+    auth: Auth.custom((input) =>
+      Effect.never.pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            mlxAuthCancelled = true
+          }),
+        ),
+        Effect.as(input.headers),
+      ),
+    ) as unknown as Auth.ApiKey,
+  }),
+})
+let mlxAuthCancelled = false
+modelLimits.set("mlx-held", { context: 200_000, output: 32_000 })
 const fittedOutputModel = testModel("fitted-output", { context: 100_000, output: 64_000 })
 const smallWindowModel = testModel("small-window", { context: 64_000, output: 16_000 })
 const largeOutputModel = testModel("large-output", { context: 1_000_000, output: 1_000_000 })
@@ -447,6 +466,7 @@ const layer = Layer.unwrap(
               compaction: state.compaction,
             })
             if (alias && session.model) return { ...resolved, ref: session.model }
+            return selected.id === "mlx-held" ? { ...resolved, mlxTelemetry: true } : resolved
           }),
         ),
     })
@@ -8248,6 +8268,14 @@ describe("SessionRunnerLLM", () => {
 
   scenario("discards a fallback superseded during preparation with no stale send or credit", function* (s) {
     yield* s.fallbackIntent.stage(runnerFallbackSelection("replacement", "high"))
+    const telemetryAttemptIDs = new Set<string>()
+    yield* s.bus.listen((event) =>
+      Effect.sync(() => {
+        if (event.type !== "session.telemetry") return
+        const attemptID = (event.data as { readonly attemptID?: string }).attemptID
+        if (attemptID !== undefined) telemetryAttemptIDs.add(attemptID)
+      }),
+    )
     const entered = yield* Deferred.make<void>()
     const release = yield* Deferred.make<void>()
     let armed = false
@@ -8273,6 +8301,7 @@ describe("SessionRunnerLLM", () => {
     const events = yield* recordedEventTypes(sessionID)
     expect(events.filter((type) => type === "session.step.started.1")).toHaveLength(2)
     expect(acceptedAttemptSpans(s)).toEqual(["fake-model", "replacement"])
+    expect(telemetryAttemptIDs.size).toBe(2)
     expect(yield* recordedStepStartedModels(sessionID)).toEqual([
       { id: "fake-model", providerID: "fake" },
       { id: "replacement", providerID: "fake", variant: "low" },
@@ -8281,6 +8310,14 @@ describe("SessionRunnerLLM", () => {
 
   scenario("supersedes a no-eligible-fallback decision with a newer valid fallback", function* (s) {
     yield* s.fallbackIntent.stage(null)
+    const telemetryAttemptIDs = new Set<string>()
+    yield* s.bus.listen((event) =>
+      Effect.sync(() => {
+        if (event.type !== "session.telemetry") return
+        const attemptID = (event.data as { readonly attemptID?: string }).attemptID
+        if (attemptID !== undefined) telemetryAttemptIDs.add(attemptID)
+      }),
+    )
     const entered = yield* Deferred.make<void>()
     const release = yield* Deferred.make<void>()
     let armed = false
@@ -8304,6 +8341,7 @@ describe("SessionRunnerLLM", () => {
     expect(s.requests.map((request) => String(request.model.id))).toEqual(["fake-model", "replacement"])
     expect(requireAssistant(yield* s.context).model).toMatchObject({ id: "replacement", variant: "high" })
     expect(acceptedAttemptSpans(s)).toEqual(["fake-model", "replacement"])
+    expect(telemetryAttemptIDs.size).toBe(2)
     expect(yield* recordedStepStartedModels(sessionID)).toEqual([
       { id: "fake-model", providerID: "fake" },
       { id: "replacement", providerID: "fake", variant: "high" },
@@ -8461,6 +8499,46 @@ describe("SessionRunnerLLM", () => {
     })
   }
 
+  scenario("keeps accepted fallback attribution immutable under a newer intent", function* (s) {
+    yield* s.fallbackIntent.stage(runnerFallbackSelection("replacement", "high"))
+    const accepted = Deferred.makeUnsafe<void>()
+    const attemptIDs = new Set<string>()
+    yield* s.bus.listen((event) =>
+      Effect.sync(() => {
+        if (event.type !== "session.telemetry") return
+        const attemptID = (event.data as { readonly attemptID?: string }).attemptID
+        if (attemptID === undefined) return
+        attemptIDs.add(attemptID)
+        if (attemptIDs.size === 2) Deferred.doneUnsafe(accepted, Effect.void)
+      }),
+    )
+    const release = yield* Deferred.make<void>()
+    yield* s.admit("Accepted fallback attribution")
+    yield* s.llm.push(
+      Stream.fail(providerUnavailable()),
+      Stream.unwrap(
+        Deferred.await(release).pipe(Effect.map(() => Stream.fromIterable(TestLLM.text("Fallback answer", "fb-held")))),
+      ),
+    )
+    const scheduled = yield* subscribeRetries(s)
+    const run = yield* s.resume.pipe(Effect.forkChild)
+    yield* Queue.take(scheduled)
+    yield* TestClock.adjust("2400 millis")
+    yield* Deferred.await(accepted)
+    yield* s.fallbackIntent.stage(runnerFallbackSelection("replacement", "low"))
+    yield* Deferred.succeed(release, undefined)
+    yield* Fiber.join(run)
+
+    expect(s.requests.map((request) => String(request.model.id))).toEqual(["fake-model", "replacement"])
+    expect(requireAssistant(yield* s.context).model).toMatchObject({ id: "replacement", variant: "high" })
+    expect(acceptedAttemptSpans(s)).toEqual(["fake-model", "replacement"])
+    expect(attemptIDs.size).toBe(2)
+    expect(yield* recordedStepStartedModels(sessionID)).toEqual([
+      { id: "fake-model", providerID: "fake" },
+      { id: "replacement", providerID: "fake", variant: "high" },
+    ])
+  })
+
   scenario("reconsiders a failed fallback preparation under a newer variant", function* (s) {
     yield* s.fallbackIntent.stage(runnerFallbackSelection("replacement", "low"))
     const first = providerRejected({ message: "fallback preparation failed one" })
@@ -8469,12 +8547,22 @@ describe("SessionRunnerLLM", () => {
       { error: first, stage: runnerFallbackSelection("replacement", "high") },
       { error: second },
     )
+    const attemptIDs = new Set<string>()
+    yield* s.bus.listen((event) =>
+      Effect.sync(() => {
+        if (event.type !== "session.telemetry") return
+        const attemptID = (event.data as { readonly attemptID?: string }).attemptID
+        if (attemptID !== undefined) attemptIDs.add(attemptID)
+      }),
+    )
     yield* s.admit("Failed preparation newer variant")
     yield* s.llm.push(Stream.fail(providerRejected({ message: "primary rejected" })))
 
     expect(yield* s.resume.pipe(Effect.flip)).toBe(second)
     expect(s.preparationFailures).toHaveLength(0)
     expect(s.requests.map((request) => String(request.model.id))).toEqual(["fake-model"])
+    expect(attemptIDs.size).toBe(1)
+    // One accepted physical attempt (primary) owns the only span/telemetry identity; the two failed
     // preparations never dispatched, though their settlement publishes Step.Started with their models.
     expect(acceptedAttemptSpans(s)).toEqual(["fake-model"])
     expect(yield* recordedStepStartedModels(sessionID)).toEqual([
@@ -8493,12 +8581,22 @@ describe("SessionRunnerLLM", () => {
       { error: first, stage: runnerFallbackSelection("replacement", "low") },
       { error: second },
     )
+    const attemptIDs = new Set<string>()
+    yield* s.bus.listen((event) =>
+      Effect.sync(() => {
+        if (event.type !== "session.telemetry") return
+        const attemptID = (event.data as { readonly attemptID?: string }).attemptID
+        if (attemptID !== undefined) attemptIDs.add(attemptID)
+      }),
+    )
     yield* s.admit("Failed preparation newer identical selection")
     yield* s.llm.push(Stream.fail(providerRejected({ message: "primary rejected" })))
 
     expect(yield* s.resume.pipe(Effect.flip)).toBe(second)
     expect(s.preparationFailures).toHaveLength(0)
     expect(s.requests.map((request) => String(request.model.id))).toEqual(["fake-model"])
+    expect(attemptIDs.size).toBe(1)
+    // One accepted physical attempt (primary) owns the only span/telemetry identity; the two failed
     // preparations never dispatched, though their settlement publishes Step.Started with their models.
     expect(acceptedAttemptSpans(s)).toEqual(["fake-model"])
     expect(yield* recordedStepStartedModels(sessionID)).toEqual([
@@ -9614,5 +9712,31 @@ describe("SessionRunnerLLM", () => {
           JSON.stringify(item.content).includes("web_search_call"),
       ),
     ).toBe(false)
+  })
+
+  scenario("does not let held MLX auth delay provider dispatch or prompt settlement", function* (s) {
+    mlxAuthCancelled = false
+    s.currentModel = mlxHeldModel
+    const telemetry: Array<{ readonly measurements: ReadonlyArray<{ readonly source?: string }> }> = []
+    yield* s.bus.listen((event) =>
+      Effect.sync(() => {
+        if (event.type === "session.telemetry") telemetry.push(event.data as never)
+      }),
+    )
+    yield* s.llm.push(TestLLM.text("Answered", "mlx-held-text"))
+
+    yield* s.runPrompt("Hello")
+
+    expect(s.requests).toHaveLength(1)
+    expect((yield* s.context).at(-1)).toMatchObject({
+      type: "assistant",
+      content: [{ type: "text", text: "Answered" }],
+    })
+    expect(mlxAuthCancelled).toBe(true)
+    expect(
+      telemetry
+        .flatMap((event) => event.measurements)
+        .filter((measurement) => measurement.source === "provider-native"),
+    ).toEqual([])
   })
 })

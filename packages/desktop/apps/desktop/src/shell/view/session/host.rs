@@ -770,3 +770,31 @@ impl session_view::TimelineHost for App {
         self.dismiss_form(form_id);
     }
 }
+
+impl session_view::telemetry::TelemetryHost for App {
+    fn telemetry_live(
+        &self,
+        session: &str,
+    ) -> Option<session_view::telemetry::LiveTelemetry> {
+        // The composer slot is foreground-only (contract 43): a background session's live
+        // attempt never shows in another session's composer.
+        if session_view::TimelineHost::active_session_id(self) != Some(session) {
+            return None;
+        }
+        self.kernel
+            .slots
+            .try_get(&crate::app::TELEMETRY)?
+            .live(session)
+    }
+
+    fn telemetry_attempt(
+        &self,
+        session: &str,
+        assistant_message_id: &str,
+    ) -> Option<session_view::telemetry::AttemptState> {
+        self.kernel
+            .slots
+            .try_get(&crate::app::TELEMETRY)?
+            .attempt(session, assistant_message_id)
+    }
+}
