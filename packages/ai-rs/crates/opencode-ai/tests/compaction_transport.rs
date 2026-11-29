@@ -5,6 +5,7 @@ use opencode_ai::transport::BoxFuture;
 use opencode_ai::{
     Client, HttpRequest, HttpResponse, Message, Request, RunOptions, Transport, TransportError,
 };
+use opencode_ai_replay::{CassetteTransport, ReplayOptions};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -70,4 +71,35 @@ async fn veto_is_at_each_selected_sender() {
     for error in errors {
         assert_eq!(error.code(), Some("generation-superseded"));
     }
+}
+
+#[tokio::test]
+async fn checkpoint_reports_one_stream() {
+    let cassette =
+        CassetteTransport::load("examples/compaction/checkpoint", ReplayOptions::default())
+            .unwrap();
+    let client = Client::builder()
+        .transport(Arc::new(cassette))
+        .build()
+        .unwrap();
+    let summaries = Arc::new(AtomicUsize::new(0));
+    let seen = summaries.clone();
+    let claims = Arc::new(AtomicUsize::new(0));
+    let calls = claims.clone();
+    let options = RunOptions::default()
+        .dispatch(Arc::new(move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { true })
+        }))
+        .sse_summary(Arc::new(move |_| {
+            seen.fetch_add(1, Ordering::SeqCst);
+        }));
+    let response = client
+        .compact_checkpoint(request())
+        .run_options(options)
+        .await
+        .unwrap();
+    assert!(!response.response_id.is_empty());
+    assert_eq!(claims.load(Ordering::SeqCst), 1);
+    assert_eq!(summaries.load(Ordering::SeqCst), 1);
 }
