@@ -8,7 +8,11 @@ import {
   type LLMRequest,
   type ToolCall,
 } from "@opencode/ai/effect"
+import { RequestExecutor, isGenerationSuperseded, resolveRequestAuth, type GenerationDispatch } from "@opencode/ai/route"
+import { attachMlxObserver } from "@opencode/ai/telemetry/mlx"
+import { createSplashObserver } from "@opencode/ai/telemetry/splash"
 import type { Agent } from "@opencode/schema/agent"
+import { Event } from "@opencode/schema/event"
 import { Cause, Clock, Data, Deferred, Effect, Exit, Fiber, Option, Stream, Tracer } from "effect"
 import { SessionError } from "@opencode/schema/session-error"
 import { Bus } from "../../bus.js"
@@ -25,8 +29,10 @@ import { SessionSchema } from "../schema.js"
 import { toSessionError } from "../to-session-error.js"
 import { SessionUsage } from "../usage.js"
 import { SessionRunnerModel } from "./model.js"
-import { createStreamEventPublisher } from "./publish-stream-event.js"
+import { beginsOutput, createStreamEventPublisher } from "./publish-stream-event.js"
 import { SessionRunnerRetry } from "./retry.js"
+import { AIHttpClient } from "../../effect/app-node-platform.js"
+import { closeTelemetry, createFallback } from "./telemetry.js"
 
 export type Outcome = Data.TaggedEnum<{
   Completed: { readonly needsContinuation: boolean }
@@ -87,10 +93,16 @@ interface Input {
   readonly onDispatch?: () => void
   /**
    * Asked one last time at the provider-consumption boundary. A prepared generation whose fallback
+   * intent has since been superseded is discarded here, before this attempt takes any span, attempt
+   * credit or telemetry.
    */
   readonly fresh?: Effect.Effect<boolean>
 }
 
+export function selectTelemetryAdapter(model: Pick<SessionRunnerModel.Resolved, "mlxTelemetry" | "splashTelemetry">) {
+  if (model.mlxTelemetry === true) return "mlx"
+  if (model.splashTelemetry === true) return "splash"
+  return undefined
 }
 
 const TOOLS_INTERRUPTED = { type: "aborted", message: "Tool execution interrupted" } as const
@@ -101,19 +113,126 @@ const RESULT_UNRECORDED = {
   message: "Tool result could not be durably recorded",
 } as const
 
+let telemetryAttemptSequence = 0
 
 /** Captures Location-scoped dependencies without introducing another service or execution loop. */
 export const make = Effect.gen(function* () {
   const bus = yield* Bus.Service
   const llm = yield* AI.Service
+  const http = Option.getOrUndefined(yield* Effect.serviceOption(AIHttpClient))
+  const executor = http === undefined ? undefined : RequestExecutor.make(http)
   const snapshots = yield* Snapshot.Service
   const toolOutput = yield* ToolOutput.Service
 
+  // The physical attempt: its span, attempt identity, telemetry and attempt credit begin only once the claim below
   // has accepted the prepared generation, so a superseded generation owns none of them.
   const attempt = Effect.fnUntraced(function* (input: Input) {
+    const publish = Effect.runPromiseWith(yield* Effect.context())
+    let telemetryOpen = true
+    let telemetryCompleted = false
+    let generationState: NonNullable<SessionEvent.Telemetry["data"]["generationState"]> = "awaiting-output"
+    let prefill: SessionEvent.TelemetryMeasurement | undefined
+    let decode: SessionEvent.TelemetryMeasurement | undefined
+    let telemetryPublication = Promise.resolve()
+    const telemetryAbort = new AbortController()
+    // The attempt's identity is allocated BY the claim, and while it is absent `queueTelemetry` publishes nothing.
+    // An observer that attaches earlier — the MLX attach below can suspend — may therefore buffer measurements into
+    // `prefill`/`decode` for the claimed attempt to publish, but it can never put a queued event ahead of the claim,
+    // which is what `closeTelemetry` could not undo once one had already been queued.
+    let claimed: { readonly id: Event.ID; readonly sequence: number } | undefined
+    const queueTelemetry = (phase: SessionEvent.Telemetry["data"]["phase"]) => {
+      if (claimed === undefined) return
+      const measurements = [prefill, decode].filter(
+        (value): value is SessionEvent.TelemetryMeasurement => value !== undefined,
+      )
+      const data = {
+        sessionID: input.sessionID,
+        assistantMessageID: input.assistantMessageID,
+        attemptID: claimed.id,
+        attemptSequence: claimed.sequence,
+        phase,
+        generationState,
+        measurements,
+      }
+      telemetryPublication = telemetryPublication.then(
+        () =>
+          publish(bus.publish(SessionEvent.Telemetry, data)).then(
+            () => undefined,
+            () => undefined,
+          ),
+        () => undefined,
+      )
     }
+    const observeTelemetry = (
+      observation:
+        | { readonly phase: "prefill"; readonly processed: number; readonly total: number }
+        | { readonly phase: "decode"; readonly tokensPerSecond: number },
+      source: "provider-native" | "estimated",
+    ) => {
+      if (!telemetryOpen) return
+      if (observation.phase === "prefill") {
+        if (
+          !Number.isFinite(observation.processed) ||
+          observation.processed < 0 ||
+          !Number.isFinite(observation.total) ||
+          observation.total <= 0 ||
+          observation.processed > observation.total ||
+          (prefill?.metric === "prefill-progress" &&
+            (prefill.total !== observation.total || prefill.processed >= observation.processed))
+        )
+          return
+        prefill = {
+          metric: "prefill-progress",
+          processed: observation.processed,
+          total: observation.total,
+          source,
+          approximate: source === "estimated",
+        }
+        queueTelemetry("prefill")
+        return
+      }
+      if (!Number.isFinite(observation.tokensPerSecond) || observation.tokensPerSecond <= 0) return
+      if (source === "estimated" && decode?.source === "provider-native") return
+      decode = {
+        metric: "decode-rate",
+        tokensPerSecond: observation.tokensPerSecond,
+        source,
+        approximate: source === "estimated",
+      }
+      queueTelemetry("decode")
+    }
+    const fallback = createFallback({
+      observe: (observation) => observeTelemetry(observation, "estimated"),
+      suppressed: () => decode?.source === "provider-native" || !telemetryOpen,
     })
+    const telemetryAdapter = selectTelemetryAdapter(input.model)
+    let mlxObserver: { readonly finalize: () => void; readonly discard: () => void } | undefined
     let retired = false
+    let dispatchState: "preparing" | "dispatched" | "retired" = "preparing"
+    const splashObserver =
+      telemetryAdapter !== "splash"
+        ? undefined
+        : createSplashObserver({
+            observe: (observation) => observeTelemetry(observation, "provider-native"),
+          })
+
+    // The fast freshness gate: reject a candidate already superseded before doing any attempt-owned work.
+    if (input.fresh !== undefined && !(yield* input.fresh)) {
+      // Nothing reached the provider: release the observers and abort their signal without queueing a single
+      // telemetry event, so the discarded generation takes no attempt credit and no `Step.Started`.
+      closeTelemetry({
+        completed: false,
+        finalize: () => undefined,
+        discard: () => {
+          mlxObserver?.discard()
+          splashObserver?.discard()
+          fallback.discard()
+        },
+        abort: () => telemetryAbort.abort(),
+      })
+      return Outcome.Superseded()
+    }
+
     const physical = Effect.fnUntraced(function* () {
       const modelAttributes = {
         "gen_ai.provider.name": input.model.ref.providerID,
@@ -124,7 +243,41 @@ export const make = Effect.gen(function* () {
       yield* Effect.addFinalizer(() =>
         Effect.gen(function* () {
           retired = true
+          dispatchState = "retired"
           attemptSpan?.end(yield* Clock.currentTimeNanos, Exit.void)
+          if (!telemetryOpen) return
+          if (telemetryCompleted) {
+            closeTelemetry({
+              completed: true,
+              finalize: () => {
+                mlxObserver?.finalize()
+                splashObserver?.finalize()
+                fallback.finalize()
+              },
+              discard: () => undefined,
+              abort: () => telemetryAbort.abort(),
+            })
+            telemetryOpen = false
+            queueTelemetry("complete")
+            return
+          }
+          telemetryOpen = false
+          closeTelemetry({
+            completed: false,
+            finalize: () => undefined,
+            discard: () => {
+              mlxObserver?.discard()
+              splashObserver?.discard()
+              fallback.discard()
+            },
+            abort: () => telemetryAbort.abort(),
+          })
+          prefill = undefined
+          decode = undefined
+          queueTelemetry("discard")
+        }),
+      )
+
       // The start snapshot only has to exist before local tools run, which cannot happen before Step.Started,
       // so it is captured while the provider request is in flight instead of delaying it.
       const pendingStartSnapshot = yield* snapshots.capture().pipe(Effect.forkScoped)
@@ -178,6 +331,7 @@ export const make = Effect.gen(function* () {
     // harmless; an accepted newer intent during lazy compile/auth therefore discards this one before it owns a
     // span, sequence, request or event.
     const claimAttempt = Effect.fnUntraced(function* () {
+      claimed = { id: Event.ID.create(), sequence: ++telemetryAttemptSequence }
       attemptSpan = yield* Effect.makeSpan("SessionStep.attempt", {
         attributes: {
           ...modelAttributes,
@@ -185,6 +339,8 @@ export const make = Effect.gen(function* () {
           ...(input.retryAttempt === undefined ? {} : { "opencode.retry.attempt": input.retryAttempt }),
         },
       })
+      queueTelemetry("start")
+    })
     const annotateAttempt = (attributes: Record<string, unknown>) => {
       for (const [key, value] of Object.entries(attributes)) attemptSpan?.attribute(key, value)
     }
@@ -197,15 +353,18 @@ export const make = Effect.gen(function* () {
           if (!attemptClaimed) {
             if (input.fresh !== undefined && !(yield* input.fresh)) {
               retired = true
+              dispatchState = "retired"
               return false
             }
             attemptClaimed = true
+            dispatchState = "dispatched"
             yield* claimAttempt()
             input.onDispatch?.()
             return true
           }
           if (input.fresh !== undefined && !(yield* input.fresh)) {
             retired = true
+            dispatchState = "retired"
             return false
           }
           return true
@@ -213,16 +372,57 @@ export const make = Effect.gen(function* () {
       ),
     }
 
+    // MLX attachment is independent of inference: it starts under this attempt's scope and abort ownership, but
+    // dispatch, first output and settlement never wait for it. `arm` refuses a feed that became ready only after
+    // the send started, so it cannot claim a missed start or bind unrelated traffic.
+    if (telemetryAdapter === "mlx" && executor !== undefined) {
+      const attach = attachMlxObserver({
+        endpoint: input.prepared.request.model.api.baseURL,
+        auth: resolveRequestAuth(undefined, input.prepared.request.model.auth, input.prepared.request.apiKey),
+        request: input.prepared.request,
+        signal: telemetryAbort.signal,
+        observe: (observation) => observeTelemetry(observation, "provider-native"),
+        arm: () => !retired && dispatchState === "preparing",
+      })
+      const hooked =
+        input.prepared.options.http === undefined
+          ? attach
+          : RequestExecutor.withMiddleware(input.prepared.options.http)(attach)
+      yield* hooked.pipe(
+        Effect.provideService(RequestExecutor.Service, executor),
+        Effect.tap((observer) =>
+          Effect.sync(() => {
+            if (observer !== undefined && !retired && dispatchState !== "retired") mlxObserver = observer
+          }),
+        ),
+        Effect.catch(() => Effect.succeed(undefined)),
+        Effect.forkScoped,
+      )
+    }
+
+    // Splash observes the already-selected native frames: request the existing raw lane, never a second request.
+    const providerRequest =
+      splashObserver === undefined ? input.prepared.request : { ...input.prepared.request, includeRaw: true }
+
     // Provider and tool fibers retain per-source order without a shared writer queue.
     // A local execution starts only after its Tool.Called publication completes.
     // Read to the end, not just the finish event, so the next request can reuse this response.
     // The span covers only the provider stream, so model time separates from tools, which run in this consumer.
+    const providerStream = llm.stream(providerRequest, { ...input.prepared.options, dispatch }).pipe(
       Stream.withSpan("LLM.stream", { attributes: modelAttributes }),
       Stream.runForEach((event) =>
         Effect.gen(function* () {
           if (publisher.providerFailed()) return
+          if (event.type === "raw")
+            splashObserver?.observeFrame(input.prepared.request.model.api.name, event.data)
+          if (claimed !== undefined && generationState === "awaiting-output" && beginsOutput(event)) {
+            generationState = "output-started"
+            queueTelemetry("decode")
+          }
           // Wait here, where cancellation still works, rather than inside the uninterruptible publish.
           if (!publisher.hasStarted()) yield* Fiber.join(pendingStartSnapshot)
+          // The estimator only reads the events, so it sees exactly what the publisher publishes.
+          fallback.push(event)
           yield* publisher.publish(event)
           if (firstOutputAt === undefined && publisher.outputStarted()) firstOutputAt = yield* Clock.currentTimeMillis
           if (event.type !== "tool-call" || event.providerExecuted) return
@@ -257,8 +457,13 @@ export const make = Effect.gen(function* () {
           Exit.isFailure(stream) && Cause.hasDies(stream.cause) ? Cause.squash(stream.cause) : undefined
         const streamInterrupted = Exit.hasInterrupts(stream)
         // The selected sender rejected this generation before any provider request was admitted. It owns no
+        // retry, settlement, telemetry or attempt credit; the runner re-resolves the newest accepted intent.
         if (streamFailure !== undefined && streamFailure instanceof AIError && isGenerationSuperseded(streamFailure))
           return Outcome.Superseded()
+        if (claimed !== undefined && generationState !== "stream-ended") {
+          generationState = "stream-ended"
+          queueTelemetry("decode")
+        }
         // Cancelled before the start snapshot existed: record nothing, as when the capture preceded the request.
         if (
           Exit.isFailure(stream) &&
@@ -537,6 +742,22 @@ export const make = Effect.gen(function* () {
         )
           return Outcome.DistinctOnly({ cause: streamFailure })
 
+        // A provider stream that ended cleanly is not yet evidence that the attempt settled: its local tools may
+        // still decline, interrupt, or fail to settle afterwards, and those settlements publish a durable failure.
+        // Only a fully settled attempt closes its telemetry; every return above leaves it false, so the finalizer
+        // discards the attempt's measurements.
+        const settledAttempt =
+          Exit.isSuccess(stream) &&
+          !streamInterrupted &&
+          record.finish !== undefined &&
+          record.finish.finish !== "unknown" &&
+          !record.providerFailed &&
+          tools.declines.length === 0 &&
+          !tools.interrupted &&
+          tools.failure === undefined &&
+          !repaired &&
+          record.failure === undefined
+
         if (Exit.isFailure(stream)) return yield* Effect.failCause(stream.cause)
         if (tools.declines.length > 0) {
           if (input.isLocationClosed()) return Outcome.Completed({ needsContinuation: true })
@@ -549,6 +770,8 @@ export const make = Effect.gen(function* () {
         if (record.failure) return yield* new StepFailedError({ error: record.failure })
         const needsContinuation =
           !endsTurn && input.prepared.request.toolChoice?.type !== "none" && record.needsContinuation
+        // Reached only by a genuinely successful attempt, so this is where the terminal telemetry may complete.
+        telemetryCompleted = settledAttempt
         if (record.finish?.finish === "length") return Outcome.OutputLimit({ needsContinuation })
         return Outcome.Completed({ needsContinuation })
       }),

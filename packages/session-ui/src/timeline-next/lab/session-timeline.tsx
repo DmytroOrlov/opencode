@@ -1,8 +1,9 @@
 import { For, createMemo } from "solid-js"
-import { createStore } from "solid-js/store"
 import { useData } from "../../context"
+import { createStore } from "solid-js/store"
 import type { SessionDocument } from "../../document"
 import type { TimelineDetail } from "../../timeline/detail"
+import type { TimelineTelemetry } from "../../timeline/generation-telemetry"
 import { TimelineRow } from "../../timeline/timeline-row"
 import { createNextTimelineProjection } from "../projection"
 import { createNextTimelineRowRenderer } from "../row"
@@ -13,6 +14,7 @@ export function NextSessionTimeline(props: {
   timelineDetail: TimelineDetail
   turnDiffs?: boolean
   flattenCodeMode?: boolean
+  telemetry?: (assistantMessageID: string) => TimelineTelemetry | undefined
 }) {
   const data = useData()
 
@@ -38,6 +40,7 @@ export function NextSessionTimeline(props: {
       set: (key, open) => setDisclosure(key, open),
     },
     flattenCodeMode: () => props.flattenCodeMode ?? false,
+    telemetry: props.telemetry,
   })
 
   const rowKeys = createMemo(() => projection.rows().map(TimelineRow.key))

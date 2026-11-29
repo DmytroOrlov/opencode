@@ -10,6 +10,7 @@ import {
 } from "../../message/current-tool-state"
 import type { TurnSources } from "../../sources/sources"
 import { findSourceExecute } from "../codemode"
+import type { DecodeMeasurement } from "../../timeline/generation-telemetry"
 import { toolRule } from "../rules"
 import { toolStopped } from "../../timeline/facts"
 import { ThoughtRow } from "./thought"
@@ -23,7 +24,7 @@ export function AssistantContent(props: {
   showAssistantCopyPartID?: string | null
   keepCopyVisible?: boolean
   turnDurationMs?: number | null
-  turnTokensPerSecond?: number
+  finalGenerationRate?: DecodeMeasurement
   sources?: TurnSources
   onOpenSources?: () => void
   defaultOpen?: boolean
@@ -44,7 +45,7 @@ export function AssistantContent(props: {
             showCopy={props.showAssistantCopyPartID === props.contentID}
             keepCopyVisible={props.keepCopyVisible}
             turnDurationMs={props.turnDurationMs}
-            turnTokensPerSecond={props.turnTokensPerSecond}
+            finalGenerationRate={props.finalGenerationRate}
             sources={props.sources}
             onOpenSources={props.onOpenSources}
           />

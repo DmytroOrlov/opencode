@@ -93,6 +93,9 @@ export const Settings = Schema.StructWithRest(
     timeout: Timeout,
     headerTimeout: Timeout,
     chunkTimeout: Timeout,
+    /** Explicit OpenCode-local telemetry and transport controls; never sent to the provider. */
+    mlxTelemetry: Schema.Boolean.pipe(optional),
+    splashTelemetry: Schema.Boolean.pipe(optional),
     splashAdaptiveSseTimeout: Schema.Boolean.pipe(optional),
     compaction: Compaction.pipe(optional),
     cache: Cache.pipe(optional),
