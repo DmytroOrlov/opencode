@@ -1,0 +1,1020 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://opencode.local/specs/016/traceability-ledger.schema.json",
+  "title": "Feature 016 Canonical Traceability Ledger",
+  "description": "A canonical contract row keeps three independent dimensions: normative applicability/amendment history, compliance of the pinned local implementation, and planned migration disposition with migrated acceptance evidence. Static baseline compliance never implies successful migrated execution.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "feature",
+    "pinned",
+    "dimensions",
+    "decisions",
+    "contracts",
+    "mappings"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "016.2"
+    },
+    "feature": {
+      "const": "016-upstream-contract-preservation"
+    },
+    "pinned": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "base",
+        "local",
+        "target"
+      ],
+      "properties": {
+        "base": {
+          "const": "7828491cc9d8e482eda4f7ca7bb2287fdbecca00"
+        },
+        "local": {
+          "const": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        "target": {
+          "const": "9e65f320a08ceb93528a22d718a4b3504a6a09b5"
+        }
+      }
+    },
+    "dimensions": {
+      "const": [
+        "normative",
+        "baseline",
+        "migration"
+      ]
+    },
+    "decisions": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "title",
+          "decision",
+          "scope",
+          "residualRisk"
+        ],
+        "properties": {
+          "status": {
+            "enum": [
+              "approved",
+              "pending",
+              "open",
+              "closed-not-applicable"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "decision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scope": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          },
+          "residualRisk": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidenceRequired": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "contracts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/contract"
+      }
+    },
+    "mappings": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/mapping"
+      }
+    }
+  },
+  "$defs": {
+    "locator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "source",
+        "locator",
+        "digest"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "historical-requirement",
+            "historical-task",
+            "commit-message-block",
+            "historical-document-block",
+            "constitution-principle",
+            "feature-016-requirement",
+            "cp-clause",
+            "decision",
+            "upstream-contract"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "locator": {
+          "type": "string",
+          "minLength": 1
+        },
+        "digest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "excerpt": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "path",
+        "blob",
+        "symbol",
+        "locator",
+        "detail"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "source",
+            "assertion",
+            "historical-execution",
+            "fresh-execution",
+            "artifact"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "blob": {
+          "type": "string",
+          "minLength": 1
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 1
+        },
+        "locator": {
+          "type": "string",
+          "minLength": 1
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "result": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "baseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "status",
+        "observedBehavior",
+        "evidence",
+        "evidenceKind",
+        "unmetClauses",
+        "cause",
+        "rationale",
+        "nextAction"
+      ],
+      "properties": {
+        "revision": {
+          "const": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        "status": {
+          "enum": [
+            "satisfied",
+            "partially-satisfied",
+            "violated",
+            "accepted-deviation",
+            "superseded",
+            "not-applicable",
+            "unverified"
+          ]
+        },
+        "observedBehavior": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "evidenceKind": {
+          "enum": [
+            "static-source",
+            "located-assertion",
+            "historical-execution",
+            "fresh-execution",
+            "artifact-evidence",
+            "unavailable"
+          ]
+        },
+        "unmetClauses": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "cause": {
+          "enum": [
+            "approved-amendment",
+            "inherited-upstream-behavior",
+            "previous-migration-loss",
+            "existing-fork-defect",
+            "deliberate-limitation",
+            "missing-evidence",
+            "not-applicable",
+            "unresolved-cause"
+          ]
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "decisionRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nextAction": {
+          "enum": [
+            "preserve",
+            "restore",
+            "adapt",
+            "obtain-evidence",
+            "explicit-operator-decision",
+            "approved-retirement"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "satisfied"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evidence": {
+                "minItems": 1
+              },
+              "evidenceKind": {
+                "not": {
+                  "const": "unavailable"
+                }
+              },
+              "unmetClauses": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "partially-satisfied",
+                  "violated"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "evidence": {
+                "minItems": 1
+              },
+              "evidenceKind": {
+                "not": {
+                  "const": "unavailable"
+                }
+              },
+              "unmetClauses": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "accepted-deviation",
+                  "superseded"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "decisionRef"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "not-applicable"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "cause": {
+                "const": "not-applicable"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "migration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "disposition",
+        "status",
+        "requiredEvidence",
+        "migratedEvidence",
+        "rationale"
+      ],
+      "properties": {
+        "disposition": {
+          "enum": [
+            "preserve",
+            "restore",
+            "adapt",
+            "preserve-accepted-limitation",
+            "revalidate",
+            "awaiting-bounded-evidence",
+            "awaiting-operator-decision",
+            "retire"
+          ]
+        },
+        "status": {
+          "enum": [
+            "planned",
+            "blocked",
+            "awaiting-analyze",
+            "awaiting-evidence",
+            "awaiting-operator-decision",
+            "not-started"
+          ]
+        },
+        "requiredEvidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "migratedEvidence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "references",
+            "rationale"
+          ],
+          "properties": {
+            "status": {
+              "enum": [
+                "not-claimed",
+                "pending",
+                "proven",
+                "failed"
+              ]
+            },
+            "references": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "rationale": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "status": {
+                    "const": "proven"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "references": {
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "normative",
+        "invariant",
+        "ownership",
+        "source",
+        "baseline",
+        "migration",
+        "assertions",
+        "discrepancies"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^CC-[A-Z]+-[0-9]{2}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "normative": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "classification",
+            "applicability",
+            "rationale"
+          ],
+          "properties": {
+            "classification": {
+              "enum": [
+                "binding",
+                "superseded",
+                "historical-evidence",
+                "historical-implementation",
+                "rejected-alternative",
+                "limitation",
+                "unresolved",
+                "not-applicable"
+              ]
+            },
+            "applicability": {
+              "enum": [
+                "applicable",
+                "applicable-with-amendment",
+                "not-applicable",
+                "unresolved"
+              ]
+            },
+            "amendment": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "supersededBy",
+                "replacement",
+                "decisionRef",
+                "relationship"
+              ],
+              "properties": {
+                "supersededBy": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1
+                },
+                "replacement": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "decisionRef": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "relationship": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "rationale": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "classification": {
+                    "const": "superseded"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "amendment"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "applicability": {
+                    "const": "applicable-with-amendment"
+                  }
+                }
+              },
+              "then": {
+                "required": [
+                  "amendment"
+                ]
+              }
+            }
+          ]
+        },
+        "invariant": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "observable",
+            "forbidden",
+            "targetContracts"
+          ],
+          "properties": {
+            "observable": {
+              "type": "string",
+              "minLength": 1
+            },
+            "forbidden": {
+              "type": "string",
+              "minLength": 1
+            },
+            "targetContracts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          }
+        },
+        "ownership": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "owner",
+            "slice",
+            "upstreamChange"
+          ],
+          "properties": {
+            "owner": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            },
+            "slice": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "S1",
+                  "S2",
+                  "S3",
+                  "S4",
+                  "S5",
+                  "S6",
+                  "GOV"
+                ]
+              },
+              "minItems": 1
+            },
+            "upstreamChange": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "disposition",
+                "references",
+                "rationale"
+              ],
+              "properties": {
+                "disposition": {
+                  "enum": [
+                    "changed",
+                    "unaffected",
+                    "unknown",
+                    "not-applicable"
+                  ]
+                },
+                "references": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "rationale": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "disposition": {
+                        "const": "changed"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "references": {
+                        "minItems": 1
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "requirementKeys",
+            "anchors",
+            "mappingGroups"
+          ],
+          "properties": {
+            "requirementKeys": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "uniqueItems": true
+            },
+            "anchors": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/locator"
+              },
+              "minItems": 1
+            },
+            "mappingGroups": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          }
+        },
+        "baseline": {
+          "$ref": "#/$defs/baseline"
+        },
+        "migration": {
+          "$ref": "#/$defs/migration"
+        },
+        "assertions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "existing",
+            "relocatedFrom",
+            "requiredNew",
+            "disposition",
+            "rationale"
+          ],
+          "properties": {
+            "existing": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "relocatedFrom": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "requiredNew": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "disposition": {
+              "enum": [
+                "located",
+                "relocated",
+                "new-required",
+                "baseline-gap",
+                "not-applicable",
+                "unresolved"
+              ]
+            },
+            "rationale": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "disposition": {
+                    "const": "located"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "existing": {
+                    "minItems": 1
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "disposition": {
+                    "const": "relocated"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "existing": {
+                    "minItems": 1
+                  },
+                  "relocatedFrom": {
+                    "minItems": 1
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "disposition": {
+                    "const": "new-required"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "requiredNew": {
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "discrepancies": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^BL-[0-9]{2}$"
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "mapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "sourceType",
+        "canonicalContracts",
+        "clauseScope",
+        "semanticRationale",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceType": {
+          "enum": [
+            "historical-requirement",
+            "historical-task",
+            "commit-message-block",
+            "historical-document-block"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceFeature": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceKeys": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "sourceIdentities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "canonicalContracts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^CC-[A-Z]+-[0-9]{2}$"
+          },
+          "uniqueItems": true
+        },
+        "classification": {
+          "type": "string",
+          "minLength": 1
+        },
+        "clauseScope": {
+          "type": "string",
+          "minLength": 1
+        },
+        "semanticRationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "amendmentRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidenceExpectation": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "status": {
+          "enum": [
+            "reviewed",
+            "historical",
+            "nonbinding",
+            "unresolved"
+          ]
+        },
+        "unresolvedReason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "sourceType": {
+                "const": "historical-requirement"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "sourceKeys"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "sourceType": {
+                "not": {
+                  "const": "historical-requirement"
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "sourceIdentities"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "reviewed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "canonicalContracts": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "unresolved"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "unresolvedReason"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

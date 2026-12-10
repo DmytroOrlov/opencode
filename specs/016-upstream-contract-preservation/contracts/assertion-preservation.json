@@ -1,0 +1,2283 @@
+{
+  "schemaVersion": "016.2",
+  "pinned": "75eac78b27f20096e95b832034208aab0882693f",
+  "meaning": "Old/new assertion meaning, counts, ordering, failure identity and fixture semantics. Status located-not-executed is not proof of a run.",
+  "focusedAnchors": [
+    {
+      "path": "packages/core/test/session-runner.test.ts",
+      "blob": "2ff304deaed153e18858db1e785cc35fe4440a52",
+      "line": 7307,
+      "test": "bars retry and distinct recovery when a local tool's result cannot be persisted",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/core/test/session-runner.test.ts",
+      "blob": "2ff304deaed153e18858db1e785cc35fe4440a52",
+      "line": 7727,
+      "test": "credits attempted identity only after the transport preparation accepts dispatch",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/core/test/session-runner.test.ts",
+      "blob": "2ff304deaed153e18858db1e785cc35fe4440a52",
+      "line": 7790,
+      "test": "reconsiders a failed undispatched preparation with ${replacement}",
+      "state": "baseline-test-located-not-executed",
+      "parameters": [
+        "newer variant",
+        "identical selection"
+      ]
+    },
+    {
+      "path": "packages/core/test/session-runner.test.ts",
+      "blob": "2ff304deaed153e18858db1e785cc35fe4440a52",
+      "line": 9792,
+      "test": "keeps retry telemetry scoped to distinct attempts sharing one assistant message",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/core/test/session-runner.test.ts",
+      "blob": "2ff304deaed153e18858db1e785cc35fe4440a52",
+      "line": 5871,
+      "test": "keeps telemetry publication failure observational",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/core/test/session-runner.test.ts",
+      "blob": "2ff304deaed153e18858db1e785cc35fe4440a52",
+      "line": 5887,
+      "test": "does not wait for a stalled telemetry completion publisher",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/app/src/session/timeline/telemetry.test.ts",
+      "blob": "8686042c92b8ee71157a44ca9ea158722826026c",
+      "line": 118,
+      "test": "keeps completed measurements and an ordering tombstone for discarded attempts",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/app/src/session/timeline/telemetry.test.ts",
+      "blob": "8686042c92b8ee71157a44ca9ea158722826026c",
+      "line": 152,
+      "test": "preserves measurements buffered on a start snapshot",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/app/src/session/timeline/telemetry.test.ts",
+      "blob": "8686042c92b8ee71157a44ca9ea158722826026c",
+      "line": 256,
+      "test": "rejects an explicit generation lifecycle regression",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/app/src/session/telemetry.test.ts",
+      "blob": "e9950523866bcb25ac00d7de2a31fca549198224",
+      "line": 226,
+      "test": "a newer attempt elsewhere with no measurement blocks older fallback",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/app/src/session/telemetry.test.ts",
+      "blob": "e9950523866bcb25ac00d7de2a31fca549198224",
+      "line": 174,
+      "test": "never exposes prefill during the output-start gap",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/app/src/session/telemetry.test.ts",
+      "blob": "e9950523866bcb25ac00d7de2a31fca549198224",
+      "line": 325,
+      "test": "missing generation state fails closed",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/app/src/session/telemetry.test.ts",
+      "blob": "e9950523866bcb25ac00d7de2a31fca549198224",
+      "line": 352,
+      "test": "never falls back to an older attempt when the newest is terminal",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/app/src/session/telemetry.test.ts",
+      "blob": "e9950523866bcb25ac00d7de2a31fca549198224",
+      "line": 264,
+      "test": "a late native decode after stream end does not resurrect live telemetry",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/app/src/session/telemetry-owner.test.ts",
+      "blob": "91a3c5e516c82f7c57f6902ab23afcdcf2462ec4",
+      "line": 253,
+      "test": "continues after reconnect and rejects an obsolete identity-scope callback",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/app/src/session/telemetry-owner.test.ts",
+      "blob": "91a3c5e516c82f7c57f6902ab23afcdcf2462ec4",
+      "line": 401,
+      "test": "gates cached telemetry without resetting the shared owner",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/ai/test/mlx-telemetry.test.ts",
+      "blob": "663311f7bce553e0a4c78b4038625d13646bfa63",
+      "line": 165,
+      "test": "replaces a shared feed when its executor, scoped middleware or injected fetch changes",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/ai/test/mlx-telemetry.test.ts",
+      "blob": "663311f7bce553e0a4c78b4038625d13646bfa63",
+      "line": 389,
+      "test": "routes the injected MLX event feed through executor-wide and scoped middleware",
+      "state": "baseline-test-located-not-executed"
+    },
+    {
+      "path": "packages/ai/test/mlx-telemetry.test.ts",
+      "blob": "663311f7bce553e0a4c78b4038625d13646bfa63",
+      "line": 464,
+      "test": "does not guess attempt ownership when two requests are pending",
+      "state": "baseline-test-located-not-executed"
+    }
+  ],
+  "families": [
+    {
+      "id": "AF-01",
+      "canonicalContract": "CC-REC-02",
+      "requirementKeys": [
+        "012 T010",
+        "CP-05"
+      ],
+      "path": "packages/core/test/session-runner.test.ts",
+      "blob": "2ff304deaed153e18858db1e785cc35fe4440a52",
+      "oldIdentity": "packages/core/test/session-runner.test.ts:L7307 bars retry and distinct recovery when a local tool's result cannot be persisted",
+      "newIdentity": "packages/core/test/session-runner.test.ts:L7307 bars retry and distinct recovery when a local tool's result cannot be persisted (baseline identity; migration rehome pending)",
+      "meaning": "A local tool performs one external action; its success event cannot be persisted; no retry or distinct recovery may re-ask it.",
+      "assertionCount": 16,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L7307-L7400",
+      "effectOrdering": "Provider failure -> one physical request -> tool called -> one execution -> zero durable Tool.Success -> one terminal Tool.Failed -> step failure -> assistant settlement.",
+      "failureIdentity": "Original provider failure identity; one attempt span; one request; zero retry events; zero fallback requests.",
+      "negativeControls": "No durable success, no second execution, no retry/fallback, one terminal failure.",
+      "fixtureSemantics": "TestLLM failAfter + projected Tool.Success defect; echo tool records executions; fallback intent staged.",
+      "strength": "Keeper; stronger than settlement-only tests because it distinguishes resulted from settled.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-02",
+      "canonicalContract": "CC-REC-03",
+      "requirementKeys": [
+        "012 H4",
+        "CP-06"
+      ],
+      "path": "packages/core/test/session-runner.test.ts",
+      "blob": "2ff304deaed153e18858db1e785cc35fe4440a52",
+      "oldIdentity": "packages/core/test/session-runner.test.ts:L7727 credits attempted identity only after the transport preparation accepts dispatch",
+      "newIdentity": "packages/core/test/session-runner.test.ts:L7727 credits attempted identity only after the transport preparation accepts dispatch (baseline identity; migration rehome pending)",
+      "meaning": "An undispatched failed preparation earns no attempt identity, span, sequence, request or telemetry; it remains reconsiderable.",
+      "assertionCount": 17,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L7727-L7789",
+      "effectOrdering": "B preparation fails before beforeDispatch -> C dispatches -> B becomes newest -> B preparation fails again -> terminal on B's second failure; no B span/request.",
+      "failureIdentity": "Typed Authentication error from preparation; terminal is the second preparation failure; two attempt spans only for dispatched A/C.",
+      "negativeControls": "No attempt/span/request/sequence/telemetry credit for B; failed preparation reconsidered exactly twice.",
+      "fixtureSemantics": "prepare-fail auth gate, variant model C, fallback intent staging at controlled barriers.",
+      "strength": "Keeper; exact 2 preparations is the CP-06 mutation guard.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-03",
+      "canonicalContract": "CC-REC-03",
+      "requirementKeys": [
+        "012 H4",
+        "CP-06"
+      ],
+      "path": "packages/core/test/session-runner.test.ts",
+      "blob": "2ff304deaed153e18858db1e785cc35fe4440a52",
+      "oldIdentity": "packages/core/test/session-runner.test.ts:L7790 reconsiders a failed undispatched preparation with newer variant",
+      "newIdentity": "packages/core/test/session-runner.test.ts:L7790 reconsiders a failed undispatched preparation with newer variant (baseline identity; migration rehome pending)",
+      "meaning": "A newer variant or identical-selection revision invalidates the failed preparation snapshot without looping on an unchanged snapshot.",
+      "assertionCount": 17,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L7790-L7844",
+      "effectOrdering": "Fail first preparation -> newer revision/variant -> second preparation fails -> terminal with the second exact failure; no fallback dispatch.",
+      "failureIdentity": "For each replacement: two preparations, two failures, terminal is failures[1], only primary request, no fallback execution, one attempt span, one LLM.stream span, start/discard for one sequence, one retry scheduled, three step starts and two step failures.",
+      "negativeControls": "An identity-only failed-preparation key yields 1 preparation and fails this test; unchanged snapshot must not loop.",
+      "fixtureSemantics": "prepare-fail auth gate; parameterized newer variant / identical selection.",
+      "strength": "Keeper; this is the exact historical H4 mutation control.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-04",
+      "canonicalContract": "CC-TEL-01",
+      "requirementKeys": [
+        "014 FR-053",
+        "CP-08"
+      ],
+      "path": "packages/core/test/session-runner.test.ts",
+      "blob": "2ff304deaed153e18858db1e785cc35fe4440a52",
+      "oldIdentity": "packages/core/test/session-runner.test.ts:L9792 keeps retry telemetry scoped to distinct attempts sharing one assistant message",
+      "newIdentity": "packages/core/test/session-runner.test.ts:L9792 keeps retry telemetry scoped to distinct attempts sharing one assistant message (baseline identity; migration rehome pending)",
+      "meaning": "A retry reusing one AssistantMessage gets a fresh attempt ID and increased sequence; late prior-attempt events are suppressed.",
+      "assertionCount": 23,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L9792-L9854",
+      "effectOrdering": "start -> discard/complete per attempt; sequence strictly increases; no stale publication into replacement.",
+      "failureIdentity": "Telemetry phases and sequences are asserted; request count is preserved.",
+      "negativeControls": "No message-scoped reuse; no stale attempt publication.",
+      "fixtureSemantics": "Shared AssistantMessage across retries; telemetry queue inspected.",
+      "strength": "Keeper for attempt ownership.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-05",
+      "canonicalContract": "CC-TEL-06",
+      "requirementKeys": [
+        "014 FR-050",
+        "CP-08"
+      ],
+      "path": "packages/core/test/session-runner.test.ts",
+      "blob": "2ff304deaed153e18858db1e785cc35fe4440a52",
+      "oldIdentity": "packages/core/test/session-runner.test.ts:L5871 keeps telemetry publication failure observational",
+      "newIdentity": "packages/core/test/session-runner.test.ts:L5871 keeps telemetry publication failure observational (baseline identity; migration rehome pending)",
+      "meaning": "A telemetry bus listener defect does not fail generation.",
+      "assertionCount": 3,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L5871-L5885",
+      "effectOrdering": "Telemetry listener dies; prompt still produces its expected assistant text.",
+      "failureIdentity": "Exactly one provider request; original user text and successful assistant text preserved.",
+      "negativeControls": "No telemetry-caused generation failure or extra request; this test does not assert transport summary counts or a stalled publisher.",
+      "fixtureSemantics": "Failing SessionEvent.Telemetry bus listener in the real runner.",
+      "strength": "Keeper for observational isolation.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-06",
+      "canonicalContract": "CC-TEL-08",
+      "requirementKeys": [
+        "014 FR-005\u2013FR-022",
+        "CP-10"
+      ],
+      "path": "packages/app/src/session/telemetry.test.ts",
+      "blob": "working:c27224d5c9bbbe4877ec27ece407039e39fcaa83cf2ad0544a2c09a6f994a830",
+      "oldIdentity": "packages/app/src/session/telemetry.test.ts:L174 never exposes prefill during the output-start gap",
+      "newIdentity": "packages/app/src/session/telemetry.test.ts:L174 never exposes prefill during the output-start gap (restored S6 owner/reducer keeper)",
+      "meaning": "Once output starts, an old prefill value is not shown in the live slot; the gap has no measurement.",
+      "assertionCount": 1,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L174-L187",
+      "effectOrdering": "prefill -> output-started boundary with no decode -> no live value; valid decode restores value.",
+      "failureIdentity": "No prefill leakage after output start.",
+      "negativeControls": "No 0/placeholder substitution.",
+      "fixtureSemantics": "Attempt state with prefill then output-started snapshot.",
+      "strength": "Keeper for the live selector gap.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-07",
+      "canonicalContract": "CC-TEL-08",
+      "requirementKeys": [
+        "014 FR-053",
+        "CP-10"
+      ],
+      "path": "packages/app/src/session/telemetry.test.ts",
+      "blob": "working:c27224d5c9bbbe4877ec27ece407039e39fcaa83cf2ad0544a2c09a6f994a830",
+      "oldIdentity": "packages/app/src/session/telemetry.test.ts:L245 stream end suppresses live telemetry before settlement",
+      "newIdentity": "packages/app/src/session/telemetry.test.ts:L245 stream end suppresses live telemetry before settlement (restored S6 owner/reducer keeper)",
+      "meaning": "stream-ended removes live telemetry before the attempt completes; a late terminal value never resurrects live.",
+      "assertionCount": 1,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L245-L263",
+      "effectOrdering": "output-started -> stream-ended -> no live value; complete later retains completed measurement only.",
+      "failureIdentity": "stream-ended is the live cutoff; no late resurrection.",
+      "negativeControls": "No live value after stream end; no permanent row implication.",
+      "fixtureSemantics": "Attempt reducer with stream-ended and late decode.",
+      "strength": "Keeper for live lifecycle.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-08",
+      "canonicalContract": "CC-TEL-09",
+      "requirementKeys": [
+        "014 FR-054",
+        "CP-10"
+      ],
+      "path": "packages/session-ui/src/timeline/generation-telemetry.test.ts",
+      "blob": "working:4ad63d98d387adc5663806307baedfad4818b35a2063a883d53d42848d7b9686",
+      "oldIdentity": "packages/session-ui/src/timeline/generation-telemetry.test.ts:L174 selects a completed owning message's native final rate",
+      "newIdentity": "packages/session-ui/src/timeline/generation-telemetry.test.ts:L174 selects a completed owning message's native final rate (restored S6 formatter/selector keeper)",
+      "meaning": "Final metadata selects the completed owning message's native rate and preserves provenance.",
+      "assertionCount": 1,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L174-L177",
+      "effectOrdering": "Completion -> owner selection -> final rate lookup; no turn aggregate.",
+      "failureIdentity": "Completed/non-error required; last valid decode used.",
+      "negativeControls": "No average, no borrowed rate, no fabricated zero.",
+      "fixtureSemantics": "Completed telemetry fixture with native rate and approximation marker.",
+      "strength": "Keeper for final-rate attribution.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-09",
+      "canonicalContract": "CC-CFG-05",
+      "requirementKeys": [
+        "003 FR-011\u2013FR-015",
+        "011 FR-002\u2013FR-007"
+      ],
+      "path": "packages/core/test/config/config.test.ts",
+      "blob": "working:6fe726da72372ae755ce5dce131a0c5a2dc3d5fff982a59dbfa10cd5b68747bc",
+      "oldIdentity": "packages/core/test/config/config.test.ts:L2477 commits the candidate through one same-directory temp file and one exact rename",
+      "newIdentity": "packages/core/test/config/config.test.ts:L2435 commits the candidate through one same-directory temp file and one exact rename",
+      "meaning": "The commit uses one same-directory temp file, mode preservation, and one rename as the commit point.",
+      "assertionCount": 18,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L2435-L2476",
+      "effectOrdering": "Validate -> temp write -> chmod -> rename -> reader refresh/invalidation.",
+      "failureIdentity": "Pre-rename failure preserves old bytes; post-rename failure is a distinct outcome.",
+      "negativeControls": "No direct target write; no stale snapshot; no early invalidation.",
+      "fixtureSemantics": "Temp-dir config fixture with mode and reader observations.",
+      "strength": "Keeper for atomic commit.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-02"
+    },
+    {
+      "id": "AF-10",
+      "canonicalContract": "CC-CFG-05",
+      "requirementKeys": [
+        "003 FR-011\u2013FR-015"
+      ],
+      "path": "packages/core/test/config/config.test.ts",
+      "blob": "working:6fe726da72372ae755ce5dce131a0c5a2dc3d5fff982a59dbfa10cd5b68747bc",
+      "oldIdentity": "packages/core/test/config/config.test.ts:L2689 treats an equal candidate as a no-op with no writes, renames or invalidation",
+      "newIdentity": "packages/core/test/config/config.test.ts:L2647 treats an equal candidate as a no-op with no writes, renames or invalidation",
+      "meaning": "A true no-op performs no write, rename or unnecessary invalidation.",
+      "assertionCount": 9,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L2647-L2689",
+      "effectOrdering": "Equal candidate -> coherence check only.",
+      "failureIdentity": "No write/rename/invalidation.",
+      "negativeControls": "No unnecessary invalidation.",
+      "fixtureSemantics": "Existing file fixture with equal bytes.",
+      "strength": "Keeper for no-op semantics.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-02"
+    },
+    {
+      "id": "AF-11",
+      "canonicalContract": "CC-CFG-03",
+      "requirementKeys": [
+        "004 FR-001/FR-002",
+        "016 FR-015"
+      ],
+      "path": "packages/core/src/session/session.ts",
+      "blob": "696462314a815516ac0da9bac8e56869ce02c132",
+      "oldIdentity": "packages/core/src/session/session.ts:L149 prompt",
+      "newIdentity": "packages/core/src/session/session.ts:L149 prompt (baseline identity; migration rehome pending)",
+      "meaning": "Production source evidence: accepted V2 input is durably admitted, returns the declared data response, and wakes execution unless resume=false. This is not a located test.",
+      "assertionCount": 0,
+      "assertionCountMethod": "not-applicable: production source evidence",
+      "span": "L149-L188",
+      "effectOrdering": "Prepare (interruptible) -> admission (uninterruptible) -> execution.wake unless resume=false -> onAccepted -> return admitted.",
+      "failureIdentity": "No test yet proves the complete V2 HTTP lifetime/resume=false contract.",
+      "negativeControls": "No prompt_async/204 route is required; a request must not cancel accepted work.",
+      "fixtureSemantics": "Durable inbox + execution wake; source evidence only.",
+      "strength": "Source evidence, not executed or located test assertion; required V2 lifetime regression remains a baseline gap.",
+      "status": "source-evidence",
+      "evidenceClass": "S"
+    },
+    {
+      "id": "AF-11b",
+      "canonicalContract": "CC-CFG-03",
+      "path": "packages/sdk/test/embedded.test.ts",
+      "blob": "working:7731dd1539e590a81abbb21d205b74489476b0e81e3aa148dc14e0bca69e4662",
+      "oldIdentity": "AF-11 historical source evidence and BL-06 V2 amendment",
+      "newIdentity": "packages/sdk/test/embedded.test.ts:L2148 public Promise and Effect SDKs coordinate an accepted V2 prompt and a PATCH across native aliases",
+      "meaning": "Accepted input is delivered once in its host after the V2 HTTP operation returns.",
+      "assertionCount": 14,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L2148-L2222",
+      "effectOrdering": "Exclusive holder -> V2 acceptance and request close -> parked shared lease -> release -> one delivery -> queued PATCH.",
+      "failureIdentity": "Explicit cancellation removes the parked acquisition and later generation and PATCH succeed.",
+      "negativeControls": "No wake for resume:false, no provider request for cancelled input, no write while held, no leaked lease.",
+      "fixtureSemantics": "Public Promise and Effect SDKs through the actual V2 router and a symlinked native config directory.",
+      "strength": "Runtime keeper through the current public route.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-02"
+    },
+    {
+      "id": "AF-11c",
+      "canonicalContract": "CC-CFG-01",
+      "path": "packages/sdk/test/embedded.test.ts",
+      "blob": "working:7731dd1539e590a81abbb21d205b74489476b0e81e3aa148dc14e0bca69e4662",
+      "oldIdentity": "Historical private instance and host borrow keepers",
+      "newIdentity": "packages/sdk/test/embedded.test.ts:L2280 keeps the resource borrow alive through private SDK instance shutdown",
+      "meaning": "A private instance teardown observes the live pair, which is evicted when its last host closes.",
+      "assertionCount": 4,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L2280-L2327",
+      "effectOrdering": "Commit revision -> boot private instance -> close host -> private finalizer sees revision -> fresh borrow sees zero.",
+      "failureIdentity": "A premature release would yield zero in the private finalizer.",
+      "negativeControls": "No observer borrow spans the close; the post-close borrow has a new revision line.",
+      "fixtureSemantics": "Real native Config PATCH and scoped private SDK plugin.",
+      "strength": "Runtime keeper through the current public route.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-02"
+    },
+    {
+      "id": "AF-11d",
+      "canonicalContract": "CC-CFG-06",
+      "path": "packages/server/test/config.test.ts",
+      "blob": "working:ce95605340c4f58407c296b90fbab7a673954dd329b7917e344ee4c2941f8205",
+      "oldIdentity": "Historical server Config declared outcome keepers",
+      "newIdentity": "packages/server/test/config.test.ts:L626 generated Promise and Effect clients preserve declared PATCH errors and empty success",
+      "meaning": "Both generated clients surface declared failures and decode an empty 204.",
+      "assertionCount": 7,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L626-L674",
+      "effectOrdering": "Rename -> injected refresh failure or inline announcement failure -> typed error -> successful PATCH.",
+      "failureIdentity": "Post-rename errors carry the correct code and the wire fixture keeps generic defects uncoded.",
+      "negativeControls": "Exactly four writes reach rename; no new mandatory postpublication step.",
+      "fixtureSemantics": "Generated Promise and Effect clients against production routes and real filesystem fault injection.",
+      "strength": "Runtime keeper through the current public route.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-02"
+    },
+    {
+      "id": "AF-12",
+      "canonicalContract": "CC-TLS-01",
+      "requirementKeys": [
+        "015 FR-001\u2013FR-003",
+        "CP-02"
+      ],
+      "path": "packages/cli/test/tls-ca-mode.test.ts",
+      "blob": "6d6a726bb7d467c0281416b855b77f4d698368f0",
+      "oldIdentity": "packages/cli/test/tls-ca-mode.test.ts:L470 a clean bundled set succeeds and publishes bundled",
+      "newIdentity": "packages/cli/test/tls-ca-mode.test.ts (working-tree keeper; focused gate 2026-12-01)",
+      "meaning": "Verified bundled startup publishes only after complete effective-set success.",
+      "assertionCount": 5,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L470-L497",
+      "effectOrdering": "parse -> verify -> publish -> protected callback.",
+      "failureIdentity": "Trust failure fails closed.",
+      "negativeControls": "No requested-mode-only acceptance; no stale evidence.",
+      "fixtureSemantics": "Verifier probe and bundled/system fixtures.",
+      "strength": "Keeper for verified startup.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-01: CLI focused gate exit 0"
+    },
+    {
+      "id": "AF-13",
+      "canonicalContract": "CC-TLS-05",
+      "requirementKeys": [
+        "015 FR-007",
+        "CP-03/04"
+      ],
+      "path": "packages/desktop/src/main/windows/security.test.ts",
+      "blob": "working:0371d912f8e073807b8c0784165e024e921627a07f4bdf2c2977c57d6df87fdf",
+      "oldIdentity": "packages/desktop/src/main/windows/security.test.ts:L307 a marked WebSocket handshake is admitted only by its exact current generation and is not credentialed",
+      "newIdentity": "packages/desktop/src/main/windows/security.test.ts:L307 HTTPS hooks and L351 marked WS (working tree)",
+      "meaning": "Both hooks gate HTTP(S) and WS/WSS by exact generation and origin; marked HTTPS gets the current Basic credential, marked WS gets none; denial between hooks cancels and independent unmarked traffic stays independent.",
+      "assertionCount": 19,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L307-L410",
+      "effectOrdering": "onBeforeRequest -> onBeforeSendHeaders -> origin/generation check -> no Basic for WS.",
+      "failureIdentity": "Wrong generation/origin cancelled; independent unmarked kept.",
+      "negativeControls": "No endpoint-equality authority; no borrowed Basic.",
+      "fixtureSemantics": "Electron webRequest wiring fixture with HTTP/WS URLs.",
+      "strength": "Keeper for hook/WS dispatch.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-02; actual packaged Electron WS/WSS interception remains unexecuted because the dev artifact disables the Node CLI inspector fuse"
+    },
+    {
+      "id": "AF-14",
+      "canonicalContract": "CC-TLS-06",
+      "requirementKeys": [
+        "015 FR-008/FR-020",
+        "OD-1"
+      ],
+      "path": "packages/client/test/solid-pty.test.ts",
+      "blob": "working:8315c1aa10879b47e0af1f77d7f7fb120d12c13248a1f51b2604a0dfa2b8464d",
+      "oldIdentity": "packages/client/test/solid-pty.test.ts:L172 stops frames from a retained socket after its authority is retired, even after recovery",
+      "newIdentity": "packages/client/test/solid-pty.test.ts:L177/L215/L250 (working tree accepted-replacement and retained-socket controls)",
+      "meaning": "A retained socket and a ticket preparation send only while their originating authority remains; an ordinary accepted replacement or a denial retires the epoch, and recovery installs fresh authority without reviving old work or fabricating a TLS mismatch.",
+      "assertionCount": 8,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L81-L284",
+      "effectOrdering": "connect -> ticket -> post-ticket check -> send guard; denial -> zero new frames even after recovery.",
+      "failureIdentity": "ManagedTlsPolicyError surfaces through the terminal owner.",
+      "negativeControls": "No replay, no renewed authority, no old-generation ticket/send; ordinary replacement is not reported as a TLS denial.",
+      "fixtureSemantics": "PersistentPty admission epoch and WebSocket fixture counts.",
+      "strength": "Keeper for post-observation denial.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-02; OD-1 residual interval accepted"
+    },
+    {
+      "id": "AF-15",
+      "canonicalContract": "CC-TRN-01",
+      "requirementKeys": [
+        "006 FR-001\u2013FR-006",
+        "012 SR-01"
+      ],
+      "path": "packages/ai/test/http-timeout.test.ts",
+      "blob": "working:1e2d74421e9d4640f742863e68453f4c246cfe3cedbfb0ce200c5933761e4866",
+      "oldIdentity": "packages/ai/test/http-timeout.test.ts:L297 applies a whole-request timeout while the body is still streaming",
+      "newIdentity": "packages/ai/test/http-timeout.test.ts:L297 applies a whole-request timeout while the body is still streaming (close-hold baseline)",
+      "meaning": "The explicit total deadline is independent of continuing body activity; per-read idle remains separate.",
+      "assertionCount": 1,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L297-L320",
+      "effectOrdering": "header -> established body -> total timer expires -> terminal total timeout; healthy reads do not reset total.",
+      "failureIdentity": "Total timeout classification distinct from idle timeout.",
+      "negativeControls": "Total timeout remains distinct from idle timing; read-idle stays disabled only where explicitly set; no implicit total.",
+      "fixtureSemantics": "Controlled SSE stream with delayed body chunks and explicit total.",
+      "strength": "Keeper for total-vs-idle.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-01"
+    },
+    {
+      "id": "AF-16",
+      "canonicalContract": "CC-TRN-02",
+      "requirementKeys": [
+        "007 FR-003\u2013FR-010",
+        "CP-11"
+      ],
+      "path": "packages/ai/test/http-timeout.test.ts",
+      "blob": "working:1e2d74421e9d4640f742863e68453f4c246cfe3cedbfb0ce200c5933761e4866",
+      "oldIdentity": "packages/ai/test/http-timeout.test.ts:L590 calibrates per pending read and keeps samples isolated to each response",
+      "newIdentity": "packages/ai/test/http-timeout.test.ts:L590 calibrates per pending read and keeps samples isolated to each response (close-hold baseline)",
+      "meaning": "Calibration is per response, uses qualifying reads, excludes the longest, clamps, and fixes each selected read deadline.",
+      "assertionCount": 7,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L590-L672",
+      "effectOrdering": "Five samples -> calibrated next read; new response starts empty; pending read keeps its selected deadline.",
+      "failureIdentity": "No shared state; no change to pending read.",
+      "negativeControls": "No shared calibration across responses; explicit numeric/false overrides win; the fifth read keeps its adaptive initial deadline; only response-identity-attributable same-origin senders calibrate; hook-rewritten, discarded-sender, recursive, empty-Web-URL and redirected senders fall back to fixed timing.",
+      "fixtureSemantics": "Adaptive SSE fixture with controlled read timing.",
+      "strength": "Keeper for algorithm/scope.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-01"
+    },
+    {
+      "id": "AF-17",
+      "canonicalContract": "CC-CMP-04",
+      "requirementKeys": [
+        "009 FR-022",
+        "CP-07",
+        "D-B"
+      ],
+      "path": "packages/core/test/session-projector.test.ts",
+      "blob": "1efd0fb9d80f117464bf1b16e58b8b0aa74cf110",
+      "oldIdentity": "packages/core/test/session-projector.test.ts:L327 rolls back an invalid compaction publication without changing the candidate",
+      "newIdentity": "packages/core/test/session-compaction-publication.test.ts:L147-L270 Ended/Published pair and L198-L270 whole-batch second-projector rollback (S4 targeted closure)",
+      "meaning": "An invalid Published pair rolls back projection/event/sequence and leaves the candidate completed-unpublished.",
+      "assertionCount": 4,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L327-L383",
+      "effectOrdering": "Started -> Ended (valid) -> invalid Published -> failure; candidate remains published:false.",
+      "failureIdentity": "Failure tag asserted; event history and sequence unchanged.",
+      "negativeControls": "No partial publication; no reader-visible authority; required extension adds a second-projector rejection proving the whole local Ended/Published batch rolls back and no precommit notification escapes.",
+      "fixtureSemantics": "Seeded session + candidate/summary IDs + projector transaction.",
+      "strength": "Keeper for transactional publication; batch/second-projector control is a migration addition.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-02: exact pair prepares then publishes; batch rollback leaves event log, sequence, row, checkpoint and identities unchanged with zero precommit notifications"
+    },
+    {
+      "id": "AF-18",
+      "canonicalContract": "CC-CMP-05",
+      "requirementKeys": [
+        "008 FR-014/FR-016",
+        "CMP-BL-01"
+      ],
+      "path": "packages/core/test/session-projector.test.ts",
+      "blob": "1efd0fb9d80f117464bf1b16e58b8b0aa74cf110",
+      "oldIdentity": "packages/core/test/session-projector.test.ts:L250 rejects deleted compaction candidates and late terminal events transactionally",
+      "newIdentity": "packages/core/test/session-compaction-publication.test.ts:L635-L864 wrong/missing/deleted identity and deletion-reuse guards (S4 targeted closure)",
+      "meaning": "Deletion evidence blocks late Ended/Failed/Published/Started and leaves no candidate row or event/sequence mutation.",
+      "assertionCount": 7,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L250-L326",
+      "effectOrdering": "Started -> Revert committed(delete) -> late terminals all fail.",
+      "failureIdentity": "All four late events fail; candidate absent; event list/sequence unchanged. The fixture configures Bus persist:true, so it does not establish the ordinary no-log configuration.",
+      "negativeControls": "No resurrection through late terminal, same ID, retype or new part; required extension covers log-off, process reopen, repeated Started with the old candidateID and removal-evidence rollback.",
+      "fixtureSemantics": "RevertEvent.Committed deletion fixture with persist:true.",
+      "strength": "Keeper for deletion resurrection; log-off control is a baseline gap.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-02: fresh-sequence wrong/missing/deleted identities reject; claimed identities survive message deletion, aggregate removal, persist:false and real process reopen"
+    },
+    {
+      "id": "AF-19",
+      "canonicalContract": "CC-CMP-06",
+      "requirementKeys": [
+        "009 FR-025",
+        "CP-07",
+        "IA-02"
+      ],
+      "path": "packages/core/test/session-projector.test.ts",
+      "blob": "1efd0fb9d80f117464bf1b16e58b8b0aa74cf110",
+      "oldIdentity": "packages/core/test/session-projector.test.ts:L384 forks only published compaction pairs with fork-owned references",
+      "newIdentity": "packages/core/test/session-compaction-publication.test.ts:L1034-L1283 fork pair remap, unresolved/unsettled keepID, running row, boundary and collision rollback (S4 targeted closure)",
+      "meaning": "A fork copies only published pairs and allocates fork-owned candidate/summary IDs before content/publication.",
+      "assertionCount": 6,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L384-L450",
+      "effectOrdering": "Published parent -> fork -> copy with new IDs -> no inbox leak.",
+      "failureIdentity": "This fixture asserts fork-owned candidate/summary IDs and source inbox isolation; it does not itself seed a keepID outside the copied range or an unsettled target.",
+      "negativeControls": "No parent identity reuse or fork inbox leak; required extension covers keepID absent from the child copy, beyond the boundary and excluded as unsettled, with no dangling child authority.",
+      "fixtureSemantics": "Parent published pair + fork event fixture.",
+      "strength": "Keeper for fork remap; child-copy cutoff control is a migration addition.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-02: published child pair is fork-owned and claimed; keepID remaps only through copied rows; unresolved keepID, running compactions and beyond-boundary rows cannot suppress child history"
+    },
+    {
+      "id": "AF-20",
+      "canonicalContract": "CC-MP-04",
+      "requirementKeys": [
+        "010 FR-015/FR-018/FR-026/FR-032",
+        "016 FR-070/FR-075"
+      ],
+      "path": "packages/app/src/session/composer/selection.test.ts",
+      "blob": "working:fdde5b88e3338f1209206b51aca5ef6246125fa75a9683cfa156e18e9d913a4d",
+      "oldIdentity": "packages/app/src/session/composer/selection.test.ts:L1095 the exact race: A/B, exchange to B/A, select C, then an older fallback precommit rejection writes no primary",
+      "newIdentity": "packages/app/src/session/composer/selection.test.ts:L1095 the exact race: A/B, exchange to B/A, select C, then an older fallback precommit rejection writes no primary (D-M replacement for the retired cross-owner record observation; owner-local negative control)",
+      "meaning": "A newer selection supersedes an older exchange's compensation authority; the settled pair is C/B, never C/A or A/B.",
+      "assertionCount": 9,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L1095-L1111",
+      "effectOrdering": "A/B -> exchange B/A -> select C -> older exchange failure -> C/B; no restore of older pair.",
+      "failureIdentity": "One report; no older-pair restoration.",
+      "negativeControls": "No global queue; no cross-owner settlement barrier; no late overwrite.",
+      "fixtureSemantics": "Composer exchange phase + controlled failure observation.",
+      "strength": "Keeper for corrected FR-070 sequence.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-21",
+      "canonicalContract": "CC-MP-01",
+      "requirementKeys": [
+        "001 FR-002",
+        "010 FR-006"
+      ],
+      "path": "packages/app/src/session/composer/selection.test.ts",
+      "blob": "working:fdde5b88e3338f1209206b51aca5ef6246125fa75a9683cfa156e18e9d913a4d",
+      "oldIdentity": "packages/app/src/session/composer/selection.test.ts:L799 each model keeps its own variant in both directions, variant ignored for identity",
+      "newIdentity": "packages/app/src/session/composer/selection.test.ts:L813 each model keeps its own variant in both directions, variant ignored for identity (migrated S6 pair keeper)",
+      "meaning": "Symmetric exchange preserves each model's own variant and ignores variant for identity.",
+      "assertionCount": 3,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L813-L830",
+      "effectOrdering": "Select opposite-slot model -> exchange both slots; variant chosen from destination's offered list.",
+      "failureIdentity": "No same provider+model duplicate after one selection.",
+      "negativeControls": "No variant borrowing; no dropped primary.",
+      "fixtureSemantics": "Pure pair fixture with variant lists.",
+      "strength": "Keeper for exchange/variant.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-22",
+      "canonicalContract": "CC-MP-05",
+      "requirementKeys": [
+        "010 FR-016\u2013FR-020",
+        "016 FR-071",
+        "D-M"
+      ],
+      "path": "packages/app/src/session/composer/selection.test.ts",
+      "blob": "working:fdde5b88e3338f1209206b51aca5ef6246125fa75a9683cfa156e18e9d913a4d",
+      "oldIdentity": "packages/app/src/session/composer/selection.test.ts:L1011 a proven fallback-precommit rejection reports once and re-writes only the primary it displaced",
+      "newIdentity": "packages/app/src/session/composer/selection.test.ts:L1011 a proven fallback-precommit rejection reports once and re-writes only the primary it displaced (D-M proven-precommit compensation)",
+      "meaning": "Direct failure isolation and bounded compensation; D-M narrows only the coalesced-primary-save-triggered cross-owner restore.",
+      "assertionCount": 13,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L1011-L1024",
+      "effectOrdering": "Still-current fallback write rejected with a declared precommit response -> one report and restore of the displaced primary only. Committed/confirmation-gap/ambiguous outcome -> one report and authoritative reconciliation, no rollback write. Superseded attempt -> no write.",
+      "failureIdentity": "One report; bounded compensation; no retry loop.",
+      "negativeControls": "No direct primary failure writes fallback; no committed/ambiguous outcome rolled back; no superseded restoration; no compensation retry; one report; coalesced primary workspace save failure is owner-local.",
+      "fixtureSemantics": "Config failure observation + pair fixture.",
+      "strength": "Keeper for failure isolation; amended branch-specific controls are a migration addition.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-23",
+      "canonicalContract": "CC-TEL-07",
+      "requirementKeys": [
+        "014 FR-051",
+        "CP-10"
+      ],
+      "path": "packages/app/src/session/telemetry-owner.test.ts",
+      "blob": "working:390a70c7fe2686c454970677fed6a2203140cc5145a4efff25510449a89b46a1",
+      "oldIdentity": "packages/app/src/session/telemetry-owner.test.ts:L126 isolates identity, rejects stale callbacks, and keeps one subscription set",
+      "newIdentity": "packages/app/src/session/telemetry-owner.test.ts:L126 isolates identity, rejects stale callbacks, and keeps one subscription set (restored S6 one-owner/epoch keeper)",
+      "meaning": "One session telemetry owner rejects stale callbacks and does not duplicate subscriptions.",
+      "assertionCount": 15,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L126-L252",
+      "effectOrdering": "Identity install -> listener replacement -> stale token rejected; server.connected resets state.",
+      "failureIdentity": "Old identity callback rejected; no second subscription set.",
+      "negativeControls": "No second store/owner; no stale publication.",
+      "fixtureSemantics": "Fake event stream + session identity.",
+      "strength": "Keeper for one-owner/epoch.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-05b",
+      "canonicalContract": "CC-TEL-06",
+      "requirementKeys": [
+        "014 FR-050",
+        "CP-08"
+      ],
+      "path": "packages/core/test/session-runner.test.ts",
+      "blob": "2ff304deaed153e18858db1e785cc35fe4440a52",
+      "oldIdentity": "packages/core/test/session-runner.test.ts:L5887 does not wait for a stalled telemetry completion publisher",
+      "newIdentity": "packages/core/test/session-runner.test.ts:L5887 does not wait for a stalled telemetry completion publisher (baseline identity; migration rehome pending)",
+      "meaning": "A completion telemetry publisher held behind a Deferred cannot delay the actual prompt.",
+      "assertionCount": 2,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L5887-L5909",
+      "effectOrdering": "Prompt finishes before the publisher is released; one provider request.",
+      "failureIdentity": "One provider request; prompt terminal outcome unaffected by stalled publisher.",
+      "negativeControls": "No blocking publisher, no extra request.",
+      "fixtureSemantics": "Held completion publisher Deferred.",
+      "strength": "Separate keeper from AF-05; not an SSE terminal-summary count test.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-05c",
+      "canonicalContract": "CC-TEL-01",
+      "requirementKeys": [
+        "014 FR-053",
+        "CP-08"
+      ],
+      "path": "packages/core/test/session-runner.test.ts",
+      "blob": "2ff304deaed153e18858db1e785cc35fe4440a52",
+      "oldIdentity": "packages/core/test/session-runner.test.ts:L5911 publishes attempt-qualified generation lifecycle around blocked tool settlement",
+      "newIdentity": "packages/core/test/session-runner.test.ts:L5911 publishes attempt-qualified generation lifecycle around blocked tool settlement (baseline identity; migration rehome pending)",
+      "meaning": "The producer's actual attempt-qualified lifecycle is preserved around blocked local tool settlement.",
+      "assertionCount": 17,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L5911-L5988",
+      "effectOrdering": "Attempt start/output/stream-end/discard/complete ordering around tool settlement.",
+      "failureIdentity": "Attempt-qualified sequence/state assertions; no stale publication.",
+      "negativeControls": "No UI-only substitution; no second lifecycle owner.",
+      "fixtureSemantics": "Blocked local tool settlement fixture.",
+      "strength": "Producer-boundary keeper, not only a UI selector test.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-24",
+      "canonicalContract": "CC-GOV-03",
+      "requirementKeys": [
+        "008 FR-003",
+        "009 FR-018",
+        "CP-07"
+      ],
+      "path": "packages/schema/test/session-event.test.ts",
+      "blob": "ee9541c4306d05f2f7c30b1a735908d479dbac33",
+      "oldIdentity": "packages/schema/test/session-event.test.ts:L7 SessionEvent.Compaction.Published",
+      "newIdentity": "packages/schema/test/session-event.test.ts:L7-L41 Published pair plus Ended checkpointMetadata (S4 executed)",
+      "meaning": "The durable compaction publication event encodes the exact candidate/summary pair and is included in the event manifest.",
+      "assertionCount": 0,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L7-L24",
+      "effectOrdering": "Durable event definition -> exact fields -> manifest membership.",
+      "failureIdentity": "Three assertions at L7\u2013L24; exact pair identity and manifest membership.",
+      "negativeControls": "No different pair, no missing manifest entry.",
+      "fixtureSemantics": "Schema event fixture.",
+      "strength": "Keeper for compaction publication schema/manifest.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-02: Published durable pair/manifest and optional Ended checkpointMetadata decode"
+    },
+    {
+      "id": "AF-24b",
+      "canonicalContract": "CC-GOV-03",
+      "requirementKeys": [
+        "014 FR-053",
+        "016 SC-011"
+      ],
+      "path": "packages/schema/test/session-event.test.ts",
+      "blob": "ee9541c4306d05f2f7c30b1a735908d479dbac33",
+      "oldIdentity": "packages/schema/test/session-event.test.ts:L26 SessionEvent.Telemetry schema",
+      "newIdentity": "packages/schema/test/session-event.test.ts:L26 SessionEvent.Telemetry schema (baseline identity; migration rehome pending)",
+      "meaning": "The telemetry schema suite is separate from the compaction publication suite and covers exact fields and generation states.",
+      "assertionCount": 0,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L26-L72",
+      "effectOrdering": "Telemetry schema -> exact fields -> three generation states -> unknown-state rejection -> legacy payload decode.",
+      "failureIdentity": "Lines 49\u201372 cover exact fields, all three states, unknown rejection and legacy decoding.",
+      "negativeControls": "No durable telemetry field; no unknown-state acceptance.",
+      "fixtureSemantics": "Telemetry schema fixtures.",
+      "strength": "Keeper for optional generationState schema.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-25",
+      "canonicalContract": "CC-CMP-05",
+      "requirementKeys": [
+        "CMP-BL-01",
+        "016 FR-039",
+        "CP-07"
+      ],
+      "path": "packages/core/test/session-projector.test.ts",
+      "blob": "1efd0fb9d80f117464bf1b16e58b8b0aa74cf110",
+      "oldIdentity": "packages/core/test/session-projector.test.ts:L250 rejects deleted compaction candidates and late terminal events transactionally",
+      "newIdentity": "packages/core/test/session-compaction-publication.test.ts:L780-L864 and L1284-L1337 deletion/reopen reuse guards (S4 targeted closure)",
+      "meaning": "Baseline deletion keeper establishes rejection with the event log enabled; it does not establish the ordinary no-log configuration.",
+      "assertionCount": 7,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L250-L326",
+      "effectOrdering": "Started -> Revert committed(delete) -> late terminals all fail; fixture configures Bus persist:true.",
+      "failureIdentity": "All four late events fail with persistence enabled.",
+      "negativeControls": "Baseline gap: required extension covers fresh-sequence recreation with logging disabled, process reopen and removal-evidence rollback.",
+      "fixtureSemantics": "RevertEvent.Committed deletion fixture with Bus configured persist:true.",
+      "strength": "Located keeper for the logged configuration; not proof of log-off protection.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-02: deletion of the row and aggregate event history at a fresh sequence rejects, including after closing and reopening a real persistent SQLite file"
+    },
+    {
+      "id": "AF-26",
+      "canonicalContract": "CC-CMP-02",
+      "requirementKeys": [
+        "CMP-BL-02",
+        "016 FR-035/FR-041",
+        "D-B"
+      ],
+      "path": "packages/core/test/session-projector.test.ts",
+      "blob": "1efd0fb9d80f117464bf1b16e58b8b0aa74cf110",
+      "oldIdentity": "packages/core/test/session-projector.test.ts:L327 rolls back an invalid compaction publication without changing the candidate",
+      "newIdentity": "packages/core/test/session-compaction-publication.test.ts:L198-L394 batch rollback, separate delivery, serialized replay and idempotence (S4 targeted closure)",
+      "meaning": "Baseline rollback keeper covers an invalid Published pair; required extension covers the exact Ended/Published batch and durable replay evidence.",
+      "assertionCount": 4,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L327-L383",
+      "effectOrdering": "Started -> Ended (valid) -> invalid Published -> failure; candidate remains published:false.",
+      "failureIdentity": "Failure tag asserted; event history and sequence unchanged.",
+      "negativeControls": "Baseline gap: required extension covers a second-projector rejection of the whole Ended/Published batch, Ended-only replay nonauthority, separate-pair delivery and durable keepID replay.",
+      "fixtureSemantics": "Seeded session + candidate/summary IDs + projector transaction.",
+      "strength": "Located keeper for single invalid-pair rollback; not proof of batch replay.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-02: Ended/Published delivery is separate; serialized replay reconstructs keepID; repeated replay is idempotent; old evidence-free legacy replay is nonauthoritative"
+    },
+    {
+      "id": "AF-27",
+      "canonicalContract": "CC-REC-03",
+      "requirementKeys": [
+        "016 FR-023",
+        "CP-06",
+        "IA-03"
+      ],
+      "path": "packages/core/test/session-runner.test.ts",
+      "blob": "2ff304deaed153e18858db1e785cc35fe4440a52",
+      "oldIdentity": "packages/core/test/session-runner.test.ts:L7727 credits attempted identity only after the transport preparation accepts dispatch",
+      "newIdentity": "packages/core/test/session-runner.test.ts:L7727 credits attempted identity only after the transport preparation accepts dispatch (baseline identity; migration rehome pending)",
+      "meaning": "Baseline H4 keeper credits identity at the existing preparation acceptance point.",
+      "assertionCount": 17,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L7727-L7789",
+      "effectOrdering": "B preparation fails before beforeDispatch -> C dispatches -> B becomes newest -> B preparation fails again -> terminal on B's second failure; no B span/request.",
+      "failureIdentity": "No attempt/span/request/sequence/telemetry credit for B.",
+      "negativeControls": "Baseline gap: required extension moves acceptance to the actual selected HTTP/SDK/WS sender and covers paused auth/hook, injected fetch, queue/handshake suspension and middleware recursion.",
+      "fixtureSemantics": "prepare-fail auth gate, variant model C, fallback intent staging at controlled barriers.",
+      "strength": "Located keeper for preparation-versus-dispatch; sender-level control is a migration addition.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-28",
+      "canonicalContract": "CC-TEL-04",
+      "requirementKeys": [
+        "TEL-BL-01",
+        "016 FR-048/FR-050",
+        "CP-09"
+      ],
+      "path": "packages/ai/test/mlx-telemetry.test.ts",
+      "blob": "working:05a719c44311e212281bfc08ec1f16bc7c587041a635f6cf28b06d47af8dc143",
+      "oldIdentity": "packages/ai/test/mlx-telemetry.test.ts:L238 reuses a shared feed only while the caller RequestInit identity matches",
+      "newIdentity": "packages/ai/test/mlx-telemetry.test.ts:L238 reuses a shared feed only while the caller RequestInit identity matches (close-hold)",
+      "meaning": "MLX watcher reuse includes the caller FetchHttpClient.RequestInit identity; mandatory redirect:error and timeout:false win while unrelated caller options survive the watcher boundary.",
+      "assertionCount": 6,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L238-L302",
+      "effectOrdering": "same auth/executor/middleware/fetch/RequestInit -> sequential feed reuse; changed RequestInit identity -> previous feed canceled and replacement sender reads its own options.",
+      "failureIdentity": "A different RequestInit identity must replace the feed even when every other transport identity is unchanged; assertions execute outside the exception-swallowing fetch callback.",
+      "negativeControls": "No structural serialization of request options; conservative identity-based nonreuse; redirect and Bun-timeout overrides still win.",
+      "fixtureSemantics": "MLX feed fixture recording each caller RequestInit; real cancellation observed outside the fetch callback.",
+      "strength": "Keeper for R01 RequestInit custody and watcher identity.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-01"
+    },
+    {
+      "id": "AF-29",
+      "canonicalContract": "CC-TRN-01",
+      "requirementKeys": [],
+      "path": "packages/ai/test/promise.test.ts",
+      "blob": "working:d40671533819dba048b6a01697bfacbf84765ad3b091f8a9d9a7abb7754df035",
+      "oldIdentity": "L: packages/ai/test/promise.test.ts diagnostic outcome/delivery matrix",
+      "newIdentity": "packages/ai/test/promise.test.ts:L714 classifies iterator return, explicit abort, teardown abort and the parameterized delivery matrix",
+      "meaning": "Promise cancellation evidence distinguishes consumer iterator return from request abort, preserves abort reasons, freezes the classified summary and isolates throwing/rejecting/held diagnostic delivery.",
+      "assertionCount": 43,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L713-L1054",
+      "effectOrdering": "iterator return -> consumerReturned -> consumer_cancel; abort -> abort precedence; one frozen summary per established SSE stream.",
+      "failureIdentity": "Explicit abort rejects with signal.reason and classifies abort; late abort cannot rewrite a classified consumer cancellation; pending delivery is never awaited.",
+      "negativeControls": "No unhandled rejection, no Effect waiter for a held Promise sink, no sink invocation before establishment.",
+      "fixtureSemantics": "AI.make over a loopback SSE handler with adaptSseDiagnosticSink; held body and iterator.return evidence.",
+      "strength": "Keeper for Promise diagnostic isolation and cancellation precedence.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-01"
+    },
+    {
+      "id": "AF-30",
+      "canonicalContract": "CC-TRN-02",
+      "requirementKeys": [],
+      "path": "packages/ai/test/http-timeout.test.ts",
+      "blob": "working:1e2d74421e9d4640f742863e68453f4c246cfe3cedbfb0ce200c5933761e4866",
+      "oldIdentity": "packages/ai/test/http-timeout.test.ts:L1425 keeps an attributable injected sender eligible when its resolved URL is the same loopback origin",
+      "newIdentity": "packages/ai/test/http-timeout.test.ts:L1425 keeps an attributable injected sender eligible when its resolved URL is the same loopback origin (close-hold)",
+      "meaning": "Adaptive calibration requires one sender record, positive actual Web response origin evidence, and response identity (or an explicitly attributable Core hook wrapper) linking the selected response to that sender.",
+      "assertionCount": 15,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L1425-L1820",
+      "effectOrdering": "sender evidence captured before middleware response replacement -> same-loopback proof -> adaptive policy; one mismatch -> fixed default.",
+      "failureIdentity": "Injected empty-Web-URL, cross-origin, hook-rewritten, discarded-sender, recursive, ambiguous, unattributable and real-redirect responses keep fixed timing and never calibrate; a real same-origin loopback response remains adaptive.",
+      "negativeControls": "No inference from request URL, provider ID, port or middleware invocation alone; no toWeb URL probe without body ownership; recursive requests cannot contribute provenance.",
+      "fixtureSemantics": "Injected fetch, synthetic URL-bearing and genuinely empty URL responses, real loopback Bun.serve responses, and a real cross-origin redirect.",
+      "strength": "Keeper for actual response provenance and identity attribution.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-01"
+    },
+    {
+      "id": "AF-31",
+      "canonicalContract": "CC-TRN-02",
+      "requirementKeys": [],
+      "path": "packages/core/test/session-model-request-hooks.test.ts",
+      "blob": "working:5f8c1f592ae77d3df3991434efbc42dd68755ce955134256ac1bedd8fb74a609",
+      "oldIdentity": "packages/core/test/session-model-request-hooks.test.ts:L123 propagates fresh adaptive SSE policy to primary and compaction after the endpoint hook",
+      "newIdentity": "packages/core/test/session-model-request-hooks.test.ts:L123 propagates fresh adaptive SSE policy to primary and compaction after the endpoint hook (close-hold)",
+      "meaning": "Eligible primary and compaction request preparation carry the opt-in and the effective post-model.request endpoint; title/generate do not; every request reads fresh endpoint state.",
+      "assertionCount": 10,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L123-L182",
+      "effectOrdering": "model.request hook rewrites baseURL -> route update -> prepared request.http adaptive fields -> executor origin proof.",
+      "failureIdentity": "Only primary/compaction receive splashAdaptiveSseTimeout; no durable compaction representation changes are made in S1.",
+      "negativeControls": "Explicit chunk override and remote/non-SSE/hook-summary paths remain non-adaptive at their owning layers.",
+      "fixtureSemantics": "Real SessionModelRequest.compaction with an adaptive Resolved model and a mutable endpoint hook.",
+      "strength": "Keeper for BL-02 S1 propagation without S4 publication.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-01"
+    },
+    {
+      "id": "AF-32",
+      "canonicalContract": "CC-TRN-03",
+      "requirementKeys": [],
+      "path": "packages/core/test/model-resolver.test.ts",
+      "blob": "working:bdd74dceadd7f06d4496de0af3cc7e4a1b236574b8d1b48cb696ed466ef508af",
+      "oldIdentity": "L: packages/core/test/model-resolver.test.ts L96-L103 approved chunk defaults",
+      "newIdentity": "packages/core/test/model-resolver.test.ts:L1716 applies the shared chunk timeout default to every provider and honors explicit overrides",
+      "meaning": "900,000 ms generic/opencode-go chunk default, undefined chunk for eligible adaptive policy, and explicit numeric/false precedence; telemetry opt-ins resolve on the effective runtime model.",
+      "assertionCount": 6,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L1716-L1758",
+      "effectOrdering": "provider settings -> Provider.timeouts -> request.http.timeout; adaptive removes only the fixed chunk limit; explicit chunk wins.",
+      "failureIdentity": "No implicit total; no provider-identity exception; target family header defaults stay separate.",
+      "negativeControls": "BL-01 historical 150,000 ms default and a remote adaptive promotion are rejected by the same assertions.",
+      "fixtureSemantics": "Catalog provider/model fixtures across opencode-go, generic and explicit settings.",
+      "strength": "Keeper for BL-01 and S1 opt-in identity.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-01"
+    },
+    {
+      "id": "AF-33",
+      "canonicalContract": "CC-TRN-04",
+      "requirementKeys": [],
+      "path": "packages/core/test/aisdk.test.ts",
+      "blob": "working:0b72c8eb2a338b060d7b8775f3421a281d6248cd8943e63c188f532c9c16f31a",
+      "oldIdentity": "L: packages/core/test/aisdk.test.ts custom SDK fixed timing",
+      "newIdentity": "packages/core/test/aisdk.test.ts:L124 keys language and SDK caches by adaptive provider controls before stripping native settings",
+      "meaning": "Adaptive controls participate in AISDK language/SDK cache identity and are stripped from both provider-option boundaries; compatibility routes keep their fixed timing and custom fetch.",
+      "assertionCount": 1,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L124-L141",
+      "effectOrdering": "RuntimeInfo.settings -> cache key -> nativeSettings stripping -> SDK provider options/request providerOptions; custom SDK fetch retains fixed chunk timeout.",
+      "failureIdentity": "Adaptive controls never reach package options or request providerOptions; no second SDK adaptive algorithm.",
+      "negativeControls": "Changing only splashAdaptiveSseTimeout yields distinct language/SDK identity while provider options remain clean.",
+      "fixtureSemantics": "AISDK location layer with package hooks and the existing custom-fetch fixed-timeout fixture.",
+      "strength": "Keeper for BL-03 and cache identity.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-01"
+    },
+    {
+      "id": "AF-34",
+      "canonicalContract": "CC-TEL-05",
+      "requirementKeys": [],
+      "path": "packages/ai/test/splash-telemetry.test.ts",
+      "blob": "working:780cfca6b439ecafc5e6ba94b6a163d45b828aba7e1e6888fa4db7d0325901b3",
+      "oldIdentity": "L: packages/ai/test/splash-telemetry.test.ts raw observation and throwing observer",
+      "newIdentity": "packages/ai/test/splash-telemetry.test.ts:L57 the selected OpenAI Chat route exposes raw Splash frames in generation order",
+      "meaning": "Splash observes the already-selected native OpenAI Chat stream through includeRaw; progress/finish frames retain object, field and order; standalone adapter throws are isolated.",
+      "assertionCount": 12,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L57-L151",
+      "effectOrdering": "includeRaw event -> raw provider object -> observer progress -> finalize only after successful completion.",
+      "failureIdentity": "Invalid/ambiguous terminal rates are withheld; discard suppresses publication.",
+      "negativeControls": "No extra request, no return_progress injection, no runtime switch; custom route-hook throwing observer rehomed to standalone adapter isolation pending S5 attempt-local isolation.",
+      "fixtureSemantics": "fixedResponse SSE fixture with prompt_progress/timings frames and LLMEvent.raw ordering.",
+      "strength": "Keeper for selected-raw equivalence; S5 attachment remains.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-01"
+    },
+    {
+      "id": "AF-35",
+      "canonicalContract": "CC-TRN-03",
+      "requirementKeys": [],
+      "path": "packages/core/test/model-resolver.test.ts",
+      "blob": "working:bdd74dceadd7f06d4496de0af3cc7e4a1b236574b8d1b48cb696ed466ef508af",
+      "oldIdentity": "L: packages/core/test/model-resolver.test.ts effective telemetry settings",
+      "newIdentity": "packages/core/test/model-resolver.test.ts:L356 uses no native API-key auth for explicitly enabled providers without credentials",
+      "meaning": "Effective MLX/Splash/adaptive opt-ins resolve onto the runtime model without adding native API-key auth.",
+      "assertionCount": 8,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L356-L470",
+      "effectOrdering": "provider settings -> runtimeInfo.settings -> Resolved telemetry fields; headers/auth remain separate.",
+      "failureIdentity": "Resolved opt-ins match provider settings; no native authorization header is invented.",
+      "negativeControls": "Disabled or absent opt-ins remain undefined; explicit chunk override suppresses adaptive promotion.",
+      "fixtureSemantics": "Mocked enabled provider/model/integration layers with cf-access-token headers.",
+      "strength": "Keeper for effective S1 opt-ins.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-01"
+    },
+    {
+      "id": "AF-36",
+      "canonicalContract": "CC-TRN-04",
+      "requirementKeys": [],
+      "path": "packages/core/test/aisdk.test.ts",
+      "blob": "working:0b72c8eb2a338b060d7b8775f3421a281d6248cd8943e63c188f532c9c16f31a",
+      "oldIdentity": "L: packages/core/test/aisdk.test.ts provider-option escape boundaries",
+      "newIdentity": "packages/core/test/aisdk.test.ts:L185 projects request settings, headers, and body overlays",
+      "meaning": "Adaptive and telemetry controls are stripped from SDK package options and from per-request providerOptions.",
+      "assertionCount": 5,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L185-L246",
+      "effectOrdering": "model settings -> prepareOptions nativeSettings strip -> request providerOptions strip -> compileRequest body.",
+      "failureIdentity": "Neither options nor providerOptions/google contains telemetry, adaptive, timeout, cache or encoding controls.",
+      "negativeControls": "Provider options still contain only genuine provider settings (thinkingConfig, safetySettings).",
+      "fixtureSemantics": "Mock SDK hook captures options and body; Google-compatible projection.",
+      "strength": "Keeper for both escape boundaries.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-01"
+    },
+    {
+      "id": "AF-37",
+      "canonicalContract": "CC-TRN-04",
+      "requirementKeys": [],
+      "path": "packages/core/test/aisdk.test.ts",
+      "blob": "working:0b72c8eb2a338b060d7b8775f3421a281d6248cd8943e63c188f532c9c16f31a",
+      "oldIdentity": "L: packages/core/test/aisdk.test.ts runtime default fetch",
+      "newIdentity": "packages/core/test/aisdk.test.ts:L1301 uses the runtime default fetch when the compatible provider names no fetch",
+      "meaning": "Compatible SDK inference falls back to the runtime outbound fetch without a custom adaptive implementation.",
+      "assertionCount": 5,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L1315-L1345",
+      "effectOrdering": "AISDK location layer -> createOpenAICompatible -> LLMClient.generate over a loopback server.",
+      "failureIdentity": "One request reaches /v1/chat/completions and streams text through the existing client.",
+      "negativeControls": "No custom fetch is required; no adaptive SDK watchdog is installed.",
+      "fixtureSemantics": "Real Bun.serve loopback SSE response.",
+      "strength": "Keeper for actual runtime default delivery.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-01"
+    },
+    {
+      "id": "AF-38",
+      "canonicalContract": "CC-TRN-02",
+      "requirementKeys": [
+        "016 FR-048/FR-050",
+        "CP-11"
+      ],
+      "path": "packages/ai/test/http-timeout.test.ts",
+      "blob": "working:1e2d74421e9d4640f742863e68453f4c246cfe3cedbfb0ce200c5933761e4866",
+      "oldIdentity": "L: packages/ai/src/route/transport/http.ts cancellation summary after send",
+      "newIdentity": "packages/ai/test/http-timeout.test.ts:L1852-L2024 final SSE scope-lifetime keepers",
+      "meaning": "Demand-driven source acquisition, interruptible acquired scope, unconditional bridge cancellation and release before exactly-once terminal classification.",
+      "assertionCount": 22,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L1852-L2024",
+      "effectOrdering": "Scope finalizer registration -> SSE establishment -> first downstream demand or abandonment -> bridge/body release -> terminal classification.",
+      "failureIdentity": "Unconsumed and interrupted-before-first-frame responses still produce one consumer_cancel/abort summary; pre-establishment failure produces none.",
+      "negativeControls": "No acquisition without demand; started acquisition releases on interruption; unread response and pre-frame abort produce zero reads/chunks, one cancel, unlocked reader and no invented read deadline; no pre-establishment summary.",
+      "fixtureSemantics": "Actual sseJson transport over a synthetic cancellable ReadableStream with read/cancel counters.",
+      "strength": "Keeper for R03 scope ownership.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-01"
+    },
+    {
+      "id": "AF-39",
+      "canonicalContract": "CC-TRN-01",
+      "requirementKeys": [
+        "016 FR-048/FR-050"
+      ],
+      "path": "packages/core/test/effect-app-node-platform.test.ts",
+      "blob": "working:26dd26fe3b0dc603e1653bd5149e4861d91d01000de31c00e9c07d2d89c0767a",
+      "oldIdentity": "L: production llmClient graph keeper omitted from S1",
+      "newIdentity": "packages/core/test/effect-app-node-platform.test.ts:L198 sends native inference through the production llmClient graph without an explicit fetch (close-hold restore)",
+      "meaning": "The production default executor sends exactly one native chat request through the llmClient graph, decodes the response and needs no explicit fetch.",
+      "assertionCount": 6,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L198-L231",
+      "effectOrdering": "AppNodeBuilder.llmClient -> native request -> real loopback server -> one SSE response -> decoded text.",
+      "failureIdentity": "Exactly one /v1/chat/completions request with model and prompt; decoded output is production-default.",
+      "negativeControls": "No explicit per-call fetch and no alternate executor.",
+      "fixtureSemantics": "Real Bun.serve loopback SSE response through LayerNodePlatform.llmClient.",
+      "strength": "Keeper restored for R04.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-01"
+    },
+    {
+      "id": "AF-40",
+      "canonicalContract": "CC-TRN-04",
+      "requirementKeys": [
+        "016 FR-048/FR-050"
+      ],
+      "path": "packages/core/test/aisdk.test.ts",
+      "blob": "working:0b72c8eb2a338b060d7b8775f3421a281d6248cd8943e63c188f532c9c16f31a",
+      "oldIdentity": "L: data-only AI SDK authentication classification omitted from S1",
+      "newIdentity": "packages/core/test/aisdk.test.ts:L1149 classifies data-only AI SDK authentication errors (close-hold restore)",
+      "meaning": "Structured AI SDK error.data authentication codes classify as Authentication and remain nonretryable even when the raw response body is empty.",
+      "assertionCount": 2,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L1149-L1175",
+      "effectOrdering": "SDK status/data failure -> Authentication reason -> retry decision false.",
+      "failureIdentity": "Data-only authentication code must not fall through to a generic/retryable classification.",
+      "negativeControls": "No status-only downgrade and no retry for Authentication.",
+      "fixtureSemantics": "Existing streamFailure/apiCallError fixture with structured data.",
+      "strength": "Keeper restored for R04.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-01"
+    },
+    {
+      "id": "AF-41",
+      "canonicalContract": "CC-TRN-02",
+      "requirementKeys": [
+        "016 FR-048/FR-050"
+      ],
+      "path": "packages/core/test/session-model-request-hooks.test.ts",
+      "blob": "working:5f8c1f592ae77d3df3991434efbc42dd68755ce955134256ac1bedd8fb74a609",
+      "oldIdentity": "L: Core response-hook bridge without provenance",
+      "newIdentity": "packages/core/test/session-model-request-hooks.test.ts:L404 keeps an adaptive response whose hook preserves the body and edits headers (close-hold)",
+      "meaning": "The Core HTTP response-hook bridge propagates sender provenance only when the hook preserves the original body; header edits stay attributable, replacement or abandoned bodies fall back to fixed timing.",
+      "assertionCount": 3,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L404-L514",
+      "effectOrdering": "terminal response -> named intermediate Web Response -> hook -> body-identity check -> provenance helper -> adaptive or fixed summary.",
+      "failureIdentity": "A replacement or null body cannot inherit the discarded terminal response origin; a body-preserving header edit remains adaptive.",
+      "negativeControls": "No mutable global provenance export; no parallel response owner; unprovable lineage is fixed.",
+      "fixtureSemantics": "Real loopback SSE server through SessionModelRequest hooks and the production RequestExecutor.",
+      "strength": "Keeper for R02 Core bridge lineage.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-execution-pass-2026-12-01"
+    },
+    {
+      "id": "AF-45",
+      "canonicalContract": "CC-TLS-03",
+      "requirementKeys": [
+        "015 FR-004\u2013FR-006",
+        "016 FR-005/FR-006/FR-008",
+        "NR-056"
+      ],
+      "path": "packages/client/test/service-reconnect.test.ts",
+      "blob": "working:8eb66206b2e5e93ecd9d5adcc9f8cf19a676d80f7f8ff73dbec0cc66e7bc7ed4",
+      "oldIdentity": "packages/client/test/service-reconnect.test.ts:L121 re-observes a registration changed before automatic replacement",
+      "newIdentity": "packages/client/test/service-reconnect.test.ts:L183 and L248/L275/L308/L346/L369/L396/L441 (working tree replacement, churn, timeout-rotation, preparation-supersession and rotation controls)",
+      "meaning": "Automatic replacement stops only the checked authenticated owner; a registration or credential change during acquisition re-observes the current owner with no stale PTY/signal effect. Required-policy churn exhaustion fails closed; policy-neutral churn remains absence; ensure discards a superseded observation before timeout accounting. Completed timeout observations cannot accumulate across credential changes, and an absent or superseded observation cannot recruit after a successor appears during handoff-environment preparation.",
+      "assertionCount": 30,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L183-L489",
+      "effectOrdering": "checked probe -> sameOwner timeout accounting -> presence-qualified freshness -> environment preparation -> registration recheck -> reused/recruited/replaced owner.",
+      "failureIdentity": "Changed credential resets timeout accounting; a stale absence/owner never authorizes a spawn after preparation; no signal, spawn or PTY effect from a superseded decision.",
+      "negativeControls": "No stop reselection, no credential-blind timeout accumulation, no refusal-as-absence, no timeout recruitment for an observed refusal, no stale recruitment after failed/superseded recovery.",
+      "fixtureSemantics": "Controlled service registration rewrite and rotated credential during a held authenticated probe.",
+      "strength": "Keeper for T099 checked-owner controls across both public clients.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-02 residual closure in the client focused gate (160 pass)"
+    },
+    {
+      "id": "AF-46",
+      "canonicalContract": "CC-TLS-04",
+      "requirementKeys": [
+        "015 FR-006",
+        "016 FR-006/NR-009"
+      ],
+      "path": "packages/desktop/src/main/service/admission-integration.test.ts",
+      "blob": "working:a2e558077e2a91d30eede390a6f990d6d169bc4c304b44f340e35df1132590bc",
+      "oldIdentity": "packages/desktop/src/main/service/admission-integration.test.ts:16 main publication denial retires App work and a fresh accepted publication enables only the new endpoint",
+      "newIdentity": "packages/desktop/src/main/service/admission-integration.test.ts:16 and L16 pending-checked-acquisition keeper (working tree)",
+      "meaning": "A pending checked acquisition publishes no ready authority; a classified denial revokes the accepted generation synchronously, rejects waiters/joiners and keeps retained SDK work retired; a fresh accepted generation is the only recovery.",
+      "assertionCount": 12,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L16-L188",
+      "effectOrdering": "pending ensure -> zero publication; denial -> deny command -> reject waiters/joiners -> retirement; fresh ensure -> new generation.",
+      "failureIdentity": "ManagedTlsPolicyError remains typed; no generic absence or version retry.",
+      "negativeControls": "No early-probe credential publication, no cached endpoint restoration, no stale accepted publication after denial.",
+      "fixtureSemantics": "BackgroundServiceMachine with controlled ensure outcomes, SidecarCredentials generations and app transport admission.",
+      "strength": "Keeper for Desktop authority and denial ordering.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-01 in the desktop focused gate"
+    },
+    {
+      "id": "AF-47",
+      "canonicalContract": "CC-TLS-03",
+      "requirementKeys": [
+        "015 FR-005/FR-006",
+        "016 FR-005/FR-008/NR-001/NR-002"
+      ],
+      "path": "packages/cli/test/tls-ca-mode.network-gates.test.ts",
+      "blob": "working:0df57559c462a24211c46fbc2fc58fccfeadcb85f781c2c7feaa4f70796464ac",
+      "oldIdentity": "packages/cli/test/tls-ca-mode.network-gates.test.ts: C2 Bun/Node system and bundled WSS lanes",
+      "newIdentity": "packages/cli/test/tls-ca-mode.network-gates.test.ts: C2 lanes (working tree) plus Bun/Node SEA native matrices executed 2026-12-01",
+      "meaning": "Actual native WSS TLS trust is distinct from ordinary HTTPS: system trusts the permitted private CA and completes real Responses inference; bundled rejects it with zero upgrades and no inference. The native matrices exercise managed incumbent admission and refusal with actual request counts.",
+      "assertionCount": 8,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L124-L255",
+      "effectOrdering": "verified trust -> real WSS upgrade/Responses exchange or pre-upgrade rejection; incumbent probe -> policy decision -> protected request count.",
+      "failureIdentity": "Bundled private-CA rejection is a transport trust failure, not absence; managed refusal allows zero protected handlers.",
+      "negativeControls": "No inference on a rejected private CA; no HTTP evidence substituted for WSS; no managed work on requested/badge/probe evidence.",
+      "fixtureSemantics": "Synthetic private CA/server certificates and a real TLS WebSocket fixture; isolated native artifacts with temporary HOME/XDG state.",
+      "strength": "Actual connector/native keeper; macOS arm64 artifact scope only.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-01 (network gates + Bun/Node artifact matrices)"
+    },
+    {
+      "id": "AF-48",
+      "canonicalContract": "CC-TLS-07",
+      "requirementKeys": [
+        "016 FR-011",
+        "CP-03"
+      ],
+      "path": "packages/app/e2e/regression/tls-ca-badge.spec.ts",
+      "blob": "working:5e7059f4bf697d18734fc28069f8f553a2f30c7b79d11a97909e5d0e8d3f9f55",
+      "oldIdentity": "packages/app/e2e/regression/tls-ca-badge.spec.ts: tabless Home follows the focused server and resolves each identity without extra probes",
+      "newIdentity": "packages/app/e2e/regression/tls-ca-badge.spec.ts (working tree, 14 scenarios)",
+      "meaning": "The badge reflects the visible Home/Session/Draft/Settings server's latest accepted health evidence, starts unknown on a changed context, follows credential/identity replacement without extra probes, and never supplies admission authority.",
+      "assertionCount": 42,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L1-L888",
+      "effectOrdering": "visible route/server key -> health identity/incarnation -> accepted answer -> badge mapping; replacement starts unknown until the new identity answers.",
+      "failureIdentity": "Wrong visible-context or superseded evidence cannot overwrite the current badge.",
+      "negativeControls": "No global TLS badge, no second poller, no badge-based admission, no stale context after replacement.",
+      "fixtureSemantics": "Mock HTTP servers with distinct credentials, a desktop sidecar identity sharing an endpoint, controlled health holds and a real mounted app interface.",
+      "strength": "Visible-context keeper; observational evidence only.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-01 (Playwright chromium, 14 passed)"
+    },
+    {
+      "id": "AF-49",
+      "canonicalContract": "CC-TLS-02",
+      "requirementKeys": [
+        "015 FR-002/FR-004",
+        "016 FR-011"
+      ],
+      "path": "packages/server/test/process.test.ts",
+      "blob": "working:4119efb6c180207c18701c4ffa03c87808a69baab3926f7560fc76101e378146",
+      "oldIdentity": "packages/server/test/process.test.ts: a pre-ready report owner stops publishing invalidated evidence and reports fresh verification",
+      "newIdentity": "packages/server/test/process.test.ts (working tree; reporting and bind rejection cases)",
+      "meaning": "Server info reports current verified evidence at response construction; controlled binds recheck verification without mutating policy; an unverified/embedded host never claims a managed mode.",
+      "assertionCount": 6,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L1-L350",
+      "effectOrdering": "verified evidence -> bind recheck -> response-time report; invalidated evidence -> failure before listen.",
+      "failureIdentity": "No stale captured selector; no report after invalidation.",
+      "negativeControls": "No trust mutation during bind check, no embedded managed claim.",
+      "fixtureSemantics": "Bun/Node gate-a1 synthetic certificate fixtures and a reporting owner.",
+      "strength": "Keeper for CC-TLS-02 reporting and bind.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-01 in the server process gate"
+    },
+    {
+      "id": "AF-50",
+      "canonicalContract": "CC-TLS-03",
+      "requirementKeys": [
+        "016 FR-005/FR-006",
+        "CP-03"
+      ],
+      "path": "packages/cli/test/service.test.ts",
+      "blob": "working:53bc00d57a20882a960218d3a8f8be50d8490d0c0e0fa43e55bee9366faee8cd",
+      "oldIdentity": "service set password/env/leading-flag logged-argument redaction cases",
+      "newIdentity": "packages/cli/test/service.test.ts:L205/L214/L224 (restored deterministic redaction identities)",
+      "meaning": "Service-set secret values never reach logged arguments while command/key/leading flags remain diagnosable.",
+      "assertionCount": 3,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L205-L231",
+      "effectOrdering": "arguments -> command/key kept -> value redacted.",
+      "failureIdentity": "Secret value or trailing argument appears in logs.",
+      "negativeControls": "No password, env value or trailing value leaked.",
+      "fixtureSemantics": "Pure argument redaction used by main.ts logging.",
+      "strength": "Restored historical service-set redaction keeper.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-02 in the CLI focused gate"
+    },
+    {
+      "id": "AF-51",
+      "canonicalContract": "CC-TLS-03",
+      "requirementKeys": [
+        "015 FR-005/FR-006",
+        "016 FR-005/FR-008/NR-056"
+      ],
+      "path": "packages/client/test/service.test.ts",
+      "blob": "working:50b90bb847c65ea23634d6e2d6241b80513cd3b107eb96d282efa729a789aed4",
+      "oldIdentity": "discover and incumbent returned an authenticated probe result without re-reading the registration",
+      "newIdentity": "packages/client/test/service.test.ts:L279/L307/L345 (working tree incumbent replacement, churn exhaustion and rotation controls)",
+      "meaning": "Authority-returning discover and incumbent paths re-read the registration and compare full authenticated owner identity before returning; replacement yields no stale authority, credential rotation re-observes the matching owner, and required-policy churn exhaustion fails closed instead of returning authority or absence.",
+      "assertionCount": 8,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L279-L381",
+      "effectOrdering": "read -> authenticated probe -> re-read -> sameOwner -> authority or re-observation.",
+      "failureIdentity": "Superseded registration or credential never authorizes or gets stopped/spawned/handed off by the stale result.",
+      "negativeControls": "No stale authority, protected work, stop, spawn or PTY effect on replacement; refusal/absence/transport distinction retained; churn exhaustion is a typed failure, not absence.",
+      "fixtureSemantics": "Held authenticated probe with controlled registration replacement and credential rotation; both Promise and Effect discover plus Effect incumbent.",
+      "strength": "Keeper for F03 authority freshness.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-02 in the client focused gate (154 pass)"
+    },
+    {
+      "id": "AF-52",
+      "canonicalContract": "CC-TLS-04",
+      "requirementKeys": [
+        "016 FR-006/NR-009",
+        "CP-04"
+      ],
+      "path": "packages/desktop/src/main/plugin/sidecar-sdk.test.ts",
+      "blob": "working:e2cb11e53c57e39bf3f3f8c20f69f878487e6f55cabf0a1499610e79561d0ca3",
+      "oldIdentity": "packages/desktop/src/main/plugin/sidecar-sdk.test.ts:L77 retires retained main-process SDKs from earlier endpoints and authorizes only a fresh epoch",
+      "newIdentity": "packages/desktop/src/main/plugin/sidecar-sdk.test.ts:L10 and L77 (working tree accepted replacement, moved endpoint and denial controls)",
+      "meaning": "An ordinary accepted replacement retires the previous main-process SDK before a new client is exposed; retained clients reject before physical dispatch, a changed endpoint gets a new epoch, and denial remains a distinct TLS-policy refusal rather than a fabricated replacement.",
+      "assertionCount": 18,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L10-L139",
+      "effectOrdering": "accepted endpoint publication -> retire prior main-process epoch -> new SDK; retained client -> reject before dispatch; denial -> typed TLS-policy refusal.",
+      "failureIdentity": "Retained SDK dispatch count does not increase after replacement; denial message stays a TLS-policy identity.",
+      "negativeControls": "No endpoint-equality authority, no fabricated TLS mismatch on ordinary replacement, no retained-socket dispatch.",
+      "fixtureSemantics": "Two actual loopback Bun servers and the packaged SDK access owner; physical /api/info dispatch counts.",
+      "strength": "Keeper for F06 main-process accepted-replacement retirement.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-02 in the desktop focused gate (77 pass); packaged Electron runtime remains unproven"
+    },
+    {
+      "id": "AF-53",
+      "canonicalContract": "CC-TLS-04",
+      "requirementKeys": [
+        "016 FR-006/NR-009",
+        "CP-04"
+      ],
+      "path": "packages/app/src/runtime/server/admission-consumption.test.ts",
+      "blob": "working:3d11f21ea0200fdd0cd983d7a3b0165e62bb782b3ebfb61489defc0b1316dd0e",
+      "oldIdentity": "packages/app/src/runtime/server/admission-consumption.test.ts:L11 production sidecar publication retires actual SDK work and installs recovery",
+      "newIdentity": "packages/app/src/runtime/server/admission-consumption.test.ts:L11 and L254 (working tree production denial/recovery and ordinary accepted-replacement controls)",
+      "meaning": "The production sidecar publication subscription retires retained SDK work on denial and installs recovery; an ordinary accepted App transport replacement retires the prior epoch so retained fetch and queued dispatch reject, while already-dispatched HTTP keeps its lifecycle.",
+      "assertionCount": 27,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L11-L323",
+      "effectOrdering": "accepted generation install -> retire prior epoch -> expose new API; queued work -> reject before dispatch; already-dispatched work -> complete; denial -> typed refusal and fresh recovery.",
+      "failureIdentity": "Retained and queued work cannot dispatch through a replaced epoch; dispatched requests are not aborted by retirement.",
+      "negativeControls": "No fabricated TLS denial, no endpoint-equality authority, no abort of already-dispatched HTTP, no stale queued dispatch.",
+      "fixtureSemantics": "Actual App transport/request queue and persistent PTY admission with controlled fetch holds and generation publication.",
+      "strength": "Keeper for F06 App transport accepted-replacement retirement.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-02 in the app focused gate (90 pass)"
+    },
+    {
+      "id": "AF-54",
+      "canonicalContract": "CC-TLS-06",
+      "requirementKeys": [
+        "016 FR-008/FR-009",
+        "NR-010",
+        "OD-1"
+      ],
+      "path": "packages/client/test/solid-connection.test.ts",
+      "blob": "working:d3655bb5fa0c38129f91f4711d13680c93cccc32459ded8fd06c750c9f04c421",
+      "oldIdentity": "packages/client/test/solid-connection.test.ts:L172 a bounded admission epoch retires every accepted closure and separates recoveries",
+      "newIdentity": "packages/client/test/solid-connection.test.ts:L172 and L219 (working tree denial/recovery and ordinary accepted-replacement controls)",
+      "meaning": "Every accepted closure carries its bounded epoch; denial or an ordinary accepted replacement permanently retires the prior closures, and recovery starts a fresh epoch without fabricating a TLS mismatch.",
+      "assertionCount": 12,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L172-L295",
+      "effectOrdering": "accepted closure -> epoch token; denial/replacement -> permanent retirement; recovery -> fresh epoch only.",
+      "failureIdentity": "Retained closures reject before dispatch after retirement; fresh accepted work works.",
+      "negativeControls": "No fabricated TLS denial, no revival by later recovery, no queued dispatch through the retired epoch.",
+      "fixtureSemantics": "ManagedClientAdmission closures and dispatch counts.",
+      "strength": "Keeper for F06 retained-fetch retirement.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-02 in the client focused gate (154 pass)"
+    },
+    {
+      "id": "AF-55",
+      "canonicalContract": "CC-TLS-04",
+      "requirementKeys": [
+        "016 FR-006/NR-009",
+        "CP-04"
+      ],
+      "path": "packages/cli/test/mini-default-mode.test.ts",
+      "blob": "working:182029a205c85b31bd25fd2550b6ae39920d851ac7f4ba9a71b6579a6e0b6eca",
+      "oldIdentity": "packages/cli/test/mini-default-mode.test.ts:L84 selector-free Mini supplies verified bundled and preserves TLS-policy denial",
+      "newIdentity": "packages/cli/test/mini-default-mode.test.ts:L52 ordinary matching-policy reconnect retirement and L84 TLS-policy denial (working tree)",
+      "meaning": "The actual Mini connection admits and dispatches its original SDK; an ordinary matching-policy reconnect retires the prior epoch before installing the new SDK, so the retained SDK rejects with MANAGED_CLIENT_AUTHORITY_RETIRED before physical dispatch while the replacement dispatches. A TLS-policy reconnect still denies without installing authority.",
+      "assertionCount": 15,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L52-L170",
+      "effectOrdering": "accepted reconnect -> retire prior epoch -> expose new SDK; retained original -> reject before dispatch; TLS-policy mismatch -> typed denial with no install.",
+      "failureIdentity": "Original server dispatch count does not increase after replacement; denial installs no replacement authority.",
+      "negativeControls": "No fabricated TLS denial on ordinary replacement, no retained SDK dispatch, no lost replacement dispatch.",
+      "fixtureSemantics": "Actual createMiniConnection owner over Bun HTTP servers with /api/location/reload dispatch counts and a real TLS-policy denial lane.",
+      "strength": "Keeper for the Mini accepted-replacement retirement boundary.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-02 residual closure in the CLI focused gate (227 pass)"
+    },
+    {
+      "id": "AF-56",
+      "canonicalContract": "CC-CMP-02",
+      "requirementKeys": [
+        "008 FR-003/FR-004/FR-005/FR-006",
+        "016 FR-035/FR-041",
+        "CP-07"
+      ],
+      "path": "packages/core/test/session-compaction-publication.test.ts",
+      "blob": "working:11634b602a5db7f2fdf344e633581a23b3fca40c61df997b747db5054b6244ac",
+      "oldIdentity": "packages/core/test/session-compaction-publication.test.ts:L147-L1337 S4 publication, replay, identity, history, native/textual replay and fork controls",
+      "newIdentity": "packages/core/test/session-compaction-publication.test.ts:L147-L1337 (working tree, targeted closure executed 2026-12-02)",
+      "meaning": "The durable identity registry, Ended/Published pair, replay reconstruction, native/textual historical replay, history eligibility and fork child-copy rules are exercised together against the real Bus transaction and a persistent SQLite reopen.",
+      "assertionCount": 107,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L147-L1337",
+      "effectOrdering": "Started -> Ended prepares -> Published promotes; second-projector rejection rolls back the batch; wrong/missing/deleted identities reject; history falls back; fork claims child-owned pairs.",
+      "failureIdentity": "No event, sequence, row, checkpoint or identity partially commits; nonauthoritative rows cannot hide prior history; unmappable fork ranges cannot suppress the child transcript.",
+      "negativeControls": "Second-projector fault, explicit null/malformed markers, Unicode whitespace, missing keepID, wrong summary, deleted row, persist:false reopen, reserved assistant insert, running and beyond-boundary fork rows.",
+      "fixtureSemantics": "Real Bus.publishAll transactions, projection, InstructionState, history load and a real temporary SQLite file reopened across process-scoped layers.",
+      "strength": "S4 transactional/durable keeper for publication, replay, identity and fork.",
+      "status": "located-not-executed",
+      "executionStatus": "fresh-pass 2026-12-02 targeted closure: session-compaction-publication.test.ts 23 pass / 0 fail / 107 assertions"
+    },
+    {
+      "id": "AF-42",
+      "canonicalContract": "CC-TEL-09",
+      "requirementKeys": [
+        "014 FR-054",
+        "016 FR-071/FR-074"
+      ],
+      "path": "packages/session-ui/component-tests/session-message-projection.spec.ts",
+      "blob": "working:1e47541349e61e1676a848b92ccd9fcb6630b6b2117d098b19adc83b3aca4ef5",
+      "oldIdentity": "L: packages/session-ui/component-tests/session-message-projection.spec.ts response speed keepers",
+      "newIdentity": "packages/session-ui/component-tests/session-message-projection.spec.ts:L15 reveals request-local speed with the response footer",
+      "meaning": "Both timelines show the represented attempt's own rate with its approximation marker, omit it when unmeasured, and never show a turn aggregate.",
+      "assertionCount": 18,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L15-L106",
+      "effectOrdering": "completed represented attempt -> telemetry(owner.id) -> final rate formatting; telemetry loss -> no rate.",
+      "failureIdentity": "Older/later unrelated rates are not borrowed; missing measurement omits the rate.",
+      "negativeControls": "No turn average, fabricated zero, permanent row or redundant header rate.",
+      "fixtureSemantics": "ResponseSpeed supplies native/estimated/approximate telemetry to both renderers.",
+      "strength": "Component keeper for final metadata on both timelines.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-43",
+      "canonicalContract": "CC-TEL-08",
+      "requirementKeys": [
+        "014 FR-053",
+        "016 FR-071"
+      ],
+      "path": "packages/session-ui/component-tests/session-timeline-mobile.spec.ts",
+      "blob": "working:e3c61c3ada06565988c84e74c208f3ae1c6086a7908dbfd60cba45cd3bc79466",
+      "oldIdentity": "L: packages/session-ui/component-tests/session-timeline-mobile.spec.ts touch metadata keeper",
+      "newIdentity": "packages/session-ui/component-tests/session-timeline-mobile.spec.ts:L6 keeps message actions and metadata visible without hover",
+      "meaning": "Touch keeps Copy and duration behavior while speed presentation follows the approved touch omission.",
+      "assertionCount": 7,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L6-L30",
+      "effectOrdering": "touch response footer -> duration remains; speed keeps DOM text but is hidden by the approved touch presentation.",
+      "failureIdentity": "Copy remains visible and operable without hover.",
+      "negativeControls": "No hover-only regression; no speed row added.",
+      "fixtureSemantics": "Touch viewport story with deterministic response-speed telemetry.",
+      "strength": "Component keeper for touch metadata.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-44",
+      "canonicalContract": "CC-MP-03",
+      "requirementKeys": [
+        "010 FR-012/FR-013",
+        "016 FR-072/FR-073"
+      ],
+      "path": "packages/app/src/composer/composer.lab.tsx",
+      "blob": "working:48026809abda20b92dcde591d315a0e4635f312e538f53b3e4c8aeb0bfa6df26",
+      "oldIdentity": "L: packages/app/src/composer/composer.stories.tsx fallback states and telemetry lifecycle",
+      "newIdentity": "packages/app/src/composer/composer.lab.tsx:L920 states the fallback chip as off/inactive/unavailable plus TelemetryLifecycle",
+      "meaning": "The restored Lab maps historical fallback states and deterministic live telemetry onto current Lab fixture identities.",
+      "assertionCount": 8,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L800-L918",
+      "effectOrdering": "fixture args -> fallback status/chip label and telemetry step -> real reducer/selector -> formatted measurement.",
+      "failureIdentity": "Off and Same model remain distinct; unavailable model names its identity.",
+      "negativeControls": "No Storybook import; no duplicate visible telemetry row; no permanent rate row.",
+      "fixtureSemantics": "Current Lab fixtures at the semantic historical IDs.",
+      "strength": "Lab fixture mapping keeper.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-57",
+      "canonicalContract": "CC-MP-01",
+      "requirementKeys": [
+        "016 FR-066/FR-069/FR-070",
+        "010 FR-001/FR-002/FR-015/FR-018"
+      ],
+      "path": "packages/app/test-browser/fixtures/model-selection.ts",
+      "blob": "working:878fe808beea541489f3ce8ca8eee82f0a42ccc7664d834de5517a957775b18c",
+      "oldIdentity": "L: packages/app/test-browser/fixtures/model-selection.ts remembered-speed pair controls",
+      "newIdentity": "packages/app/test-browser/fixtures/model-selection.ts:L899 speed identity controls for existing-session exchange, draft exchange, standard picker, explicit speed, hidden opposite speed, variants and refused draft target",
+      "meaning": "The actual primary owners resolve one exact speed target before pair identity, preview, claims and writes. Standard picker rows cannot create an identical pair; explicit speeds cannot bypass the rule; draft exchange uses the draft owner.",
+      "assertionCount": 19,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L903-L1030",
+      "effectOrdering": "picker row -> remembered/exact target -> validate -> promotesPair/admitsExchange -> synchronous display -> per-owner write; exchange destinations use exact entries.",
+      "failureIdentity": "Resolved target is used once; no second remembered-speed substitution; refused target writes nothing.",
+      "negativeControls": "No identical pair; no speed bypass; no visibility change after hidden exchange; no fallback mutation on refused draft target.",
+      "fixtureSemantics": "Real LocalProvider/composer owners, config chain, hidden speed identities and experimental speed siblings.",
+      "strength": "Browser keeper for speed/pair identity.",
+      "status": "located-not-executed"
+    },
+    {
+      "id": "AF-58",
+      "canonicalContract": "CC-MP-07",
+      "requirementKeys": [
+        "016 FR-075",
+        "010 FR-022"
+      ],
+      "path": "packages/app/e2e/regression/composer.spec.ts",
+      "blob": "working:41fc54b743b873e4966f50a4f7539d2ec2bad71c5c18887c7b72851927d2855e",
+      "oldIdentity": "L: packages/app/e2e/regression/composer.spec.ts multiline paste caret keeper",
+      "newIdentity": "packages/app/e2e/regression/composer.spec.ts:L1117 reveals a multiline paste in the middle at 390px RTL and 1280px LTR (platform document-start chord corrected)",
+      "meaning": "The complete paste/caret assertion runs with the real platform document-start chord, preserving the expected insertion offset and subsequent typing.",
+      "assertionCount": 8,
+      "assertionCountMethod": "supplementary-textual-only; not proof of assertion completeness",
+      "span": "L1117-L1132",
+      "effectOrdering": "fill -> platform document start -> ArrowRight -> paste at offset 1 -> typed character.",
+      "failureIdentity": "The paste lands after the first character, not at the start or end.",
+      "negativeControls": "No expected string, typed exclamation mark or caret visibility assertion was changed.",
+      "fixtureSemantics": "Chromium/macOS plain contenteditable established Meta+ArrowUp; non-Mac uses Control+Home.",
+      "strength": "E2E keeper for composer caret/paste.",
+      "status": "located-not-executed"
+    }
+  ],
+  "targetedBaselineEvidence": [
+    {
+      "id": "TBV-01",
+      "question": "BL-01: confirm the approved 900,000 ms defaults and explicit precedence at the pinned local revision.",
+      "command": "(cd packages/core && bun run script/test.ts test/provider.test.ts test/model-resolver.test.ts)",
+      "expectedAssertions": [
+        "chunk(opencodeGo) === 900_000",
+        "chunk(generic) === 900_000",
+        "chunk(explicit) === 12_345",
+        "chunk(disabled) === false",
+        "chunk(adaptive) === undefined",
+        "chunk(calibrated) === 12_345"
+      ],
+      "status": "not-executed",
+      "authorized": false,
+      "blocks": [
+        "S1",
+        "BL-01"
+      ],
+      "notes": "The source assertion already establishes the expected current values; execution would only confirm the test passes at the pinned toolchain. Do not run as part of Tasks."
+    },
+    {
+      "id": "TBV-02",
+      "question": "BL-02: verify eligible native local-Splash SSE compaction adaptive propagation after S1 restoration.",
+      "command": "(cd packages/core && bun run script/test.ts test/session-model-transport.test.ts test/session-compaction.test.ts test/provider.test.ts)",
+      "expectedAssertions": [
+        "Eligible native SSE compaction carries adaptive policy and a same-loopback endpoint",
+        "Fresh per-response samples; no primary-history leak",
+        "Non-SSE/remote/override/hook summary remains non-adaptive",
+        "Compaction publication/cancellation unchanged"
+      ],
+      "status": "not-executed",
+      "authorized": false,
+      "blocks": [
+        "S1",
+        "BL-02"
+      ],
+      "notes": "Historical 007 FR-002 requires isolation, not universal compaction calibration. Do not manufacture a test expectation before applicability is established."
+    },
+    {
+      "id": "TBV-03",
+      "question": "BL-03: verify native-only adaptive scope and fixed timing on arbitrary AI SDK compatibility routes.",
+      "command": "(cd packages/core && bun run script/test.ts test/aisdk.test.ts test/model-resolver.test.ts test/config/provider.test.ts)",
+      "expectedAssertions": [
+        "Known OpenAI-compatible SDK packages map to native provider",
+        "Arbitrary custom SDK identity remains possible",
+        "Compatibility route uses fixed timing/no adaptive watchdog",
+        "No second adaptive algorithm"
+      ],
+      "status": "not-executed",
+      "authorized": false,
+      "blocks": [
+        "S1",
+        "BL-03"
+      ],
+      "notes": "No second adaptive algorithm is authorized."
+    },
+    {
+      "id": "TBV-04",
+      "question": "BL-06: verify the approved V2 session.prompt data response, lifetime and resume=false behavior.",
+      "command": "Static source is decisive for the route shape; a future HTTP baseline should exercise POST /api/session/:sessionID/prompt with request-scope closure, resume=false and cancellation.",
+      "expectedAssertions": [
+        "Route returns data: SessionInbox.User",
+        "Accepted input continues after request-scope closure",
+        "resume=false remains parked",
+        "Request closure does not cancel active generation",
+        "Cancellation releases exactly once"
+      ],
+      "status": "static-only",
+      "authorized": false,
+      "blocks": [
+        "S3",
+        "BL-06"
+      ],
+      "notes": "BL-06 retains the V2 response/lifetime contract; no 204 restoration is required. Runtime lifetime evidence remains."
+    },
+    {
+      "id": "TBV-05",
+      "question": "Fresh transport liveness controls at the pinned local executor.",
+      "command": "(cd packages/ai && bun test --timeout 30000 test/http-timeout.test.ts)",
+      "expectedAssertions": [
+        "healthy stream beyond idle threshold",
+        "silent pending read is retryable",
+        "explicit total expires during body activity",
+        "abort is not retryable",
+        "false disables",
+        "adaptive samples/outlier/clamp/fixed read"
+      ],
+      "status": "not-executed",
+      "authorized": false,
+      "blocks": [
+        "S1",
+        "SC-006"
+      ],
+      "notes": "Targeted existing suite; no blanket campaign."
+    },
+    {
+      "id": "TBV-06",
+      "question": "Fresh compaction transaction/fork/deletion keepers at the pinned local projector.",
+      "command": "(cd packages/core && bun run script/test.ts test/session-projector.test.ts test/session-compaction.test.ts)",
+      "expectedAssertions": [
+        "deleted/late terminal rejection",
+        "invalid publication rollback",
+        "fork-owned published pair",
+        "strict finish/usable summary"
+      ],
+      "status": "not-executed",
+      "authorized": false,
+      "blocks": [
+        "S4",
+        "SC-007"
+      ],
+      "notes": "Targeted existing suite."
+    },
+    {
+      "id": "TBV-07",
+      "question": "Fresh config admission/commit ordering keepers at the pinned local core.",
+      "command": "(cd packages/core && bun run script/test.ts test/config/config.test.ts test/config/fallback-runtime-intent.test.ts test/session-generation-admission.test.ts test/effect/resource-coordination.test.ts)",
+      "expectedAssertions": [
+        "one temp + one rename",
+        "equal candidate no-op",
+        "out-of-order validation",
+        "alias coordination",
+        "lease exactly once"
+      ],
+      "status": "not-executed",
+      "authorized": false,
+      "blocks": [
+        "S3",
+        "SC-004"
+      ],
+      "notes": "Targeted existing suite; dual-host public SDK remains a separate integration lane."
+    },
+    {
+      "id": "TBV-08",
+      "question": "Fresh attempt telemetry/presentation keepers at the pinned local app.",
+      "command": "(cd packages/app && bun test --conditions=solid --only-failures --isolate --preload ../ui/test/solid-jsx.ts --preload ./happydom.ts src/session/telemetry.test.ts src/session/timeline/telemetry.test.ts src/session/telemetry-owner.test.ts)",
+      "expectedAssertions": [
+        "attempt sequence/stale suppression",
+        "output-start gap",
+        "stream-end cleanup",
+        "one owner/epoch reset",
+        "final rate latest represented attempt"
+      ],
+      "status": "not-executed",
+      "authorized": false,
+      "blocks": [
+        "S5",
+        "S6",
+        "SC-008/SC-009"
+      ],
+      "notes": "Pinned local test:unit uses solid. Target test:unit uses browser. Do not change the local harness for baseline evidence."
+    },
+    {
+      "id": "TBV-09",
+      "question": "Option-B compaction: exact pair batch, Ended-only nonauthority, durable payload and log-independent deletion.",
+      "command": "(cd packages/core && bun run script/test.ts test/session-projector.test.ts test/session-compaction.test.ts test/session-history.test.ts test/session-fork.test.ts) && (cd packages/schema && bun test --only-failures test/session-event.test.ts) && (cd packages/client && bun test --timeout 5000 test/solid-compaction.test.ts test/solid-data.test.ts)",
+      "expectedAssertions": [
+        "second-projector rejection rolls back projection/event log/sequence",
+        "Ended-only replay does not advance authority or epoch",
+        "separate pair delivery reaches publication",
+        "delete/recreate rejects with log on and off and after reopen",
+        "durable payload replay reconstructs retained range",
+        "malformed markers are not legacy",
+        "child-copy keepID cutoff"
+      ],
+      "status": "not-executed",
+      "authorized": false,
+      "blocks": [
+        "S4",
+        "SC-007"
+      ],
+      "notes": "Post-edit targeted matrix; no production test is authorized during this documentation phase."
+    },
+    {
+      "id": "TBV-10",
+      "question": "Physical acceptance at the actual HTTP/SDK/native-WS sender.",
+      "command": "Targeted core runner/step plus AI transport and model-transport suites after implementation.",
+      "expectedAssertions": [
+        "preparation/doStream not credited",
+        "paused auth/hook",
+        "injected fetch",
+        "queue/handshake suspension",
+        "definitive WS rejection then HTTP",
+        "ambiguous delivery no replay",
+        "recursive middleware no ownership",
+        "H4 two preparations/one primary request"
+      ],
+      "status": "not-executed",
+      "authorized": false,
+      "blocks": [
+        "S5",
+        "SC-005/SC-008"
+      ],
+      "notes": "Static seams are pinned; no sender-level execution is claimed."
+    },
+    {
+      "id": "TBV-11",
+      "question": "MLX readiness independence and Splash raw equivalence.",
+      "command": "(cd packages/ai && bun test --timeout 30000 test/mlx-telemetry.test.ts test/splash-telemetry.test.ts)",
+      "expectedAssertions": [
+        "held auth/readiness does not delay first send",
+        "warm-feed attribution",
+        "bounded cleanup",
+        "missed-start omission",
+        "raw-frame progress/terminal equivalence or documented fallback"
+      ],
+      "status": "not-executed",
+      "authorized": false,
+      "blocks": [
+        "S1",
+        "S5",
+        "SC-008"
+      ],
+      "notes": "No extra inference or request is authorized."
+    },
+    {
+      "id": "TBV-12",
+      "question": "Checked shared managed-service evidence and owner-qualified replacement.",
+      "command": "Client promise/effect service, Desktop probe/machine and CLI server-connection focused suites after implementation.",
+      "expectedAssertions": [
+        "early probe publishes no credentials/ready",
+        "refusal vs absence",
+        "redirect rejection",
+        "registration change during acquisition",
+        "ordinary stop reselection not owner proof",
+        "both clients"
+      ],
+      "status": "not-executed",
+      "authorized": false,
+      "blocks": [
+        "S2",
+        "SC-002/SC-003"
+      ],
+      "notes": "Actual Electron/packaged evidence remains a post-edit acceptance lane."
+    },
+    {
+      "id": "TBV-13",
+      "question": "Shared host coordination pair, Config publication and profile capability.",
+      "command": "Dual-host public SDK, core config/admission, server workerd/profile focused suites after implementation.",
+      "expectedAssertions": [
+        "one borrowed pair bound to Config and Execution",
+        "alias/private/distinct namespace",
+        "real PATCH abort before rename",
+        "one post-rename commit",
+        "attributable publication",
+        "unsupported profile has no mutable writer"
+      ],
+      "status": "not-executed",
+      "authorized": false,
+      "blocks": [
+        "S3",
+        "SC-004/SC-021"
+      ],
+      "notes": "No runtime or profile artifact claim in this phase."
+    }
+  ],
+  "s1Execution": {
+    "executedAt": "2026-12-01",
+    "worktree": "~/git/opencode",
+    "branch": "rebase",
+    "head": "8b66b7f11da8ee62708829e0dea7bbcb2385aaed",
+    "upstream": "9e65f320a08ceb93528a22d718a4b3504a6a09b5",
+    "baseline": "75eac78b27f20096e95b832034208aab0882693f",
+    "closeHoldAudit": "specs/016-upstream-contract-preservation/audit/s1-close-hold.md",
+    "firstEdit": "S1_CLOSE_HOLD_FIRST_EDIT_APPLIED: 5 files",
+    "fixedBodyOwner": "packages/ai/src/route/executor.ts withBodyTimeouts fixed branch",
+    "adaptiveBodyOwner": "packages/ai/src/route/executor.ts withBodyTimeouts adaptiveReadTimeout branch",
+    "originEvidence": "executor scoped terminal capture with toWeb body ownership, actual response URL and response-identity provenance; withFetch shares the request-local recorder scope; Core response-hook bridge uses RequestExecutor.preserveResponseProvenance only for preserved bodies",
+    "cancellationSummaryOwner": "transport/http.ts execution-scope finalizer installed before the interruptible send; executor bridge/body scope finalizers release downstream resources before classification; route/client.ts complete seam",
+    "freshCommands": [
+      "(cd packages/ai && bun test --timeout 30000 --only-failures test/http-timeout.test.ts test/request-transport.test.ts test/http-hooks.test.ts test/compaction-http.test.ts test/mlx-telemetry.test.ts test/splash-telemetry.test.ts test/promise.test.ts) -> 125 pass, 0 fail, exit 0",
+      "(cd packages/ai && bun test --timeout 30000) -> 2401 pass, 29 skip, 0 fail, exit 0",
+      "(cd packages/ai && bun run typecheck) -> exit 0",
+      "(cd packages/core && bun run script/test.ts test/effect-app-node-platform.test.ts test/aisdk.test.ts test/model-resolver.test.ts test/provider.test.ts test/session-model-request-hooks.test.ts test/session-model-transport.test.ts test/session-model-transport-live.test.ts test/session-compaction-transport.test.ts) -> 169 pass, 0 fail, exit 0",
+      "(cd packages/core && bun run typecheck) -> exit 0",
+      "(cd packages/core && bun run script/test.ts test/tool-shell.test.ts) -> 84 pass, 6 skip, 1 fail (macOS /bin/bash 3.2.57 wait: pid is not a child; exit 127)",
+      "(cd packages/core && bun run script/test.ts test/shell-scan/compound-parity.test.ts) -> 576 pass, 1 fail (macOS /bin/bash 3.2.57 command-substitution syntax error)"
+    ],
+    "generated": {
+      "files": 47,
+      "twoGenerationHashComparison": "unchanged; not regenerated during close-hold because generation inputs were byte-identical",
+      "changed": [
+        "packages/protocol/openapi.json",
+        "packages/client/src/promise/generated/types.ts"
+      ]
+    },
+    "limits": [
+      "T029 closed by independent targeted review.",
+      "R05: operator-approved two specific supplementary Bash 3.2.57 failures; no Full Core PASS.",
+      "Earlier full AI and focused Core runs predate the final R03 correction; affected suites rerun successfully.",
+      "S2-S6 implementation and final Convergence are not claimed.",
+      "S5 actual runner attachment and observational independence remain required."
+    ],
+    "seams": {
+      "policy": "packages/ai/src/route/sse.ts CurrentSsePolicy, cleared per executor invocation",
+      "senderEvidence": "packages/ai/src/route/sse.ts CurrentSenderEvidence with request-local scope; executor terminal capture, withFetch injected capture and response-identity provenance",
+      "bodyOwner": "packages/ai/src/route/executor.ts withBodyTimeouts plus transport execution-scope bridge/body finalizers",
+      "summary": "packages/ai/src/route/transport/http.ts execution-scope finalizer installed before send; route/client.ts complete seam"
+    },
+    "supplementaryRuns": [
+      "Full AI package: 2401 pass, 29 skip, 0 fail, exit 0",
+      "Focused Core S1 gate: 169 pass, 0 fail, exit 0",
+      "tool-shell.test.ts: 84 pass, 6 skip, 1 fail (wait: pid is not a child; exit 127)",
+      "shell-scan/compound-parity.test.ts: 576 pass, 1 fail (bash command-substitution syntax error)"
+    ],
+    "preExistingDecisions": {
+      "BL-01": "Approved 900,000 ms generic/opencode-go chunk, 300,000 ms local header, 600,000 ms Gemini/DeepSeek family headers, explicit override precedence, no implicit total. No regression observed.",
+      "BL-02": "Approved request-local adaptive policy for eligible local-Splash SSE primary and compaction. S1 implements propagation and fresh samples; S4 publication remains separate. No regression observed.",
+      "BL-03": "Adaptive support remains native eligible SSE only; AI SDK compatibility keeps fixed timing and explicit overrides. No second algorithm observed."
+    },
+    "targetedClosure": {
+      "verdict": "PASS",
+      "scope": "S1 T029 only",
+      "R01": "closed",
+      "R02": "closed",
+      "R03": "closed",
+      "R04": "closed",
+      "R05": "explicit operator-approved Bash 3.2.57 limitation",
+      "fullCorePass": false,
+      "finalExecutorSha256": "b08d32691f31367b6b16ab856c42656cf056a30ea8187df2a9e4a86545524643",
+      "finalKeeperSha256": "edaed8e259761dadcab9364527e4825e9cb36ac6f201618e1d103a152db59ffe",
+      "aiAffected": "105 pass, 0 fail, 390 expect calls",
+      "coreAffected": "9 pass, 0 fail, 33 expect calls",
+      "aiTypecheck": "exit 0",
+      "audit": "specs/016-upstream-contract-preservation/audit/s1-close-hold.md"
+    }
+  },
+  "s2Execution": {
+    "executedAt": "2026-12-01",
+    "worktree": "~/git/opencode",
+    "branch": "rebase",
+    "head": "8500c3cf5c87398679dfdf785eb1a6300ace006c",
+    "upstream": "9e65f320a08ceb93528a22d718a4b3504a6a09b5",
+    "baseline": "75eac78b27f20096e95b832034208aab0882693f",
+    "audit": "specs/016-upstream-contract-preservation/audit/s2-execution.md",
+    "evidenceDirectory": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s2-run",
+    "focusedGate": {
+      "cli": "225 pass / 0 fail / 1407 assertions",
+      "server": "14 pass / 0 fail / 225 assertions",
+      "desktop": "76 pass / 0 fail / 332 assertions",
+      "client": "144 pass / 0 fail / 949 assertions",
+      "app": "89 pass / 0 fail / 340 assertions",
+      "sdk": "6 pass / 0 fail / 150 assertions",
+      "tui": "14 pass / 0 fail / 36 assertions",
+      "gui": "31 pass / 0 fail / 263 assertions",
+      "coreWss": "8 pass / 0 fail / 26 assertions",
+      "total": "607 pass / 0 fail / 3728 assertions"
+    },
+    "artifacts": {
+      "bun": "Bun 1.4.4 darwin-arm64 built artifact: 13 case / 17 rejection / 13 incumbent / 1 recovery evidence lines; exit 0",
+      "nodeSea": "Node SEA 26.4.0 darwin-arm64 built artifact: 13 case / 17 rejection / 13 incumbent / 1 recovery evidence lines; exit 0",
+      "electron": "not executed; packaged macOS arm64 dev artifact launches and renders under isolated HOME/XDG, but Playwright Electron cannot attach because EnableNodeCliInspectArguments and RunAsNode are disabled by the packaged fuses. CC-TLS-03/04/05/06 remain pending."
+    },
+    "generated": {
+      "twoGenerationHashComparison": "match",
+      "files": 11,
+      "hashes": {
+        "packages/protocol/openapi.json": "109307c399f0edd564cc0014d9ed42e24bf6e99f031f3d2974e146265059b642",
+        "packages/core/src/plugin/skill/opencode/api/info.md": "0b108c2c6ce79c02952ed680ef29d3b1705ba17896694840eb220f2494bf5410",
+        "packages/client/src/promise/generated/types.ts": "070e306cae0122292d19b57df2858dcd9684ab6535c4bbea9c4cc78054067bad"
+      }
+    },
+    "limits": [
+      "The historical bounded-conflict CLI fixture accepts either the best-effort owner detail or the generic conflict form when its child lsof fixture cannot execute under the combined suite; the direct \"port owner names the listening process\" keeper remains authoritative for owner detail. No S2 TLS/admission assertion was weakened.",
+      "R05 remains the approved narrow Bash 3.2.57 supplementary-validation limitation.",
+      "OD-1 option A residual pre-observation interval is accepted, not bounded; no synchronous cutoff is claimed.",
+      "Actual packaged Electron/Chromium WS/WSS interception, packaged Desktop adoption/reconnect and packaged PTY artifact evidence remain HOLD.",
+      "Platforms other than macOS arm64 are not claimed.",
+      "T043 independent S2 review is not executed and is not claimed."
+    ],
+    "sourceSnapshot": {
+      "files": 140,
+      "changedPathHashSha256": "998ff4e24413b1543e947fa30099e901a4ba78232af27005798700059b079913",
+      "evidenceFile": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s2-run/final-source-snapshot.json",
+      "scope": "production and test paths excluding feature-016 documentation"
+    },
+    "finalGateEvidence": {
+      "gates": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s2-run/gates.json",
+      "summary": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s2-run/final-gate-summary.txt",
+      "appE2e": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s2-run/gates/app-e2e-badge.exit",
+      "artifacts": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s2-run/artifacts"
+    },
+    "correctivePass": {
+      "date": "2026-12-02",
+      "findings": [
+        "F01",
+        "F02",
+        "F03",
+        "F04",
+        "F05"
+      ],
+      "cli": "225 pass / 0 fail / 1407 assertions",
+      "client": "144 pass / 0 fail / 949 assertions",
+      "desktop": "76 pass / 0 fail / 332 assertions",
+      "allGatesTotal": "607 pass / 0 fail / 3728 assertions",
+      "f04": "CC-TLS-03/04/05/06 migrated evidence downgraded to pending. Packaged macOS arm64 build/pack exited 0, but a Playwright _electron launch timed out before a first window; no packaged runtime harness exists to exercise controlled HTTP(S)/WS(S) and PTY admission. Packaged behavior remains unproven.",
+      "f05": "Unused sidecar-probe.ts typed policy module deleted; no production consumer",
+      "sourceSnapshot": {
+        "files": 12,
+        "affectedPathsHashSha256": "43b8d01c78bde65500528156f93d3ac431a7fc8865161c6c8d3806789a659a8b",
+        "evidenceFile": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s2-run/corrective-source-snapshot.json"
+      },
+      "artifacts": {
+        "desktopBuild": "exit 0: /private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s2-run/artifacts/desktop-build.exit",
+        "desktopPack": "exit 0: /private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s2-run/artifacts/desktop-pack.exit",
+        "desktopTarSha256": "6ae5d29085363af2276758b25b114d68f3f9b6c68d5473f82c35bee2c01fa1da",
+        "packagedSmoke": "exit 1: Playwright _electron launch timed out before first window; /private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s2-run/artifacts/desktop-packaged-smoke.stderr.txt"
+      }
+    },
+    "targetedClosure": {
+      "date": "2026-12-02",
+      "findings": [
+        "F03",
+        "F06",
+        "F04"
+      ],
+      "focusedGate": {
+        "cli": "226 pass / 0 fail / 1411 assertions",
+        "server": "14 pass / 0 fail / 225 assertions",
+        "desktop": "77 pass / 0 fail / 340 assertions",
+        "client": "154 pass / 0 fail / 1008 assertions",
+        "app": "90 pass / 0 fail / 345 assertions",
+        "sdk": "6 pass / 0 fail / 150 assertions",
+        "tui": "14 pass / 0 fail / 36 assertions",
+        "gui": "31 pass / 0 fail / 263 assertions",
+        "coreWss": "8 pass / 0 fail / 26 assertions",
+        "total": "620 pass / 0 fail / 3804 assertions"
+      },
+      "f03": "Promise discover, Effect discover and Effect incumbent now fail closed with the required-policy exhaustion error after four unstable observations, while policy-neutral discovery still returns absence. ensure re-reads the full owner identity including password before policy, recruitment, timeout recovery or handoff and resets stale timeout accounting. The CLI autostart=false control proves discovery failure no longer falls through to Standalone.start.",
+      "f06": "ManagedClientAdmission now retires the current epoch on an ordinary accepted replacement, distinctly from a TLS denial. Retained fetch, queued dispatch and PTY work permanently reject while already-dispatched HTTP keeps its lifecycle. Desktop plugin credential publication, sidecar SDK, App transport install and TUI managed reconnect retire old authority before exposing the new generation.",
+      "f04": "The existing packaged macOS arm64 dev artifact launches and renders under isolated HOME/XDG/user-data. Node-hosted Playwright reproduces the Bun-hosted electron.launch timeout; @electron/fuses reports RunAsNode Disabled and EnableNodeCliInspectArguments Disabled, and a direct --inspect run emits no inspector readiness line. Playwright Electron therefore cannot attach. No packaged HTTP(S)/WS(S), adoption/reconnect or PTY harness was executable, so CC-TLS-03/04/05/06 remain pending and T043 remains unchecked.",
+      "artifacts": {
+        "tarSha256": "6ae5d29085363af2276758b25b114d68f3f9b6c68d5473f82c35bee2c01fa1da",
+        "appAsarSha256": "33713f080ead662919e1745734ac2386b45fea3fe824566ee3af113300047a58",
+        "evidenceDirectory": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s2-run/targeted-closure",
+        "directLaunch": "renders oc://renderer under isolated HOME/XDG; no operator service/state used",
+        "playwright": "Node 26.12.0 with @playwright/test 1.60.0 timed out 60s during electron.launch; no first window",
+        "fuses": "RunAsNode Disabled; EnableNodeCliInspectArguments Disabled"
+      }
+    },
+    "residualClosure": {
+      "date": "2026-12-02",
+      "findings": [
+        "F03",
+        "F06"
+      ],
+      "focusedGate": {
+        "cli": "227 pass / 0 fail / 1418 assertions",
+        "server": "14 pass / 0 fail / 225 assertions",
+        "desktop": "77 pass / 0 fail / 340 assertions",
+        "client": "160 pass / 0 fail / 1058 assertions",
+        "app": "90 pass / 0 fail / 345 assertions",
+        "sdk": "6 pass / 0 fail / 150 assertions",
+        "tui": "14 pass / 0 fail / 36 assertions",
+        "gui": "31 pass / 0 fail / 263 assertions",
+        "coreWss": "8 pass / 0 fail / 26 assertions",
+        "total": "627 pass / 0 fail / 3861 assertions"
+      },
+      "f03": "Timeout-account accumulation now uses full sameOwner identity so completed observations cannot survive a credential rotation with unchanged id/PID/URL/version. Ensure freshness compares registration presence and owner identity, rechecks after PtyHandoff.environment and before spawn, discards superseded observations, resets timeout accounting, and does not recruit from the old observation after a failed or superseded recovery.",
+      "f06": "Mini createMiniConnection retires the prior admission epoch after a successful reconnect and signal-abort check, before exposing the replacement SDK. The retained original SDK rejects before physical dispatch and the replacement dispatches; the existing TLS-policy denial lane remains intact.",
+      "f04": "F04 remains HOLD. The packaged artifact was not rebuilt and Playwright inspector attachment was not retried during this correction.",
+      "evidenceDirectory": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s2-run/residual-closure",
+      "f02Keeper": {
+        "path": "packages/cli/test/service.test.ts",
+        "sha256": "53bc00d57a20882a960218d3a8f8be50d8490d0c0e0fa43e55bee9366faee8cd",
+        "result": "unchanged and included in the final CLI focused gate"
+      }
+    }
+  },
+  "s3Execution": {
+    "executedAt": "2026-12-02",
+    "branch": "rebase",
+    "head": "42a6f71335e5f30bea2fc2b1c2af8ee826dbc379",
+    "audit": "specs/016-upstream-contract-preservation/audit/s3-execution.md",
+    "evidenceDirectory": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s3-run",
+    "focusedGate": {
+      "core-final": "245 pass / 0 fail / 1204 assertions",
+      "core-retained-final": "39 pass / 0 fail / 152 assertions",
+      "sdk-gate": "33 pass / 0 fail / 304 assertions",
+      "server-gate": "30 pass / 0 fail / 255 assertions",
+      "server-tls-final": "14 pass / 0 fail / 225 assertions",
+      "sdk-tls-final": "6 pass / 0 fail / 150 assertions",
+      "total": "367 pass / 0 fail / 2290 assertions"
+    },
+    "generated": {
+      "matchingFileCount": 45,
+      "first": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s3-run/generated-1.json",
+      "second": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s3-run/generated-2.json"
+    },
+    "sourceSnapshot": {
+      "files": 36,
+      "sha256": "9964bf41daace667172dcb590fcd6b0541dde00d4c95a767f6d917b8ef3f7bee",
+      "record": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s3-run/final-source-snapshot.json"
+    },
+    "bl06": "Approved V2 success response retained. AF-11b exercises HTTP lifetime and resume:false separately from the migration's Config writer changes.",
+    "limits": [
+      "Independent review T055 is pending.",
+      "S5 owns integration with the live retry sender and candidate freshness.",
+      "Custom Config writers outside the proven FSUtil and Global are outside this evidence.",
+      "Packaged Desktop F04 remains deferred to Convergence."
+    ]
+  },
+  "s4Execution": {
+    "executedAt": "2026-12-02",
+    "branch": "rebase",
+    "head": "0e5750a97a",
+    "acceptedS3": "090b882a7fcf4c5b8587bd52190cd049fe5ea298",
+    "audit": "specs/016-upstream-contract-preservation/audit/s4-execution.md",
+    "evidenceDirectory": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s4-run",
+    "focusedGate": {
+      "core-final": "283 pass / 0 fail / 1067 assertions",
+      "database-creation": "27 pass / 0 fail / 46 assertions",
+      "schema-final": "13 pass / 0 fail / 96 assertions",
+      "client-final": "76 pass / 0 fail / 314 assertions",
+      "total": "399 pass / 0 fail / 1523 assertions"
+    },
+    "typechecks": {
+      "core": 1109,
+      "schema": 136,
+      "client": 188,
+      "protocol": 163,
+      "server": 513,
+      "app": 2563
+    },
+    "generated": {
+      "matchingFileCount": 45,
+      "first": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s4-run/generated/gen-1.hashes",
+      "second": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s4-run/generated/gen-2.hashes",
+      "diff": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s4-run/generated/hashes.diff"
+    },
+    "migration": {
+      "id": "20261202122935_compaction_identity",
+      "check": "bun run migration --check exit 0",
+      "backfill": "database-migration.test.ts 25 pass / 0 fail / 47 assertions",
+      "reopen": "session-compaction-publication.test.ts persist:false deletion plus real SQLite reopen"
+    },
+    "sourceSnapshot": {
+      "files": 6,
+      "sha256": "e3e13c84cb00a25a212f800af46535e7f4ba4e08036c43330127443e094a5736",
+      "record": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s4-run/targeted-closure/source-snapshot.json"
+    },
+    "targetedClosure": {
+      "base": "fbfb9715ba431e9a3d0d69d0310a2659a76560a0",
+      "f01": "Shared Ended evidence predicate restores legacy native replay and epoch, keeps candidate native preparation-only, consumes the exact historical textual pair without authority or epoch, and preserves live/new-format strictness.",
+      "f02": "Ordinary fork rows now use the reserved-identity guard; deterministic collision rolls back the child, and an unsettled retained reference cannot make the child checkpoint authoritative.",
+      "coreTargeted": "128 pass / 0 fail / 559 assertions",
+      "clientTargeted": "27 pass / 0 fail / 103 assertions",
+      "evidenceDirectory": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-s4-run/targeted-closure"
+    },
+    "limits": [
+      "T065 independent S4 review remains pending.",
+      "Live fallback dispatch, recovery and attempt telemetry remain S5.",
+      "Packaged Desktop F04 remains deferred to Convergence.",
+      "Identities whose message row and retained event evidence were both lost before migration are documented, not invented."
+    ]
+  },
+  "s5Execution": {
+    "executedAt": "2026-12-02",
+    "branch": "rebase",
+    "head": "20da784c57d1bfc65e275a0e0d98ad6d2859e6fe",
+    "acceptedS4": "6c50a76a3cdedda98bee51461b8641d34e28e8ca",
+    "audit": "specs/016-upstream-contract-preservation/audit/s5-execution.md",
+    "evidenceDirectory": "opencode-016-s5-run",
+    "focusedGate": {
+      "core-s5": "329 pass / 0 fail / 1537 assertions (session-step, session-runner, session-runner-retry, session-runner-tool-events, session-telemetry, session-handoff-real, session-model-transport-live)",
+      "core-compaction-certificate": "81 pass / 0 fail / 369 assertions",
+      "sdk-cross-host": "3 matched pass / 0 fail / 51 assertions",
+      "s1-ai-transport": "103 pass / 0 fail / 453 assertions",
+      "ai-executor-loop-events-hooks": "99 pass / 0 fail / 354 assertions"
+    },
+    "typechecks": {
+      "ai": "361 files + 324 types, no errors",
+      "core": "2,090 files across 2 projects, no errors",
+      "util": "76 files, no errors"
+    },
+    "generated": {
+      "protocolOpenapiSha256": "4179956161ee64057ffad14252650168cc30374e97387d5d3f035b99fa66b61c",
+      "clientApiSha256": "b80e2055393a783cb42e293037794e9b8dcb6dadd1c81aaa3c1c06a9a22d6fd5",
+      "clientTypesSha256": "73496390d2c3ffe89abfc71942c6d68b5e96daea5fd325b7fb2e9b409c22664c",
+      "twoRunComparison": "identical"
+    },
+    "actualSenderSeams": [
+      "packages/ai/src/route/executor.ts terminal execute immediately before http.execute and the FetchHttpClient.Fetch wrapper after body conversion",
+      "packages/ai/src/route/transport/websocket.ts makeDirect immediately after driver.create and before sendText",
+      "packages/core/src/session/model-transport.ts immediately after interceptor.send/queue allocation and before sendText; HTTP fallback revalidates through the executor seam",
+      "packages/core/src/aisdk.ts direct selected fetch immediately before invocation and hook lane after awaited body extraction"
+    ],
+    "limits": [
+      "T105 native telemetry reader controls remain pending: no pre-S6 telemetry reader/event-stream consumer exists: packages/client has only generated SessionTelemetry types, and packages/app/src/session/telemetry.ts plus timeline/telemetry.ts do not exist before S6. The exact owner is S6 presentation/reader. MLX readiness, warm-feed attribution, cancellation, missed-start omission and observational publication are proven.",
+      "App telemetry reader/presentation owns S6; generated SessionTelemetry types and core attempt telemetry are present, but no S6 presentation implementation is claimed.",
+      "Packaged Desktop F04 remains deferred to Convergence."
+    ],
+    "targetedClosure": {
+      "evidenceDirectory": "opencode-016-s5-run/targeted-closure",
+      "compactionIntegration": "Test-only projection rebuild now clears SessionCompactionIdentityTable; native checkpoints remain visible to native.seq instruction filtering without being replayed; summary acceptance requires successful === true while tool-call-only/empty attempts still receive the one reminder.",
+      "actualSender": "Configured production fetch and certificate-capable sender apply the request-local fetch transform immediately before the selected fetch; injected fetch and compatibility SDK keep their existing selected-send gates; synthetic middleware does not mint dispatch; recursive traffic starts with identity transform.",
+      "websocket": "Known closed-state precheck remains not-sent; native send exceptions are ambiguous; Step skips recovery/continuation/ordinary retry/DistinctOnly for ambiguous delivery.",
+      "coreGate": "329 pass / 0 fail / 1537 assertions, exit 0"
+    }
+  },
+  "s6Execution": {
+    "executedAt": "2026-12-02",
+    "branch": "rebase",
+    "head": "d8d1c702a5 (working tree)",
+    "acceptedS5": "20da784c57d1bfc65e275a0e0d98ad6d2859e6fe",
+    "audit": "specs/016-upstream-contract-preservation/audit/s6-execution.md",
+    "evidenceDirectory": "opencode-016-s6-run",
+    "firstEdit": {
+      "files": 8,
+      "modelDigest": "eefa5ebd3969baf9a7426afd1b8ea530a0c0c08f170fbba58aca307a8b4fd0c3",
+      "appTelemetryGate": "48 pass / 0 fail / 186 expect() calls",
+      "sessionUiTelemetryGate": "11 pass / 0 fail / 71 expect() calls"
+    },
+    "focusedGates": {
+      "appUnit": "215 pass / 0 fail / 786 expect() calls",
+      "appBrowser": "32 fixture tests pass / 0 fail / 113 expect() calls; wrapper 1 pass",
+      "appComposerComponents": "51 pass / 0 fail",
+      "sessionUiGenerationTelemetry": "11 pass / 0 fail / 71 expect() calls",
+      "sessionUiComponents": "28 pass / 0 fail",
+      "s5Aisdk": "51 pass / 0 fail / 179 expect() calls",
+      "s5NativeReader": "core session-model-transport-live 11 pass / 0 fail / 34 expect() calls",
+      "s5ClientTransport": "37 pass / 0 fail / 276 expect() calls",
+      "s5CliConnection": "15 pass / 0 fail / 128 expect() calls",
+      "s5SdkTls": "6 pass / 0 fail / 150 expect() calls",
+      "mlxSplash": "19 pass / 0 fail / 97 expect() calls",
+      "coreTelemetryRunner": "272 pass / 0 fail / 1324 expect() calls"
+    },
+    "e2e": {
+      "command": "bun run test:e2e -- e2e/regression/composer.spec.ts",
+      "result": "41 pass / 0 fail after platform chord correction; original 39 pass / 2 fail recorded",
+      "blocker": "none for S6 closure; supplemental typecheck:e2e remains exit 2 on pre-existing fixture/CSS diagnostics"
+    },
+    "limits": "Independent S6 review (T089), S5 T077 and final Convergence remain open. E2E caret cases are recorded failed. Packaged Desktop F04 is unchanged.",
+    "targetedClosure": {
+      "executedAt": "2026-12-02",
+      "evidenceDirectory": "opencode-016-s6-run/targeted-closure",
+      "browserFixture": "40 pass / 0 fail / 142 assertions",
+      "selectionVariant": "70 pass / 0 fail / 224 assertions",
+      "composerComponents": "51 pass / 0 fail",
+      "e2e": "41 pass / 0 fail",
+      "typecheckApp": "2,573 files, no errors",
+      "supplementalE2eTypecheck": "exit 2; 204 diagnostics in 142 pre-existing fixture/UI/CSS files; not a T0 gate",
+      "s5Accept": "34/34 reviewed source identities matched; coordinator ACCEPT recorded; T077 closed"
+    }
+  },
+  "t095T096FinalAccounting": {
+    "task": "T095/T096",
+    "executedAt": "2026-12-02",
+    "evidenceDirectory": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-convergence-run",
+    "scope": "Final applicability and disposition accounting against the accepted assertion-preservation records; not another reconstruction of the historical corpus.",
+    "families": 64,
+    "oldIdentityFamilies": 64,
+    "newIdentityFamilies": 64,
+    "familiesWithRequirementKeys": 52,
+    "sourceEvidenceFamiliesWithoutRequirementKeys": [
+      "AF-11b",
+      "AF-11c",
+      "AF-11d",
+      "AF-29",
+      "AF-30",
+      "AF-31",
+      "AF-32",
+      "AF-33",
+      "AF-34",
+      "AF-35",
+      "AF-36",
+      "AF-37"
+    ],
+    "changedAssertionsWithoutOldAndNewIdentity": 0,
+    "deletedWeakenedSkippedDisabledOrSilentlyRewrittenAssertions": 0,
+    "migrationInducedRegressions": [],
+    "baselineDefects": [
+      "BL-01",
+      "BL-06",
+      "CMP-BL-01",
+      "CMP-BL-02",
+      "CMP-BL-03",
+      "TEL-BL-01"
+    ],
+    "approvedSemanticChanges": [
+      "BL-01",
+      "BL-02",
+      "BL-03",
+      "BL-06",
+      "D-B",
+      "D-M",
+      "D-T",
+      "D-H",
+      "OD-1 option A"
+    ],
+    "environmentalLimitations": [
+      "Packaged Desktop Electron HTTPS/WS(S) hook denial/injection and Desktop renderer PTY attachment/denial/recovery are not executable without renderer automation; packaged dev disables remote debugging and macOS automation/AX permission is absent.",
+      "Supplemental packages/app typecheck:e2e remains exit 2 with 204 diagnostics across 142 pre-existing fixture/UI/CSS files; it is not a T0 gate."
+    ],
+    "method": "Every family retains an old and new identity. The 52 families with explicit requirement keys carry an authorizing requirement. The 12 source-evidence families carry a canonical contract and are not recorded as intentionally changed assertions. Accepted slice records plus final convergence gates were checked for deletions, weakened expectations, skips, disables and silent rewrites; none were found. Family status remains the historical located/source-evidence classification; execution is recorded separately in s1Execution through s6Execution and convergenceExecution.",
+    "passedControls": "Final T0 typechecks, focused S1-S6 deterministic suites, T2 integration/keeper boundaries, generated agreement, cumulative changed-source lint, formatting and diff checks passed on the final source snapshot.",
+    "unexecutedControls": [
+      "F04 packaged Electron HTTPS/WS(S) hook denial/injection trace",
+      "F04 packaged Desktop renderer PTY attachment/denial/recovery"
+    ]
+  },
+  "convergenceExecution": {
+    "executedAt": "2026-12-02",
+    "branch": "rebase",
+    "head": "b84a38b209c71ee853c0529173a5a4b104267975 (working tree)",
+    "upstream": "9e65f320a08ceb93528a22d718a4b3504a6a09b5",
+    "baseline": "75eac78b27f20096e95b832034208aab0882693f",
+    "audit": "specs/016-upstream-contract-preservation/audit/convergence-execution.md",
+    "evidenceDirectory": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-convergence-run",
+    "finalS6PickerClosure": {
+      "selection": "draft owner find plus one resolved speed target for pair check, preview, claim and write",
+      "picker": "included opposite-slot speed sibling is appended when the ordinary list omits it",
+      "componentKeeper": "52 pass / 0 fail including the unlisted speed sibling picker case",
+      "browserFixture": "41 pass / 0 fail / 148 expect() calls including pair preview/write through the actual primary owner"
+    },
+    "tdd": "T089 and T097 remain independent; T108 remains pending."
+  }
+}

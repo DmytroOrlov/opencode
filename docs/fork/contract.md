@@ -1,0 +1,187 @@
+# Fork Contract — Active Maintenance Contract
+
+**Location**: Active maintenance knowledge; relocated from feature 016 on 2026-12-09. Historical source and evidence remain in that feature. Relocation does not change any behavior or acceptance claim.
+
+**Status**: ACTIVE maintenance authority since 2026-12-02. Development integration accepted; residual F04 release gate OPEN.
+**Feature provenance**: `specs/016-upstream-contract-preservation` (historical migration evidence after activation).
+**Pins**: base `7828491cc9d8e482eda4f7ca7bb2287fdbecca00`; functional baseline L `75eac78b27f20096e95b832034208aab0882693f`; target U `9e65f320a08ceb93528a22d718a4b3504a6a09b5`.
+**Implementation state**: S1–S6 implementation and focused acceptance are recorded in feature 016. This document is the active maintenance contract and does not convert unexecuted runtime controls into verified results.
+
+This document owns stable observable behavior, approved scope and hard safety invariants. It does not own implementation shapes. The causal record is in `keepers.md`; current owners and APIs are in `seams.md`. Historical specifications 001–016 remain the source record; feature 016 remains the migration evidence.
+
+## 1. Hard invariants
+
+### Trust and managed authority
+
+1. Ordinary selector-free invocation establishes verified bundled trust before protected initialization and controlled managed work, or fails closed. Explicit system mode keeps its intentional semantics.
+2. Requested configuration, environment markers, public HTTPS probes, process health, versions and badges are not effective or authenticated incumbent evidence.
+3. Policy refusal is distinct from transport absence and authorizes zero automatic stop, replacement, spawn, handoff, fallback or protected work.
+4. A managed service is used only after checked acquisition. The early Desktop probe is a lookup and grants no credentials or readiness. Automatic replacement proves the checked registration still identifies the owner before PTY effects or termination; ordinary stop reselection is not proof.
+5. Denied SDK generations and retired PTY attachments are permanently retired. New tickets, upgrades, frames, hydration, mutation, streams, queued work and direct media do not inherit denied authority.
+6. Both Electron hook boundaries remain. Independent unmarked traffic keeps its own credentials, CORS, SSE reconnect, POST, Range and ticket-authenticated WebSocket semantics.
+7. OD-1 option A permits only the documented pre-observation interval for already-established sockets. No upper bound or synchronous cutoff is claimed; no input replay or renewed authority is permitted.
+8. Native HTTP, native WSS, custom SDK/mTLS, MCP, npm Arborist/Pacote, Bun/SEA and Electron have distinct trust boundaries. Ordinary HTTPS evidence does not discharge them.
+
+### Configuration and accepted prompt lifetime
+
+9. One effective process-wide generation gate protects destructive configuration replacement. Resource identity uses the verified filesystem namespace and canonical configuration directory; aliases coordinate and distinct resources remain independent.
+10. Reservation, grant, lease transfer, release, writer fairness, interruptibility and the outer interruptibility restore remain distinct.
+11. Accepted V2 `POST /api/session/:sessionID/prompt` input returns the declared `data: SessionInbox.User`, outlives the HTTP request under operation-local ownership, and schedules through the existing wake boundary unless `resume: false`. Request closure does not cancel accepted work.
+12. `Config.update` validates before staging, preserves initiation order, applies a sparse patch against the latest committed document, writes a unique temp, preserves mode where applicable, renames atomically, and reaches an attributable coherent-publication boundary. A queued debounced reload is not completion.
+13. Declared `CONFIG_COMMITTED_BUT_UNPUBLISHED` and `CONFIG_COMMITTED_WITH_POSTPUBLICATION_FAILURE` identities remain structurally observable; generic 500 does not fabricate them; diagnostic-only housekeeping success retains 204. No mandatory postpublication operation is invented merely to make a failure reachable.
+14. An unsupported read-only, inline or injected configuration profile does not silently create a mutable isolated writer. Ordinary inference remains usable without a mutable config writer.
+
+### Recovery, dispatch and settlement
+
+15. Recovery is independent of primary retry scheduling. Unknown external effects are never replayed, settled results are continued without re-execution, executing work with unknown outcome stops, and cancelled work is not resumed.
+16. A fallback change during backoff prevents an unnecessary second primary request. A dispatched or accepted generation is immutable; later edits do not retarget it.
+17. Physical dispatch is credited only at the actual selected sender after the last awaited hook/body conversion. Preparation, provider compilation, `doStream` invocation and recursive middleware traffic are not dispatch. An arbitrary SDK transport outside the supplied fetch is not claimed intercepted without sender evidence.
+18. Native WebSocket `not-sent` and ambiguous delivery remain distinct. A definitive rejected frame may fall back within one generation; an ambiguous delivery is never replayed. Replacement HTTP send revalidates without minting a second generation identity. Wire counts are separate from admitted-generation sequence counts.
+19. The durable tool publisher keeps `settled` (early duplicate guard) separate from `resulted` (affirmative durable result). An unpublishable external action yields one execution, zero retry/fallback/durable success, one terminal failure and repair before step settlement.
+20. `endsTurnTool`, `needsContinuation`, `LiveToolMetadata`, inbox boundary and continuation behavior retain their upstream semantics while respecting durable settlement.
+
+### Transport liveness
+
+21. The target request executor is the single ordinary header/chunk/total timeout owner, including non-SSE consumers and bodyless statuses. Adaptive timing selects one idle policy for the eligible pending read inside the existing body owner; no second watchdog is stacked.
+22. A healthy stream without an explicit total deadline survives beyond the nominal idle threshold while reads progress. A silent pending read fails as retryable transport. An explicit total deadline remains independent. Cancellation remains cancellation. Disabled remains disabled.
+23. Adaptive Splash timing is opt-in, loopback-scoped, per response, starts at 300,000 ms, uses five qualifying nonempty reads of at least 100 ms, excludes the longest, multiplies the second-largest by ten, clamps to 30,000–300,000 ms, and fixes each pending read. Eligible native local-Splash SSE compaction uses the same request-local policy; non-SSE, remote, explicit-override and hook-supplied summaries do not.
+24. Approved defaults are 900,000 ms generic/opencode-go chunk, 300,000 ms local header and target family-specific 600,000 ms Gemini/DeepSeek header. Explicit numeric/`false` overrides win; no implicit total.
+25. Each applicable SSE stream makes exactly one bounded terminal summary attempt, across completion, timeout, abort, consumer cancellation and other transport failure. Sink defects are observational and never alter completion or trigger a second summary.
+
+### Compaction authority and history
+
+26. The new-format compaction representation is the exact existing `Compaction.Ended`/`Compaction.Published` pair over one physical compaction row. New successful writes commit both events in one `Bus.publishAll` durable batch; individual delivery and replay keep sequence semantics.
+27. `Ended` completes an exact unpublished row without checkpoint authority or instruction-epoch advance. `Published` alone validates the exact pair, makes it authoritative and advances the epoch. Successful summary text, tail metadata, completion or an ordinary update is not authority.
+28. Projection-required retained-range/checkpoint evidence is additive in the durable `Ended` payload for new writes; event metadata is not the only carrier. Conflicting evidence is rejected.
+29. One eligibility meaning applies to history, durable row decoding, fork and client projection. Genuine legacy requires all new-format markers absent; fork format requires a complete published pair. Malformed, null, inconsistent or incomplete combinations are not legacy or authority.
+30. The projector validation is transactional for the whole local batch. A later projector rejection rolls back projection, event log and aggregate sequence; no precommit notification escapes.
+31. Deletion is an operation-level durable decision. The guard survives `persist:false`, fresh sequences and process reopen without enabling the optional event log. Removal evidence rolls back with a failed deletion transaction.
+32. A fork remaps destination identities and only accepts a `keepID` that belongs to the actual eligible copied child set. Parent-only, beyond-boundary and unsettled references do not suppress usable child history. Parent-only jobs/subagents are stripped; native provenance remains.
+33. A full summary without a tail is valid; `context: 0` is unknown, not zero usable input. Rare consistency checks never run per token.
+34. Historical recovery preserves trusted persisted projections and genuinely complete legacy checkpoints, may use trusted snapshots/exports, does not reconstruct missing `keepID` or pre-upgrade deletion evidence by speculation, does not make an uncertain cutoff authoritative, and does not destructively rewrite genuine history. Missing evidence is reported as a limitation.
+
+### Attempt telemetry
+
+35. Telemetry belongs to one accepted physical attempt, not an AssistantMessage, logical turn, session or retry chain. Retries start fresh; late observers from a failed/aborted/interrupted/superseded attempt cannot publish into a replacement.
+36. `generationState` is optional for old payloads and supplied by the current producer with `awaiting-output`, `output-started` and `stream-ended`; unknown values reject. Physical identity is not derived from timestamps, retry deadlines, event order or measured values.
+37. Native measurement takes precedence only when valid, authoritative for the same quantity and attributable to the same attempt. It is never averaged with estimates. Prefill does not establish decode authority. Multiple recognized terminal timings invalidate native attribution. Native timing is provisional until successful stream completion.
+38. Generic throughput measures active model decode intervals, excludes prefill/tools/permissions/backoff/inactive time, and remains visibly approximate.
+39. MLX and Splash remain peer adapters behind one attempt owner and one normalized session path. MLX owns provider telemetry when both controls are present; its endpoint/auth derive from effective dispatch and its feeds use the configured executor/hooks. Observer readiness is independently supervised and never delays inference; missed-start native metrics are omitted.
+40. Splash is explicitly opt-in, does not imply `return_progress`, does not alter inference or add a request/poll/runtime switch, and prefers the selected-native `raw` path when equivalent.
+41. Telemetry is observational: collection, parsing, publication, subscription or cleanup failure never fails, cancels or materially delays generation, and never adds inference/retry/polling.
+
+### Presentation
+
+42. One normalized session-scoped owner feeds the composer, both timelines and final metadata. It is browser-memory-only, resets on session identity/connection epoch change, and rejects stale callbacks.
+43. The composer has one compact live slot for the foreground session. Prefill and decode share it; it survives reasoning/text/tool-input transitions; it does not depend on Working, disclosure, scroll or timeline choice; it disappears at stream end without reserved space.
+44. The permanent completed-generation `tok/s` row remains absent. The optional duplicated live rate beside Working and the optional redundant completed-header rate MUST be omitted by approved D-T; Working itself remains.
+45. Completed desktop hover reports only the latest successfully completed physical attempt represented by that row/group, preserves the approximation marker, Copy, whole-turn duration and touch behavior, and omits ambiguous or unavailable rates. No turn aggregate, average or borrowed rate.
+46. Both timelines, keyboard/focus, compact desktop/phone, touch and RTL/LTR behavior remain usable without control loss, overlap or clipping.
+
+### Model pair
+
+47. The existing per-session primary and global fallback owners remain the only authoritative sources. Identity is provider+model, ignoring variant. After one user selection the same identity never occupies both slots.
+48. Exchange is symmetric from either picker; no separate swap/clear control. A model in neither slot changes only that slot. Variants remain model-associated; named variant wins; model-only selection writes no variant; preview agrees.
+49. Explicit `None` is distinct from inactive `Same model`; a colliding fallback is not rewritten and becomes effective when the collision ends. Composer effectiveness and recovery eligibility share one meaning.
+50. Selections display immediately in user-action order. Per-owner persistence ordering and stale-result suppression remain; the fallback owner serializes its writes without late overwrite; newer intent supersedes pending exchange compensation; acknowledgment-window expiry is not a record failure.
+51. Failure classes remain distinct: direct one-slot failure; still-current exchange with proven fallback precommit failure or authoritative reconciliation; committed/ambiguous server outcome; superseded exchange; coalesced primary workspace save failure. Only the last approves owner-local primary reconciliation without cross-owner restore and accepts possible manual correction. Uncoded network rejection or client cancellation is not precommit proof. One report; bounded compensation; no false durable restoration; C/B holds.
+52. No second store, queue, lock, transaction layer or durable pair. A coalesced primary workspace save failure never triggers cross-owner restoration.
+
+### External-directory approval
+
+53. Without an applicable explicit or saved grant, ordinary agents require approval for access outside the active Location and its non-root project worktree, as recognized by native permission checks. Denial or an unanswered approval must not authorize a file mutation. Preserve normal in-project operations, scoped managed-directory exceptions, Explore's edit denial, Plan's own plan-directory allowance and existing configuration/session permission precedence. This restores the default policy, not mandatory OS-level filesystem containment; explicit approvals and AutoApprove retain their intended semantics.
+
+## 2. Approved scope and degradations
+
+| Decision | Scope | Reversible? |
+| --- | --- | --- |
+| OD-1 option A | Established-socket pre-observation interval only; all other protections remain | No without a new operator decision |
+| BL-01 | 900k generic/opencode-go chunk, 300k local header, target 600k family headers, explicit overrides, no implicit total | No; historical discrepancy retained |
+| BL-02 | Adaptive policy for eligible native local-Splash SSE compaction | Implementation restoration |
+| BL-03 | Native-only adaptive scope; no custom SDK adaptive algorithm/watchdog | No; contrary evidence must be reported |
+| BL-06 | V2 `session.prompt` data response/lifetime; no V1 204 restoration | No; behavioral parity remains |
+| D-B | Exact `Ended`/`Published` pair, one batch, durable payload | Yes; old replay always decodes |
+| D-M | Remove only coalesced-primary-save-triggered cross-owner restore | Yes; UI owner can restore |
+| D-T | Omit duplicate live rate beside Working and redundant completed-header rate | Yes; presentation-only |
+| D-R | Retain adaptive timing, MLX/Splash, generic estimate, prefill, full diagnostics | No scope reduction authorized |
+| D-H | No speculative historical reconstruction; preserve trusted history or report limitation | Policy |
+| D-G | Upstream-first transplant planning direction | Authorization required to execute |
+
+## 3. Evidence limits
+
+- The pins above are the current contract baseline. Later upstream movement requires seam screening, not a claim that this document is timeless.
+- Source-visible behavior is not compiled/runtime behavior. Located tests are not execution.
+- The archived independent Analyze report and minimum-surface supplement remain supporting evidence, not authority.
+- Historical specifications 001–016 and the three original commit messages remain binding inputs where not explicitly amended here.
+- No arbitrary future rebase is promised conflict-free.
+
+## 4. Change triggers
+
+Targeted architecture review is required when a change touches authority, actual send boundaries, async lifetime, durable formats, replay/fork semantics, runtime trust or measurement semantics. Ordinary unchanged-owner updates may reuse demonstrated evidence and run affected keepers. See `seams.md`.
+
+
+## Final operator decision and independent acceptance — 2026-12-02
+
+Decision: F04-DEVELOPMENT-SCOPE.
+
+The operator explicitly accepted option A: accept the integration
+within its demonstrated development scope and transfer the residual
+packaged Desktop controls to separate Desktop release acceptance.
+
+Independent verdict: ACCEPT within this scope.
+
+Affected acceptance obligations: T094, T097, FR-005–FR-009,
+SC-002, SC-003, SC-014, and CC-TLS-03/04/05/06.
+
+This decision changes the timing and scope of artifact acceptance,
+not the required security behavior. No production protection,
+OD-1 limitation, negative assertion, or runtime trust boundary
+is removed or weakened.
+
+Accepted evidence:
+- Independent S1–S6 source and slice reviews.
+- Final source snapshot: 319 existing changed paths.
+- Snapshot SHA256:
+  45d08a1e03a599043d118f8432cd459e047a901c395116559ed559dabf52dea1
+- Evidence archive: opencode-016-final-convergence-g83_21u1.zip.
+- Archive SHA256:
+  930abec139a590fe94d8aeb9b61be9909f5bd64f0225de163354fb610a764595
+- 87 independently verified command/log records.
+- Fifteen package typechecks, focused suites, generated agreement,
+  cumulative lint, formatting, and structural validation.
+- Final macOS arm64 native Bun and Node SEA artifact matrices.
+- Actual packaged dev startup, matching adoption, system/unknown
+  refusal, reconnect, and packaged CLI PTY.
+- Deterministic Electron hook, admission, renderer retirement,
+  and PTY negative controls remain accepted at their actual scope.
+
+Residual F04 release gate — OPEN, not PASS:
+1. Actual packaged renderer credential/admission observation.
+2. Packaged Electron HTTP(S)/WS(S) hook cancellation and injection,
+   including denial between callbacks and independent traffic.
+3. Packaged renderer PTY attachment, denial, post-observation
+   zero frames, and fresh recovery without replay or renewed
+   authority of a retired attachment.
+4. Actual OD-1 pre-observation interval evidence without any
+   claimed synchronous cutoff or finite upper bound.
+
+Residual risk: packaged renderer integration can differ from
+deterministic source/component controls. The unexecuted lanes
+must be established on the actual release artifact before full
+Desktop release acceptance. No untested artifact is certified.
+
+The final dev artifact could launch and exercise managed service
+lanes, but renderer automation was blocked by the production
+debugging/fuse boundary and unavailable macOS AX/Automation
+permissions. No security setting was weakened.
+
+T094 is closed only within the amended development scope.
+T097 is independently accepted within that same scope.
+T108 activates maintenance while retaining the open release gate.
+
+Supplemental typecheck:e2e remains exit 2, 204 diagnostics in
+142 files; not a T0 gate. BL-05 remains outside authorized scope.
+
+No additional implementation, test rerun, artifact rebuild,
+Git integration action, or retrospective global Analyze PASS
+is claimed by this documentation closure.

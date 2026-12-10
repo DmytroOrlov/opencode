@@ -1,0 +1,1148 @@
+
+===== 89d58e32b38ca82170b69c50bf1fe6554f85ace3 =====
+spec-kit
+
+===== e3bf79ba280bf373980f271204eae8e1694dcfb0 =====
+feat(opencode): enforce verified TLS CA policy across V2 runtimes
+
+Port and harden the fork's verified TLS CA policy across the upstream
+V2 CLI, Server, Protocol, Client, App, TUI, and Desktop architecture.
+
+Security is a property of OpenCode, not of the operator's launch
+discipline. Every supported ordinary invocation without a TLS selector
+must establish verified bundled trust for its controlled protected work,
+including work delegated to a local managed server, or fail closed with
+a safe actionable error.
+
+No manual environment cleanup, trusted shell wrapper, explicit bundled
+selector, PID check, curl probe, badge inspection, or pre-stopped
+incumbent is a security prerequisite.
+
+The original V1 implementation cannot be transplanted mechanically.
+V2 has different executable entrypoints, separate CLI and Server
+packages, different build pipelines, a new ServerInfo contract,
+different service ownership, and different interactive connection,
+Desktop IPC, health, and titlebar architecture.
+
+Verified startup and effective trust
+
+- Default to bundled CA certificates. Support intentional
+  --tls-ca-mode=bundled|system selection.
+- Parse the selector before protected initialization. Reject unknown,
+  conflicting, incomplete, and legacy camelCase forms. Accept repeated
+  identical values and preserve arguments following the -- separator.
+- Separate minimal TLS bootstrap from the dynamically imported command
+  graph. Route source Bun, source Node, compiled Bun, and Node SEA
+  entrypoints through this boundary.
+- Use a shared @opencode/util verifier to inspect and normalize actual
+  bundled, system, extra, and effective default CA sets.
+- Require certificate verification, available runtime inspection,
+  nonempty bundled/default sets, and exact effective trust membership.
+  Bundled excludes ambient CA additions. System requires the verified
+  union of bundled, system, and permitted extra certificates.
+- Configure packaged Bun and Node SEA trust through the runtime TLS API
+  and verify the resulting effective default set.
+- Invalidate previous process-local attestation before every verification
+  attempt. Publish fresh evidence only after complete success.
+- Reject explicitly required extra CA input that the runtime discarded,
+  including missing, unreadable, and malformed-only files. Preserve
+  valid and partially valid extra CA input in system mode. Reject
+  SSL_CERT_FILE and SSL_CERT_DIR when their effective trust cannot be
+  reliably attested.
+- Recover supported dirty startup inputs through clean re-execution and
+  fresh verification, or reject before protected initialization.
+- Preserve application arguments, supported runtime flags, selector
+  provenance, and required Node FFI functionality.
+
+Managed listeners, children, and reporting
+
+- Require valid process-local evidence before managed listener admission.
+  Recheck effective trust without mutation immediately before binding,
+  including applicable fallback bind attempts.
+- Propagate the verified selection through normal managed and standalone
+  self-launches. Each child independently establishes its own evidence.
+  Persisted environment overlays cannot restore forbidden TLS inputs.
+- Publish current optional attestation through the existing authenticated
+  ServerInfo and /api/info owners. Missing or invalidated evidence is
+  omitted rather than represented as verified.
+- Preserve source and generated public contract agreement for the optional
+  tlsCaMode field.
+- Keep unattested embedded Promise and Effect SDK hosts operational under
+  their own trust authority without implicitly modifying host trust.
+
+Managed service acquisition
+
+- Apply the verified selected policy to every controlled local managed
+  work operation, including ordinary selector-free startup, discovery,
+  adoption, reuse, direct serve, pairing, and reconnect.
+- Implicit bundled and explicit bundled impose identical admission
+  requirements. Selector provenance does not authorize weaker reuse.
+- Desktop controlled local sidecar acquisition requires bundled.
+- Require usable authenticated ServerInfo evidence tied to the checked
+  registration, process identity, and version.
+- Reject opposite, missing, unsupported, unauthenticated, redirected,
+  malformed, truncated, legacy, and wrong-owner evidence.
+- Keep observed policy refusal distinct from genuine transport absence.
+  Refusal cannot authorize automatic replacement, stop, spawn, PTY
+  handoff, protected work, or standalone fallback.
+- Check policy compatibility before automatic lifecycle effects and bind
+  any subsequent replacement decision to the owner actually checked.
+- Preserve policy-neutral status, pure diagnostics, and deliberate stop.
+  Deliberate restart retains its administrative semantics and checks
+  the replacement under the selected policy.
+- Preserve independent remote attachment and existing authentication,
+  registration, pairing, process ownership, and standalone leases.
+
+Interactive admission and Desktop dispatch
+
+- Permanently retire previously accepted managed SDK generations after
+  observed policy refusal.
+- Reject new hydration, mutation, stream, queued, and direct requests
+  from retired generations while retaining existing lifecycle semantics
+  for already-dispatched requests. Established persistent PTY sockets
+  have the specific frame-dispatch boundary described below.
+- Install fresh authority only after matching acquisition. Recovery must
+  never reactivate a retired client or authorize its queued work.
+- Publish endpoint and admission state coherently and in order. Prevent
+  superseded asynchronous results, cached endpoints, and joining windows
+  from restoring denied authority.
+- Revoke managed credentials synchronously at the Desktop main-process
+  admission boundary. Propagate denial through the actual renderer
+  subscription and retire the main-process plugin SDK.
+- Qualify managed SDK, direct-media, and persistent PTY handshake requests
+  with their originating admission generation. Enforce generation
+  eligibility at both existing Electron request hooks for the supported
+  managed sidecar origins.
+- Preserve ordinary independent unmarked requests and their separate
+  credentials, CORS behavior, SSE reconnect, POST bodies, Range requests,
+  and ticket-authenticated WebSocket connections.
+
+Persistent PTY admission and established connections
+
+A persistent PTY attachment crosses several distinct dispatch boundaries:
+snapshot preparation, ticket acquisition, WebSocket construction and
+upgrade, and subsequent input/control frames.
+
+A guarded SDK ticket request alone does not protect the subsequent raw
+WebSocket handshake or frames sent through an established attachment.
+
+- Capture the SDK, endpoint, and corresponding PTY authority before the
+  first asynchronous attachment preparation step, including snapshot
+  retrieval and terminal-size synchronization.
+- Bind the shared PTY client to the exact originating managed SDK epoch.
+  Reuse existing admission state rather than creating a second source of
+  authority.
+- Preserve SDK identity through the App ServerSDK and GUI ServerRef
+  getters. The PTY authority association must refer to the actual SDK
+  object consumed by the terminal.
+- Check originating authority before requesting a ticket and again
+  after the awaited response, before constructing the WebSocket.
+- Carry the existing non-secret __opencode_sidecar_generation marker
+  into managed Desktop PTY handshake URLs.
+- Extend both existing Electron request hooks to the corresponding
+  WS/WSS handshake schemes. Compare WebSocket origins against their
+  HTTP(S) equivalents without weakening scheme, host, or port identity.
+- Keep handshake admission distinct from credential injection.
+  Ticket-authenticated WebSockets must not acquire additional Basic
+  authorization from the sidecar credential owner.
+- Route GUI and TUI terminal input and control frames through the shared
+  PTY send guard, retaining the authority captured by that attachment.
+- Block new frames after the socket-owning client observes policy
+  refusal. Surface the classified failure through the existing terminal
+  failure owner and do not replay rejected input after recovery.
+- Preserve output, already-dispatched work, attachment cleanup, path
+  prefixes, ticket semantics, cursors, attachment identifiers, takeover,
+  input protocol, binaryType, and independent PTY authentication.
+
+The Desktop main-process cutoff applies to new protected HTTP requests
+and WebSocket handshakes at the existing request-hook boundaries.
+
+Electron request hooks do not intercept subsequent frames on an
+already-established WebSocket. The established Desktop PTY frame guard
+therefore operates when the renderer receives and applies the denied
+admission publication.
+
+New input or control frames can still be dispatched through an existing
+socket between main-process refusal and renderer observation. No upper
+bound on this cross-process notification interval is established.
+
+Once the socket-owning renderer observes denial, the retired attachment
+must never regain frame-dispatch authority, including after recovery.
+
+This is a specific established-socket limitation, not permission to open
+new connections, request new tickets, reauthorize retired SDKs, or
+classify managed PTY traffic as independent.
+
+The implementation does not claim a synchronous main-process cutoff for
+established WebSocket frames. This remains a limitation relative to the
+original unrestricted FR-020 dispatch requirement. Accepting this
+narrower established-socket contract requires an explicit contract
+decision.
+
+Observational CA presentation
+
+- Bind accepted health observations to the exact server identity,
+  credentials, and health incarnation.
+- Resolve the existing bundled, system, and unknown badge from the
+  authoritative visible Home, Session, Draft, or Settings context.
+- Suppress obsolete observations and preserve eligible same-identity
+  refresh behavior.
+- Do not add a second health owner, endpoint, poller, or attestation
+  store. The badge represents evidence; it does not authorize work.
+
+Dangerous simplifications to avoid
+
+The additional bootstrap, verification, acquisition, and dispatch
+boundaries are intentional. Preserve their behavioral guarantees even
+when a later upstream architecture makes a different implementation
+preferable.
+
+- Do not replace effective CA-set verification with a check of
+  --tls-ca-mode, NODE_OPTIONS, NODE_USE_SYSTEM_CA, an environment marker,
+  a successful public HTTPS request, or a presumed runtime default.
+  Requested configuration is not evidence, and shared public roots do
+  not distinguish bundled from system or extra trust.
+
+- Do not move bootstrap below static command, plugin, or server imports.
+  JavaScript module evaluation precedes the importing module's
+  statements. Protected initialization could otherwise perform network
+  work before verification.
+
+- Do not restore --use-system-ca as an unconditional build default.
+  Baked runtime policy must not silently override bundled selection.
+
+- Do not merely delete hostile startup environment variables after the
+  runtime has already applied them. Earlier CA configuration or preload
+  effects may remain. Use supported clean recovery or fail closed.
+
+- Do not blindly replay BUN_OPTIONS or NODE_OPTIONS. Reconstruct approved
+  runtime arguments explicitly. Dropping Node FFI or required warning
+  settings can break native functionality even when TLS verification
+  succeeds.
+
+- Do not identify Node SEA solely through process.argv[1] and
+  process.execPath equality. Symlinked launches make that comparison
+  unreliable. Use the runtime's node:sea capability and account for
+  embedded runtime flags.
+
+- Do not let OPENCODE_TLS_CA_BOOTSTRAPPED bypass verification. It guards
+  the recovery lifecycle, not trust authority. A failed recovery must
+  reject rather than recurse indefinitely or continue unverified.
+
+- Do not disable certificate verification to accommodate private CAs
+  or make a failing test pass. NODE_TLS_REJECT_UNAUTHORIZED=0 is not
+  an acceptable fallback.
+
+- Do not preserve previous successful attestation when verification
+  fails. Failure before or after partial configuration must leave no
+  usable verified mode.
+
+- Do not remove the non-mutating pre-bind recheck merely because
+  bootstrap already verified the process. Demonstrated post-verification
+  trust changes would otherwise retain authority to bind.
+
+- Do not treat ServerOptions.tlsCaMode, an environment variable, or a
+  desired configuration as process-local attestation.
+
+- Do not capture verified mode permanently when constructing a reporting
+  layer. A later invalidation would leave stale evidence published as
+  current. Read optional evidence at response construction.
+
+- Do not require managed compatibility only for explicit selectors.
+  That would silently restore the default bundled client's ability to
+  delegate work to a system or unknown local server.
+
+- Do not treat the client's verified local mode, a matching port,
+  executable name, healthy process, or version alone as evidence of the
+  incumbent's trust policy.
+
+- Do not collapse policy refusal into absence or generic transient
+  connection failure. That would allow fallback, spawn, replacement,
+  or other acquisition effects on an incompatible incumbent.
+
+- Do not perform automatic version replacement before policy admission.
+  A TLS mismatch must not become authorization to stop or replace an
+  otherwise running server.
+
+- Do not re-read registration and stop whichever owner happens to be
+  current after checking a different owner. Re-observe changed
+  registration rather than applying an obsolete decision.
+
+- Do not broaden administrative or independent-remote exemptions into
+  ordinary local managed work. Preserve the existing operation-specific
+  trust boundaries.
+
+- Do not use one mutable accepted flag for all SDK lifetimes. Recovery
+  would restore dispatch authority to previously denied SDK instances
+  and retained PTY attachments.
+
+- Do not assign queued work or delayed PTY attachment preparation the
+  generation current at dispatch. Capture originating authority before
+  asynchronous work. Otherwise an old operation can inherit newly
+  recovered credentials after waiting for a queue grant, snapshot,
+  terminal size, or ticket response.
+
+- Do not assume that a successful guarded ticket request authorizes a
+  later WebSocket upgrade. A ticket issued before refusal can remain
+  valid at its original server after the client's authority is retired.
+  Recheck the captured epoch and enforce admission at actual handshake
+  dispatch.
+
+- Do not obtain a new ManagedClientAdmission epoch merely to check
+  retained PTY work. Epoch creation can establish fresh authority
+  following denial. Retained work must consult its original token.
+
+- Do not wrap, clone, or replace an SDK in the plugin-facing ServerRef
+  path without preserving its originating PTY authority association.
+  Losing object identity can silently make managed PTY work appear
+  independent and remove both the epoch guard and generation marker.
+
+- Do not bypass the shared PTY send guard by restoring direct
+  socket.send calls in terminal components. A socket admitted earlier
+  does not automatically authorize new input and control mutations
+  after its owner observes refusal.
+
+- Do not publish endpoint and admission independently or accept late
+  results without generation ownership. A stale endpoint, SDK, or
+  joining window could inherit authority from a newer connection.
+
+- Do not rely exclusively on renderer-side denial propagation for new
+  HTTP requests or WebSocket upgrades. Main-process refusal precedes
+  asynchronous IPC consumption, leaving a reachable dispatch interval.
+
+- Do not replace generation-qualified dispatch with endpoint URL
+  equality. An address may be reused by a replacement owner, and
+  independent clients may legitimately use that origin. Ordinary
+  accepted endpoint or credential replacement can also occur without
+  an intervening TLS refusal.
+
+- Do not remove either Electron request-hook check. The first rejects
+  already-denied work; the second closes the interval in which
+  admission changes after the first hook but before request headers
+  are sent. Recovered credentials must not authorize retired work.
+
+- Do not register a competing Electron request listener for PTY
+  handshakes. Electron listener replacement semantics can silently
+  remove the existing admission or credential boundary.
+
+- Do not assume HTTP URL filters also intercept WS/WSS handshakes.
+  Preserve actual runtime coverage of the supported managed origins.
+  Do not normalize origins so broadly that a different scheme, host,
+  or port becomes eligible.
+
+- Do not confuse WebSocket handshake admission with established frame
+  admission. Electron request-hook cancellation cannot prove a
+  synchronous cutoff of frames on an existing socket. Preserve the
+  local frame guard and document the cross-process limitation rather
+  than claiming unsupported enforcement.
+
+- Do not treat unmarked independent requests as managed solely because
+  they share a loopback origin. Preserve their separate authorization
+  semantics without lending revoked sidecar credentials.
+
+- Do not collapse absent or unsupported TLS metadata into bundled.
+  Unknown remains unknown. A healthy observation or green badge cannot
+  substitute for verified trust or managed admission.
+
+- Do not restore V1 /global/health routes, packages/opencode source,
+  removed entrypoints, titlebar components, or deleted SDK generator
+  output. Reuse the current upstream V2 owners and public contracts.
+
+- Do not remove decisive negative regression assertions to accommodate
+  an architectural simplification. Preserve actual request, handler,
+  upgrade, frame-send, listener, and lifecycle-effect checks rather than
+  replacing them with metadata or mock-state assertions.
+
+Regression and runtime evidence
+
+Validate strict parsing, effective trust equality, invalid direct
+inputs, attestation invalidation, fresh verification, pre-bind drift,
+hostile startup recovery/refusal, exact arguments, approved runtime
+flags, and verified child-process propagation.
+
+Exercise managed admission in both directions, matching and unknown
+owners, legacy and malformed reports, authentication failures,
+registration replacement races, refusal without lifecycle effects,
+cached-client retirement, and fresh recovery.
+
+Use controlled private-CA HTTPS, SSE, WSS, and npm registry peers to
+establish actual default trust behavior at the effective connector.
+Preserve successful system-mode controls and bundled rejection before
+application handling, including hostname and expiry rejection.
+
+Validate real provider inference, a representative compatible AI SDK,
+native WSS inference, Arborist installation, Pacote update checks,
+explicit extra CA handling, and applicable independent connector
+boundaries. Do not infer connector trust from the parent process alone.
+
+Build and smoke-test actual compiled Bun and Node SEA artifacts with
+the embedded Web UI. Exercise ordinary selector-free startup, dirty
+startup, managed and standalone ownership, actual private-CA HTTPS,
+native recovery, service lifecycle, and required Node FFI flags.
+
+Validate actual packaged Desktop startup and adoption, protected SDK
+POST dispatch, reconnect refusal, retained work rejection, new-window
+denial, fresh matching recovery, SSE replacement, ranged media,
+independent authenticated Chromium work, and cancellation at both
+Electron request-hook boundaries.
+
+Retain deterministic evidence for internal SDK/queue ownership and
+main-to-renderer publication interleavings. Do not misrepresent
+source-level assertions as directly observed packaged behavior.
+
+The original Feature 015 implementation completed all 29 tasks and
+independent final convergence with no actionable findings at that
+review boundary. The final review closed runtime-specific CA-control
+assertions, native owner-liveness and cleanup assertions, actual
+independent Chromium dispatch, and final source-check freshness.
+
+A subsequent independent architecture review identified a previously
+uncovered persistent PTY dispatch path. That finding does not invalidate
+the accepted startup, effective-trust, managed acquisition, native
+artifact, and other connector evidence, but the original convergence
+verdict alone is insufficient evidence for persistent PTY admission.
+
+The focused PTY correction reproduces and addresses delayed-ticket
+dispatch, retired authority reuse, missing handshake generation markers,
+and unguarded frame sends after local denial.
+
+Retain focused regressions for:
+
+- Deferred ticket completion after denial and after fresh recovery.
+- Deferred attachment preparation spanning snapshot retrieval,
+  terminal-size synchronization, denial, and recovery.
+- Zero new ticket requests and zero WebSocket upgrades from retired
+  attachment attempts.
+- Actual App sidecar publication and the originating SDK authority
+  consumed by the shared PTY client.
+- Accepted marked handshakes, main-before-renderer refusal, refusal
+  between Electron request callbacks, and same-address or moved-address
+  recovery without reauthorizing retired handshake generations.
+- Successful independent unmarked handshakes without borrowed Basic
+  credentials.
+- Actual frame-send counts before and after socket-owner denial,
+  including continued rejection after fresh recovery.
+
+The focused implementation reports passing affected Client, App, Desktop,
+GUI terminal, and TUI regression suites, package typechecks, changed-file
+formatting, and targeted lint.
+
+An actual Electron 44.9.1 probe using the production request-hook
+registration and sidecar credential implementation reports successful
+accepted and recovered WebSocket upgrades, rejection before renderer
+IPC and after retirement, successful independent upgrades, and absence
+of injected Basic authorization on the observed ticket-authenticated
+connections.
+
+Separate runtime observation establishes WS/WSS request-hook delivery.
+Deterministic hook tests cover the between-callback denial and
+same-address/moved-address retirement cases.
+
+Do not represent this focused Electron probe as a complete rebuilt
+packaged Desktop validation of the PTY correction, or as evidence of
+established-socket frame interception. Retain the primary probe and
+execution evidence for verification.
+
+Actual artifact validation of the original implementation covers
+macOS arm64, Bun 1.4.4, pinned Node SEA 26.4.0, and packaged Electron
+Desktop. Historical source Node 26.12.0 evidence remains distinct.
+This is not validation of untested platforms, signed release
+distribution, or notarization.
+
+Scope and future rebases
+
+This commit implements verified TLS policy, secure managed admission,
+the necessary lifecycle and dispatch guards, persistent PTY admission,
+and observational CA presentation. Preserve the independent contracts
+of attempt-scoped telemetry, composer controls, fallback recovery,
+SSE liveness, and crash-safe compaction.
+
+The enforcement perimeter covers supported OpenCode startup, controlled
+networking and process boundaries, managed bind/acquisition, observed
+reconnect refusal, new HTTP and WebSocket handshake dispatch, and
+established PTY frame dispatch at the socket owner's observation
+boundary.
+
+It is not continuous remote attestation, universal TLS interception,
+synchronous cross-process interception of established WebSocket frames,
+or protection against arbitrary code executing before bootstrap,
+compromised runtimes, or a compromised operating system.
+
+Electron/Chromium, independent remote servers, embedded hosts, external
+executables, and deliberately independent transports retain their own
+trust authority. Do not claim that the CLI CA set configures every
+connection made by the Desktop application.
+
+Preserve security invariants rather than historical implementation
+shapes or file paths. Prefer equivalent upstream lifecycle, cancellation,
+ownership, admission, transport, and health mechanisms to mechanically
+restoring the fork's old architecture.
+
+Keep the verified TLS core, managed admission and dispatch retirement,
+and observational CA presentation conceptually separate.
+
+The existing PTY correction extends the same SDK epoch and Desktop
+publication generation to the missing transport boundaries. Do not
+introduce another admission state machine, authority store, transport
+proxy, per-frame synchronous IPC protocol, or global WebSocket
+interceptor merely to reproduce the existing behavior.
+
+A stronger established-socket cutoff may be considered when an upstream
+lifecycle or transport primitive provides it without disproportionate
+integration cost. Do not claim that such a cutoff already exists.
+
+Future surface reduction should prioritize fewer modified and volatile
+upstream owners rather than small reductions in total line count.
+
+Presentation may be independently redesigned or reduced without
+weakening enforcement. Optional recovery convenience, internal selector
+provenance, early Desktop publication, and connection lifetime behavior
+may be reconsidered through explicit contract decisions and behavioral
+evidence.
+
+Do not assume that making TLS refusal terminal eliminates the need for
+generation ownership. Normal accepted endpoint replacement can still
+occur before refusal. A simpler process-lifetime or renderer-lifetime
+authority design must account for actual checked owner identity, retained
+SDKs, queued work, direct media, persistent PTY sockets, main-process
+plugins, joining windows, and credential injection before replacing
+the existing lifecycle guards.
+
+Keep stable behavioral validation contracts separate from
+architecture-specific regression tests. Retain accepted evidence for
+unaffected boundaries and revalidate changed integration seams rather
+than mechanically repeating an entire historical validation campaign.
+
+Future ports must retain the ordinary-launch guarantee without requiring
+the user to inspect a badge, run a probe, sanitize a shell, or remember
+a special command.
+
+===== f77f69205ac2945ec27a0be196137c2671ab2318 =====
+feat(session): make long-running agent turns resilient to failures
+
+Make model fallback, SSE liveness, generation admission, and compaction
+publication work as one recovery-safe lifecycle.
+
+A long agent turn may survive a provider outage, a silent stream, a
+fallback change during execution, or a crash between durable writes.
+Surviving is not enough: the result must still respect tool side effects,
+user cancellation, committed configuration, model-visible history, and
+explicit deletion.
+
+Several boundaries below look unnecessarily elaborate in isolation.
+They exist because simpler implementations were tried, reviewed, or
+reproduced as regressions.
+
+Preserve these invariants when refactoring.
+
+Recovery is not retry
+---------------------
+
+- Keep the recovery decision separate from retry scheduling.
+
+  Retry decides whether another primary attempt is permitted. Recovery
+  decides whether existing work can be replayed, continued, failed over,
+  or must terminate.
+
+  Moving fallback into the retry loop can repeat tools whose outcome
+  is unknown, discard settled tool results, or restart work after the
+  user has cancelled it.
+
+- Distinguish unstarted, executing, and settled tool calls.
+
+  Replay-safe work may restart on another model. Settled tool results
+  require continuation rather than execution again. An executing tool
+  with an unknown outcome must stop rather than guess.
+
+  This is an external-side-effect boundary, not merely an optimization
+  of assistant-message construction.
+
+- Re-resolve fallback after retry backoff, not just before it.
+
+  The user may select a new fallback while the failed primary is
+  sleeping. Moving the second recovery check before the delay, caching
+  fallback at processor creation, or merging both checks reintroduces
+  an unnecessary primary request after the user has already switched.
+
+  Once a provider attempt has been dispatched, however, subsequent
+  configuration edits must not retarget that in-flight attempt.
+
+- Preserve the distinction between absent and disabled fallback.
+
+  Undefined retains the configured legacy-default behavior; null
+  explicitly disables fallback. Same-model, already-used, unavailable
+  model, variant, and provider-resolution checks remain part of the
+  recovery decision.
+
+Transport liveness is not generation liveness
+---------------------------------------------
+
+- SSE deadlines belong to individual pending reads, not total elapsed
+  generation time.
+
+  A locally reasonable replacement with a request-wide watchdog kills
+  healthy long generations after the timeout even when data continues
+  arriving. Conversely, removing idle deadlines lets a genuinely
+  silent connection hang indefinitely.
+
+- Keep adaptive timing opt-in, loopback-scoped, and per response.
+
+  Calibration must not leak through cached SDK clients, retries,
+  fallback attempts, or post-compaction generations. Shared timing
+  history can make a new slow generation inherit an unjustifiably
+  short deadline.
+
+  Successful nonempty reads, the qualifying sample window, outlier
+  rejection, warmup, and deadline clamping define the policy. A
+  selected deadline must remain fixed for that particular read.
+
+  Explicit chunkTimeout values win; false disables the wrapper.
+  Do not turn adaptation on merely because an endpoint is local.
+
+- Preserve SDK cache identity and cancellation classification.
+
+  Adaptive options affect client identity before being stripped from
+  SDK factory options. Reversing that order silently shares the wrong
+  fetch wrapper between opted-in and opted-out configurations.
+
+  An idle timeout must remain a retryable transport failure. An
+  explicit user abort must remain cancellation, not another provider
+  failure. Conflating them either prevents failover or restarts work
+  the user intentionally stopped.
+
+  The SSE wrapper must not acquire its own retry policy.
+
+- Keep diagnostics observational.
+
+  Bounded terminal transport summaries must never block inference or
+  affect success. Record the calibration basis actually used when the
+  deadline was selected, not statistics recomputed after termination.
+
+  Timer tests must dispatch expired callbacks and restore global
+  instrumentation through Effect finalization. Merely advancing a
+  synthetic clock once gave misleading evidence that a timeout
+  implementation was correct.
+
+Admission ownership is not request lifetime
+-------------------------------------------
+
+- Keep one effective process-wide GenerationGate across Effect graphs.
+
+  A gate constructed independently for each AppRuntime or Server.listen
+  graph permits generation in one graph to overlap destructive global
+  configuration changes in another.
+
+  Share the admission service, not entire listener graphs and their
+  resources.
+
+- Preserve queued reservation, granted reservation, transferred lease,
+  and released lease as distinct states.
+
+  Before transfer, cancellation owns the reservation. After transfer,
+  the actual work owns the lease.
+
+  Collapsing these states can release protection while work is still
+  running, leak a lease, or starve an exclusive configuration writer.
+
+  Writer fairness is necessary: later generations must not endlessly
+  overtake a waiting config update.
+
+- Keep waits interruptible without making protected work disposable.
+
+  This was a confirmed regression, not a theoretical concern.
+
+  An admitted runner entered ensureRunningReserved inside an outer
+  uninterruptible mask. Its nested restore could not restore
+  interruptibility, so cancellation during subagent execution hung,
+  instance disposal stalled, and generation leases remained held.
+
+  The outer restore around ensureRunningReserved is essential.
+  Removing it as a seemingly redundant mask simplification restores
+  the four previously reproduced prompt-test hangs.
+
+  Conversely, interrupting a granted config mutation after lease
+  transfer risks abandoning partially applied protected work.
+
+- An accepted asynchronous prompt must outlive its HTTP request scope.
+
+  forkIn(longLivedScope) changes supervision, not the ambient Effect
+  Scope service. Dropping the operation-local scoped boundary can
+  acknowledge an async prompt, persist its user message, then cancel
+  generation admission when the HTTP request closes.
+
+Live intent is not committed configuration
+------------------------------------------
+
+- Stage fallback runtime intent before exclusive config admission.
+
+  Persisting a fallback change can wait behind the very generation
+  that needs that change to recover.
+
+  Moving runtime staging behind the gate creates a circular wait:
+  failed primary -> waiting generation -> queued config writer ->
+  recovery still sees the old fallback.
+
+- Keep runtime intent revisioned and deliberately non-durable.
+
+  Accepted live intent and successfully committed config are separate
+  truths. A newer C must survive cleanup of an older B even when B
+  commits first; a process restart must instead trust the last
+  persisted value.
+
+  Removing clearIfCurrent(revision), sharing no intent across separate
+  Effect graphs, or persisting uncommitted intent breaks one of those
+  guarantees.
+
+- Do not mistake client supersession for server cancellation.
+
+  Aborting an older fallback fetch releases the client's serializer;
+  it does not reliably cancel an already accepted server-side writer.
+
+  B and C may both commit in order. A client-side simplification that
+  assumes otherwise can apply stale rollback over newer optimistic
+  selection or lose the user's latest fallback intent.
+
+  Supersession belongs to direct fallback actions, including those
+  routed through pair selection; it must not accidentally swallow
+  ordinary primary-model operations.
+
+- Keep the global-config commit boundary atomic.
+
+  Construct, validate, write a unique temporary file, preserve mode
+  where applicable, rename, then invalidate the cache.
+
+  The rename is the commit point. Direct target writes or early cache
+  invalidation expose partial configuration.
+
+  Post-commit disposal is forward-only cleanup, not an opportunity
+  to roll back committed config. Eviction must remain identity-checked
+  so cleanup of an old instance cannot delete its replacement.
+
+A completed summary is not a published compaction
+--------------------------------------------------
+
+- Publication is a durable decision made by the final PartUpdated(P).
+
+  U, P, summary S, and S content are persisted separately. S may
+  already be successful and readable while P is only preparing.
+
+  Deriving publication from S.finish, summary text, or tail_start_id
+  makes crash-incomplete work authoritative without the final
+  publication event.
+
+  An incomplete operation must not publish later merely because
+  another ordinary update supplies missing evidence.
+
+- Model history, pending work, and current response are different
+  projections with different responsibilities.
+
+  A queued synthetic compaction must stay out of model input while
+  remaining runnable. An invalid or incomplete published pair must
+  not advance a cutoff that hides earlier genuine tasks.
+
+  Reusing compacted model history for pending-work discovery already
+  produced lost-work regressions. Shared storage does not imply a
+  shared visibility or scheduling predicate.
+
+- Preserve strict legacy identification.
+
+  Legacy requires both the synthetic origin and publication metadata
+  to be absent. A malformed new-format operation must never become
+  legacy merely because some new metadata is missing.
+
+  A truthy finish is not necessarily success: finish:"error" may
+  have no separate error object. Simplifying that predicate made a
+  failed legacy summary authoritative over an earlier valid one.
+
+  Preserve historical full, tailed, unfinished, and terminal-error
+  semantics without weakening new-format publication.
+
+- Projector validation is part of the publication transaction.
+
+  Correct writer ordering alone cannot defend persisted state against
+  stale producers, fresh-sequence updates, or replay.
+
+  A rejected publication mutation must roll back projection, event
+  insertion, and aggregate sequence together. Validation cannot be
+  deferred to readers or moved solely into SessionCompaction.process.
+
+- Deletion is an operation-level decision, not merely row removal.
+
+  We reproduced publication resurrection through:
+    * recreating deleted S under ordinary assistant state;
+    * recreating U after cascade deletion of its P;
+    * reinserting deleted P under the same ID;
+    * creating a different P under the same owner;
+    * retyping existing ordinary parts into compaction parts;
+    * keeping a second compaction part runnable after deleting P1.
+
+  Current-row existence and part-ID checks alone do not close these
+  paths. Durable removal evidence, owner-level checks, type-transition
+  guards, and one compaction operation per synthetic U are required.
+
+  Removing any of these as defensive-looking duplication can reverse
+  an authorized deletion and expose the old summary to the model
+  without a new legitimate publication.
+
+- Session.fork cannot use a naive chronological clone.
+
+  Published P can refer forward to S. Allocate destination IDs first,
+  remap references, persist S and its content, then publish P.
+
+  Partial or unmappable pairs must not be upgraded into authoritative
+  summaries. A one-pass clone can retain foreign IDs, fail projector
+  validation, or turn incomplete work into runnable legacy work.
+
+- Reader and projector must agree on readable content.
+
+  SQLite trim and JavaScript String.trim do not recognize the same
+  Unicode whitespace. We reproduced summaries that the projector
+  published but the reader correctly considered empty.
+
+  Replacing reader-equivalent validation with a convenient SQL
+  approximation recreates that inconsistency.
+
+Cost and validation boundaries
+------------------------------
+
+Do not make rare publication/removal consistency checks part of every
+streaming token update. A simpler-looking common guard can impose a
+permanent throughput penalty on the long local generations that this
+feature is intended to protect.
+
+Keep regression tests at the boundary where mistakes actually occur:
+
+- A fallback selected during backoff prevents primary attempt #2.
+- Separate runtime/listener graphs contend on the same gate.
+- Older config cleanup cannot erase newer staged runtime intent.
+- Parked admitted callers remain interruptible and release leases.
+- Healthy SSE streams may exceed the nominal total timeout.
+- Timeout tests actually execute their synthetic deadlines.
+- Live/replayed rejected events leave data, log, and sequence intact.
+- Deletion cannot resurrect publication or fabricate pending work.
+- Forked publication uses destination identities and complete evidence.
+- Fallback status retains localization parity across supported locales.
+
+These are not assertions that every possible crash has been proven
+safe. They pin failures already encountered and the boundaries most
+likely to be broken by an otherwise reasonable local cleanup.
+
+A shortening refactor that collapses these boundaries pays twice:
+first for the apparent simplification, then for diagnosing and
+rebuilding the lost cross-component contract and its regression tests.
+
+The worst cases cost more than a second patch: repeated external tool
+effects, a cancelled agent that keeps running, a stuck configuration
+writer, lost pending work, or corrupted durable model history may
+survive the source-code rollback.
+
+Deliberate limits
+-----------------
+
+Adaptive Splash deadlines remain opt-in until near-context-ceiling and
+post-compaction behavior has been validated. A successful local stream
+is not sufficient evidence to change the default.
+
+Live fallback intent is process-local, not a durable substitute for
+config commit. Preparing or abandoned compactions are not automatically
+regenerated on restart. Unknown context capacity is not numeric zero.
+
+Preserve these limitations unless a separate change explicitly extends
+their contracts and supplies appropriate validation.
+
+Prefer explicit ownership and publication boundaries over locally
+shorter code that silently changes recovery semantics.
+
+Complete the recovery-safe generation dispatch boundary.
+
+Revalidate accepted fallback intent through preparation and
+physical dispatch. Distinguish preparation failure snapshots
+from dispatched model identities.
+
+Retain cancellation, durable tool settlement, transport
+liveness, compaction publication and attempt ownership.
+
+Coordinate embedded Config resources across hosts using their
+verified filesystem namespace and canonical directory identity.
+Preserve the existing TLS metadata and transport integrations.
+Generation telemetry is integrated by the following feature commit,
+using the physical dispatch and settlement boundaries established here.
+
+===== 75eac78b27f20096e95b832034208aab0882693f =====
+feat(opencode): add attempt-scoped generation telemetry
+
+Add one normalized generation-telemetry lifecycle per AssistantMessage attempt,
+combining provider-native measurements with a generic OpenCode-observed fallback.
+
+MLX and opt-in Splash are provider sources behind that same lifecycle rather than
+separate telemetry features. The important contract is not which backend
+produced a metric, but whether the measurement belongs to the current attempt,
+what interval it actually measures, and whether it is authoritative enough to
+replace an approximation.
+
+Attempt ownership
+-----------------
+
+Telemetry belongs to a concrete generation attempt, not merely to a session or
+AssistantMessage ID.
+
+A retry may reuse the same AssistantMessage, so every attempt must explicitly
+register, reset stale terminal state, finalize or discard, and reject late work
+from an attempt that has already failed, aborted, or been superseded.
+
+Do not replace this with message-scoped mutable state whose lifetime spans
+retries. That can make an earlier failed attempt publish successful-looking
+terminal telemetry into a later retry.
+
+Provider telemetry and generic fallback share this attempt owner. Do not create
+provider-specific stores, event types, retry lifecycles, or UI paths.
+
+Correct attribution is more important than showing a metric
+------------------------------------------------------------
+
+Never present process-wide, batch-wide, scheduler-wide, or otherwise aggregate
+measurements as telemetry for one generation unless request ownership can
+actually be proven.
+
+This particularly matters under concurrent generation. A plausible number from
+the correct backend is still wrong if it cannot be attributed to the current
+request.
+
+Unavailable telemetry also must not be represented as zero. Missing,
+unattributable, malformed, non-finite, or semantically incompatible measurements
+mean "no authoritative value", not `0 tok/s`.
+
+Provider-native exact measurements take precedence over OpenCode estimates only
+for the semantic quantity they actually measure. Similar units are not enough to
+make two measurements interchangeable.
+
+Source arbitration
+------------------
+
+Each attempt has one provider telemetry authority plus the generic fallback.
+
+A provider source suppresses fallback decode throughput only after a usable,
+authoritative decode rate for that attempt has actually been accepted.
+
+Prefill progress is not decode-rate authority. A provider may supply excellent
+prompt progress while generic fallback throughput remains the only valid decode
+measurement.
+
+Likewise, phase changes, partial metadata, zero rates, malformed values, or
+provider activity without an accepted decode rate must not disable fallback.
+
+Provider acceptance is recorded synchronously before asynchronous publication is
+queued. The fallback consults the same state when it publishes. Do not reduce
+this to "last event wins": publication crosses an asynchronous bridge, so event
+scheduling order is not source authority.
+
+When both MLX and Splash controls are present, MLX intentionally owns provider
+telemetry for that attempt. Do not attach both and let independent callbacks race
+to become authoritative.
+
+Generic fallback semantics
+--------------------------
+
+Generic throughput is deliberately a decode estimate, not request wall-clock
+throughput.
+
+Its denominator covers active model decode intervals rather than TTFT/prefill,
+tool execution, permission waits, retry delay, or other time when the model is
+not producing assistant output.
+
+Do not simplify the estimate to:
+
+    generated tokens / total request elapsed time
+
+That produces increasingly misleading rates for tool-heavy, multi-step, retried,
+or long-prefill generations.
+
+Fallback remains approximate and visibly distinct from provider-native exact
+telemetry. It exists for providers without usable native measurements and for
+attempts where native telemetry is unavailable or cannot be trusted.
+
+Telemetry must remain observational
+-----------------------------------
+
+Generation must not depend on telemetry.
+
+A telemetry connection failure, unsupported backend version, malformed stream
+metadata, parser exception, missing provider data, publication failure, or
+cleanup failure must degrade to another valid telemetry source or no telemetry;
+it must not fail or materially delay inference.
+
+Do not add extra inference requests, retry inference merely to obtain telemetry,
+or make model dispatch conditional on telemetry availability.
+
+Provider endpoints and authentication used by telemetry must come from the same
+effective configuration used for model dispatch. Do not independently reconstruct
+provider precedence, guess localhost ports, or maintain a second endpoint
+resolution path.
+
+MLX
+---
+
+MLX provider telemetry observes its dedicated `/events` source only when
+explicitly enabled.
+
+Its endpoint must remain derived from the effective dispatch endpoint rather
+than from a separately reconstructed provider URL. This matters for custom
+providers, API/model overrides, environment substitution, and authentication.
+
+The MLX control is OpenCode-local configuration. It must be removed before
+provider SDK construction and before inference options reach the runtime.
+
+Do not rewrite the proven MLX adapter merely because another provider now uses
+the shared attempt owner. Shared abstractions should contain only genuinely
+provider-neutral ownership and arbitration semantics.
+
+Splash
+------
+
+Splash telemetry is also an explicit capability opt-in, not something inferred
+from the provider ID. Custom OpenAI-compatible provider IDs are valid, so provider
+naming is not a reliable capability check.
+
+`splashTelemetry` is an observer switch. It must not change the inference request.
+
+In particular, it must not implicitly add `return_progress`. That is a real
+Splash request option with its own protocol semantics. If an ordinary request
+already enables progress, telemetry may observe the resulting `prompt_progress`;
+telemetry configuration itself must not request it.
+
+Keep `splashTelemetry` stripped at both configuration/SDK construction and
+per-request preparation boundaries. These protect different escape paths for an
+OpenCode-only control.
+
+Splash observation reuses raw chunks from the already-selected AI SDK stream.
+Do not add another HTTP request, a polling transport, or a Splash-specific event
+pipeline.
+
+Also do not force a request from the native runtime onto the AI SDK path merely
+because Splash telemetry was enabled. Runtime selection remains an inference
+decision. If the selected path does not expose Splash raw chunks, native Splash
+telemetry is simply unavailable for that attempt.
+
+For the supported Splash protocol, `prompt_progress` is request-local prefill
+information. It is not evidence of live decode throughput and does not suppress
+the generic decode fallback.
+
+Final `timings.predicted_per_second` is accepted as native decode throughput only
+when it is finite and strictly positive.
+
+Zero, missing, malformed, negative, or non-finite values leave fallback eligible.
+
+Terminal timing is provisional until the entire generation stream completes
+successfully. Do not publish a terminal provider rate merely because its chunk
+has arrived: the stream may still fail or be aborted afterwards.
+
+More than one recognized terminal timing in one attempt intentionally makes the
+native terminal result ambiguous, including sequences such as:
+
+    invalid -> valid
+    0 -> 1500
+    valid -> valid
+
+Do not turn these into last-value-wins, averaging, or an inferred aggregate.
+Count timing observations before rate validation and fail closed when the
+single-terminal invariant is violated.
+
+If future multi-step Splash generation needs an aggregate rate, its numerator,
+measurement interval, and ownership need an explicit design. Do not manufacture
+one from similarly named timing or usage fields.
+
+Lifecycle and cleanup
+---------------------
+
+Successful completion finalizes provider and fallback telemetry under the same
+attempt owner.
+
+Provider setup failure, stream failure, interruption, and abort discard the
+attempt instead.
+
+A retry starts fresh even when it reuses the same AssistantMessage.
+
+Late provider callbacks and fallback work from a discarded attempt must remain
+unable to publish into its replacement.
+
+Telemetry resources must remain bounded: provider watchers, abort handlers,
+pending attempt state, fallback sampling state, and stale-attempt bookkeeping
+must be cleaned up with the generation lifecycle.
+
+Do not "simplify" these boundaries away
+---------------------------------------
+
+Several changes can make the code shorter while silently corrupting telemetry:
+
+- storing telemetry only by AssistantMessage and ignoring attempt ownership;
+- allowing whichever provider/fallback event arrives last to win;
+- disabling fallback as soon as any provider progress appears;
+- treating unavailable native rates as zero;
+- attributing aggregate backend metrics to an individual request;
+- deriving telemetry endpoints separately from provider dispatch;
+- letting OpenCode telemetry flags leak into SDK or inference options;
+- identifying provider capabilities by provider ID;
+- making `splashTelemetry` imply `return_progress`;
+- switching runtime/transport in order to obtain telemetry;
+- publishing terminal provider timing before successful stream completion;
+- accepting the last of multiple terminal Splash timings;
+- giving MLX and Splash simultaneous provider authority;
+- creating provider-specific event/store/UI lifecycles;
+- replacing active-decode fallback timing with whole-request elapsed time.
+
+These are correctness boundaries, not incidental complexity.
+
+New providers should normally integrate as another source behind the existing
+attempt owner and normalized `session.telemetry` path. Generalize shared code only
+when more than one real provider needs the same semantics; provider-specific
+protocol behavior should remain in the provider adapter.
+
+The intended failure mode of telemetry is absence or an approximate fallback,
+never incorrect attribution and never a failed generation.
+
+Route MLX event feeds through the configured RequestExecutor.
+
+Preserve executor-wide, scoped and prepared-request HTTP hooks,
+injected transports, redirect rejection and streamed cancellation.
+Reuse feeds only across identical transport and credential
+identities. Preserve existing RequestInit options while disabling
+Bun's request timeout.
+
+Retain provider attribution and watcher lifecycle semantics.
+Test each transport identity independently, actual stream
+cancellation, credential rotation and rejected redirects.
+
+Generation lifecycle and presentation
+-------------------------------------
+
+Build on the generation admission and recovery boundaries established by
+the session resilience commit. Allocate telemetry identity only after a
+physical dispatch is accepted, and distinguish generation stream end
+from successful attempt settlement.
+
+Extend the existing ephemeral telemetry snapshot with an optional,
+monotonic generationState. Keep older payloads decodable. Do not infer
+physical generation lifecycle from projected message timestamps.
+
+Own normalized telemetry at the session model boundary so timeline
+switching and remounting do not interrupt active composer telemetry.
+Reset attribution on session identity changes and connection epochs.
+Reject stale attempts and obsolete subscription callbacks.
+
+Display available request-local prefill progress and decode throughput
+in one compact composer slot, independently of Working visibility.
+Keep existing model controls reachable and remove the slot without
+reserved layout space when generation ends.
+
+Remove the permanent transcript generation-rate row. Show only the
+represented successful request's retained final decode measurement in
+existing desktop response metadata, preserving approximation markers,
+whole-turn duration, Copy, and existing touch behavior.
+
+Never substitute turn-level throughput or borrow an unrelated attempt's
+measurement. When attribution or telemetry is unavailable, omit speed.
+Retain telemetry only in browser memory.
+
+Include compact composer selector styling and deterministic lifecycle,
+ownership, formatting, layout, and attribution regression coverage for
+both timeline implementations.
