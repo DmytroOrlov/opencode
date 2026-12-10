@@ -1,0 +1,215 @@
+{
+  "head": "33681ab40c65a3d62a33ad35f25e6a5f0fff772c",
+  "branch": "dev-v2.4.2",
+  "tracked_clean": true,
+  "scope": "Astra migration-friendly proposals 1\u20134; committed evidence only",
+  "optional_absent": [
+    "AGENTS.md",
+    "packages/AGENTS.md",
+    "packages/core/src/AGENTS.md",
+    "packages/core/src/config/AGENTS.md",
+    "packages/core/src/session/AGENTS.md",
+    "packages/core/src/session/runner/AGENTS.md",
+    "packages/core/test/AGENTS.md",
+    "packages/core/test/config/AGENTS.md",
+    "specs/016-upstream-contract-preservation/audit/minimum-surface-followup-2026-12-01.md"
+  ],
+  "files": {
+    "package.json": {
+      "bytes": 7452,
+      "sha256": "09880e45fe1afebeaaf4e6a73d871eb4dfd0108408bd8842979ec35dbdd38d5a"
+    },
+    "packages/ai/AGENTS.md": {
+      "bytes": 2601,
+      "sha256": "dc8b729151f0455723a4cbbd60fb0a7e463c93d9fa5925098e98cd81355853bb"
+    },
+    "packages/ai/src/route/client.ts": {
+      "bytes": 30196,
+      "sha256": "9af17079dff87940ccfcb57f09d591013b4f81e9708a6b45c2484aadf0a48d0e"
+    },
+    "packages/ai/src/route/executor.ts": {
+      "bytes": 27985,
+      "sha256": "cb3fe853dbb32b4874b3daa0c19dc92d5d9408108656b812e950c38749a5de36"
+    },
+    "packages/ai/src/route/generation.ts": {
+      "bytes": 1287,
+      "sha256": "dbf256c406958d5738becc51e48ad361cd7a3664b68f1a8f2d93334ab6611966"
+    },
+    "packages/ai/src/route/index.ts": {
+      "bytes": 1523,
+      "sha256": "9101e0e7e6e7fe631f5451d49f1957e12e71f0afbd486015d3aa77593302cffe"
+    },
+    "packages/ai/src/route/transport/http.ts": {
+      "bytes": 6837,
+      "sha256": "caf29c5c3ac07b00b6ea1de190ec4893d3edfae3aba60aa5dc637cf9e670a290"
+    },
+    "packages/ai/src/route/transport/index.ts": {
+      "bytes": 2229,
+      "sha256": "508df73d422e6d435db87a87db3940db722fdcd262a55704c65362d1f7a8a5b3"
+    },
+    "packages/ai/src/route/transport/websocket-channel.ts": {
+      "bytes": 2086,
+      "sha256": "25d9b3cdf9a9937fec5625284635487ea7aa5391e405a04490bf257ce84c941d"
+    },
+    "packages/client/package.json": {
+      "bytes": 1774,
+      "sha256": "5876f8f2ec9cb129c827eb2b297daa0f9758ef0370b41bda3a32cf886f57c909"
+    },
+    "packages/client/src/effect/api/api.ts": {
+      "bytes": 149283,
+      "sha256": "b80e2055393a783cb42e293037794e9b8dcb6dadd1c81aaa3c1c06a9a22d6fd5"
+    },
+    "packages/client/src/effect/generated/client.ts": {
+      "bytes": 94094,
+      "sha256": "b829abfea51dcf72a551c2bf05db345f162af1e8f4544ee9728d546d2649b676"
+    },
+    "packages/client/src/effect/service.ts": {
+      "bytes": 18243,
+      "sha256": "a25b65d96a0210e437ba1495cbd357aafe7a82d57c959fe0390eae50d76690e0"
+    },
+    "packages/client/src/promise/generated/client.ts": {
+      "bytes": 119248,
+      "sha256": "e94b48e87edd834b6c4804ef3d7d16aa0208bbe744f84ea92810dcacd53e3db5"
+    },
+    "packages/client/src/promise/generated/types.ts": {
+      "bytes": 170572,
+      "sha256": "73496390d2c3ffe89abfc71942c6d68b5e96daea5fd325b7fb2e9b409c22664c"
+    },
+    "packages/client/src/promise/service.ts": {
+      "bytes": 10820,
+      "sha256": "75a0dda8985c1f39990a39b245159003c540ebae1a3ff6cbbb9be53606d8f7e9"
+    },
+    "packages/client/src/pty-handoff.ts": {
+      "bytes": 5346,
+      "sha256": "997e1edc4286c5f9837f8cf9111851d0b6f883f65c4190cfc6c2c6c540c8d542"
+    },
+    "packages/client/src/service-probe.ts": {
+      "bytes": 7912,
+      "sha256": "4ce8d5764d7da9ff6e7fc31b7ec5ba1884cdc5f33e1088d3ac536dd67b54c67a"
+    },
+    "packages/client/test/fixture/service-policy.ts": {
+      "bytes": 8707,
+      "sha256": "8866fad3fbdbbf60b2a4c02f6e8919842685f87b87ba4ae9865100b35c7daad3"
+    },
+    "packages/client/test/service-decision.test.ts": {
+      "bytes": 4482,
+      "sha256": "8e9c2dbf5fb5f4aaa5f00e169525f5e3c4b3dacc93aa69856c12f4c2bf6e5934"
+    },
+    "packages/client/test/service-fallback.test.ts": {
+      "bytes": 970,
+      "sha256": "53761832db08fedeb55c2bb4688f10222977cd44cf2cb69ef28e0021e6b173c8"
+    },
+    "packages/client/test/service-reconnect.test.ts": {
+      "bytes": 21772,
+      "sha256": "8eb66206b2e5e93ecd9d5adcc9f8cf19a676d80f7f8ff73dbec0cc66e7bc7ed4"
+    },
+    "packages/core/AGENTS.md": {
+      "bytes": 1222,
+      "sha256": "e337368b3ffeabe85e5b90be23f208a7ac40606d3061216cddd08ee7186db33c"
+    },
+    "packages/core/package.json": {
+      "bytes": 5971,
+      "sha256": "3f2eda765fd1d034f8e546ca5daa0bc067b50e6014e1b7c0e6d20206b7f4f182"
+    },
+    "packages/core/src/aisdk.ts": {
+      "bytes": 41652,
+      "sha256": "10e6032ce048994b3ce5cd5ccd20abeaf9e46a06238da90ba8cfa8561fa44b29"
+    },
+    "packages/core/src/config.ts": {
+      "bytes": 50462,
+      "sha256": "7c65f4c7f0b1b51454f2cb9c7833117f29a2cd231906efe49e7bf5bb870f960d"
+    },
+    "packages/core/src/config/fallback-runtime-intent.ts": {
+      "bytes": 7503,
+      "sha256": "ce314925b5c28561c443954605463e6ddf2a26ab50aabadd9737e105f7e9d585"
+    },
+    "packages/core/src/config/fallback.ts": {
+      "bytes": 1527,
+      "sha256": "3124bf053bdd9575ed1baa55e39400d7ac6e922bd5d43cf4c949dcae6a23599d"
+    },
+    "packages/core/src/session/runner/llm.ts": {
+      "bytes": 41283,
+      "sha256": "de78dea6a1b34b1f25599291ae35ff9fdc41fd6f250a188e2fafb51d042b23f8"
+    },
+    "packages/core/src/session/runner/publish-llm-event.ts": {
+      "bytes": 31555,
+      "sha256": "9740af3128725e63433b9922c0eee8f7e6babf7c7dd6a42f54dfac2240d70404"
+    },
+    "packages/core/src/session/runner/step.ts": {
+      "bytes": 38492,
+      "sha256": "70c8372d78d35906cd4b754003458d48303dcb2e474c8b22fa0a195658dd2332"
+    },
+    "packages/core/src/session/runner/telemetry.ts": {
+      "bytes": 4320,
+      "sha256": "e8c6d064e254a278317c282e2a93cd50ee84363180531d6aeccf7d827017ca73"
+    },
+    "packages/core/test/config/fallback-runtime-intent.test.ts": {
+      "bytes": 11420,
+      "sha256": "46fa5b3df6a180ba7bb25b9b69dd7c29ce7558b6f536018ddcf9f78e6b0c5581"
+    },
+    "packages/core/test/session-handoff-real.test.ts": {
+      "bytes": 13084,
+      "sha256": "641b6fc7015cce18a2b7f5bb59d517cf9704428c8ad690791544e69fdd3143ad"
+    },
+    "packages/core/test/session-runner-tool-events.test.ts": {
+      "bytes": 27204,
+      "sha256": "bcadb690678ec11a23572314d407ab958069a1897d4baf43f4ea08d5af5867ab"
+    },
+    "packages/core/test/session-runner.test.ts": {
+      "bytes": 314416,
+      "sha256": "a2688d4f7ddbdc938d65f3605620130b3e45ccb8ed1d1b9aa95dfae1cb6a1782"
+    },
+    "packages/core/test/session-step.test.ts": {
+      "bytes": 22875,
+      "sha256": "a5c480b49cdfe8a1eab5b64a455f0895188acad7d5afea75a6f0a5892adf805f"
+    },
+    "packages/core/test/session-telemetry.test.ts": {
+      "bytes": 6844,
+      "sha256": "3a3ba199e5e7e432df4c5d45a724906c928b851d4935d7d04fabe1e3f1df138a"
+    },
+    "packages/sdk/package.json": {
+      "bytes": 1361,
+      "sha256": "dd8f7e39b83533f2767447c7508c592136b12a19ae41c50b3b0ac3963121f0c4"
+    },
+    "packages/sdk/test/embedded.test.ts": {
+      "bytes": 130467,
+      "sha256": "7731dd1539e590a81abbb21d205b74489476b0e81e3aa148dc14e0bca69e4662"
+    },
+    "specs/016-upstream-contract-preservation/audit/original-commit-messages.txt": {
+      "bytes": 53611,
+      "sha256": "2b463fc01892d8118f05f5430de9adc3ed30f14bd3c22e6a1025e43e3529f9e8"
+    },
+    "specs/016-upstream-contract-preservation/audit/reviews/minimum-surface-followup-2026-12-01.md": {
+      "bytes": 45408,
+      "sha256": "3cbc01809d1051d9a32a1763eeda42fc138ec082c953e70158b63c0985fe8b95"
+    },
+    "specs/016-upstream-contract-preservation/audit/s2-execution.md": {
+      "bytes": 27716,
+      "sha256": "a462a5c4ce92670f8eb9ec90a7c6efc5030cc6a203842c75a5d154728d6b5766"
+    },
+    "specs/016-upstream-contract-preservation/audit/s3-execution.md": {
+      "bytes": 6525,
+      "sha256": "8bd3addc14ae0fa3411079434755f3316556282be47a28cea12eb9a0b58ccda9"
+    },
+    "specs/016-upstream-contract-preservation/audit/s5-execution.md": {
+      "bytes": 11996,
+      "sha256": "689b0ce462b95c478098f5824e1868d426b5a2a56e58be6ec01f73fcb288d4bc"
+    },
+    "specs/016-upstream-contract-preservation/contracts/assertion-preservation.json": {
+      "bytes": 148370,
+      "sha256": "e16a3acbfe181b4f2020e209d9661ebf14110e4f0fd5cf3c981215aacf0e22db"
+    },
+    "specs/016-upstream-contract-preservation/maintenance/fork-contract.md": {
+      "bytes": 19357,
+      "sha256": "de815e730b094030deb1564e9580ada1aad7a1a5be1faa9a0f9ad1172245d74e"
+    },
+    "specs/016-upstream-contract-preservation/maintenance/fork-keepers.md": {
+      "bytes": 26504,
+      "sha256": "d4096f1cee1c2cfb02ca0bd9131c1db29b2e809b8409c5f21aa1e315997a3542"
+    },
+    "specs/016-upstream-contract-preservation/maintenance/fork-seams.md": {
+      "bytes": 16459,
+      "sha256": "f7d4da7ae2cc673981f7bf86840acab8d26b1547b3edbe93eae77ac4e76e9ea7"
+    }
+  }
+}
