@@ -39,6 +39,8 @@
   <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
+**Maintaining this fork?** Start with the [fork contract](docs/fork/contract.md) for TLS CA policy, Web requirements and native Desktop scope.
+
 [![OpenCode Terminal UI](services/site/public/v1/docs/assets/lander/screenshot.png)](https://opencode.ai)
 
 ---
