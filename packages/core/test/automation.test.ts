@@ -47,6 +47,7 @@ import { Document, Info } from "@opencode/schema/config"
 import { testEffect } from "./lib/effect"
 import { imagePassthrough } from "./lib/image"
 import { registerToolPlugin } from "./lib/tool"
+import { advance } from "./lib/clock"
 
 const enabledDirectory = "/enabled"
 const disabledDirectory = "/disabled"
@@ -1210,7 +1211,9 @@ describe("Automation", () => {
       yield* TestClock.adjust("9 seconds")
       expect(yield* pendingIDs).toEqual([])
       yield* TestClock.adjust("1 second")
-      yield* Effect.yieldNow
+      // The loop reaches the prompt through several fiber hops after its wait fires; the wake is pushed only
+      // after the inbox row is admitted, so it is the boundary this assertion needs.
+      yield* advance(() => wakes.length > 0)
       expect(yield* pendingIDs).toEqual([messageID(automation, 1)])
       yield* Fiber.interrupt(fiber)
     }),
@@ -1344,9 +1347,20 @@ describe("Automation", () => {
         .run()
         .pipe(Effect.orDie)
 
-      // Bounded MAX_SLEEP (30s) wakes the idle loop, claims leadership, and runs the row.
+      // Bounded MAX_SLEEP (30s) wakes the idle loop, claims leadership, and runs the row. The run settles the
+      // row only after admitting its prompt, several hops after the wait fires, so poll the row itself through
+      // the clock instead of counting yields.
       yield* TestClock.adjust("30 seconds")
-      yield* Effect.repeat(Effect.yieldNow, { times: 5 })
+      const settled = { done: false }
+      yield* Effect.forkChild(
+        Effect.gen(function* () {
+          while (!settled.done) {
+            if ((yield* primary.get(externalID)).status === "done") settled.done = true
+            else yield* Effect.sleep("10 millis")
+          }
+        }),
+      )
+      yield* advance(() => settled.done)
       yield* Fiber.interrupt(runner)
       expect(yield* primary.get(externalID)).toMatchObject({ status: "done", runCount: 1, lastOutcome: "fired" })
     }),
@@ -2089,8 +2103,13 @@ describe("Automation", () => {
         expect(automation.status).toBe("active")
 
         yield* gate.close
+        // Signal when the run reaches plugin activation: its 30s timeout is armed by then, so adjusting the
+        // clock afterwards cannot run ahead of the sleep registration and hang the join.
+        const entered = yield* Latch.make()
+        activationGate = entered.open.pipe(Effect.andThen(gate.await))
         yield* TestClock.adjust("1 minute")
         const running = yield* Effect.forkChild(automations.tick, { startImmediately: true })
+        yield* entered.await.pipe(Effect.timeout("5 seconds"), TestClock.withLive)
         yield* TestClock.adjust("30 seconds")
         yield* Fiber.join(running)
         expect(yield* automations.get(automation.id)).toMatchObject({

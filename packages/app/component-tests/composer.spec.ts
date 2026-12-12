@@ -542,17 +542,32 @@ for (const direction of ["ltr", "rtl"]) {
         ).toBeLessThan(1)
         await page.keyboard.press("Enter")
         // Below the mobile breakpoint the variant picker opens in a bottom drawer instead of a menu.
-        await expect(
+        const picker =
           width < 768
-            ? page
-                .getByRole("dialog", { name: "Choose model variant", exact: true })
-                .getByRole("button", { name: "high", exact: true })
-            : page.getByRole("menuitemradio", { name: "high", exact: true }),
-        ).toBeVisible()
+            ? page.getByRole("dialog", { name: "Choose model variant", exact: true })
+            : page.getByRole("menuitemradio", { name: "high", exact: true })
+        await expect(width < 768 ? picker.getByRole("button", { name: "high", exact: true }) : picker).toBeVisible()
+        if (width < 768) {
+          // An Escape sent while the drawer is still opening can be lost with the transition; dismiss only
+          // once the drawer has settled and focus has moved inside it, as operateFocusedControl does above.
+          await expect(picker).not.toHaveAttribute("data-opening")
+          await expect(picker).not.toHaveAttribute("data-transitioning")
+          await expect
+            .poll(() =>
+              page.evaluate(() => {
+                const active = document.activeElement
+
+                return Boolean(active?.closest('[role="dialog"]'))
+              }),
+            )
+            .toBe(true)
+        }
         await page.keyboard.press("Escape")
         await expect(variant).toBeFocused()
         await expect(submit).toBeInViewport()
         await expect(add).toBeInViewport()
+        // The drawer's overlay leaves with its exit transition and intercepts pointer input until it is gone.
+        if (width < 768) await expect(page.locator("[data-corvu-drawer-overlay]")).toHaveCount(0)
         await add.click()
         await expect(page.getByRole("menuitem", { name: "Images and files" })).toBeVisible()
         // The menu takes focus a task after it opens. Closed before that, it returns focus to the trigger later still,

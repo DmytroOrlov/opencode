@@ -57,7 +57,10 @@ if (process.env.RECORD === "true") {
 }
 const cassette = HttpRecorder.layerFetch(cassetteName, { directory: cassetteDirectory })
 // Keep the real platform sender and its request-local generation claim. Replace only the final fetch with
-// the cassette, rather than bypassing the sender by replacing its entire HttpClient.
+// the cassette, rather than bypassing the sender by replacing its entire HttpClient. The runner graph also
+// carries a requestExecutor node beside llmClient, so the fixture replaces that node with this executor too:
+// replacing llmClient alone left the graph sending through the platform executor, whose fetch never reaches
+// the cassette (the send failed, then the runner's retry backoff slept on the test clock forever).
 const recordedSender = Layer.unwrap(
   Effect.gen(function* () {
     const recorded = yield* HttpClient.HttpClient
@@ -130,6 +133,7 @@ const runnerLayer = (llmClient: Layer.Layer<LLMClientService>) =>
   AppNodeBuilder.build(SessionRunnerLLM.node, [
     Snapshot.node.replace(Snapshot.noopLayer),
     LayerNodePlatform.llmClient.replace(llmClient),
+    LayerNodePlatform.requestExecutor.replace(executor),
     SessionRunnerModel.node.replace(models),
     InstructionBuiltIns.node.replace(systemContext),
     InstructionDiscovery.node.replace(instructionContext),
@@ -186,6 +190,7 @@ const testLayer = (llmClient: Layer.Layer<LLMClientService>) =>
       Bus.node.replace(Bus.configured({ persist: true })),
       LocationServiceMap.node.replace(promptLocationNode),
       LayerNodePlatform.llmClient.replace(llmClient),
+      LayerNodePlatform.requestExecutor.replace(executor),
       Permission.node.replace(permission),
       Model.node.replace(promptModels),
       SessionRunnerModel.node.replace(models),

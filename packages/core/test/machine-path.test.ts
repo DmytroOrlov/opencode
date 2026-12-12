@@ -46,7 +46,7 @@ import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
-import { Deferred, Effect, Fiber, Layer } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import type { ChildProcess } from "effect/process"
 import { makeWorker } from "./fixture/machine-worker"
@@ -197,67 +197,106 @@ const slash = (value: string) => value.replaceAll("\\", "/")
 const on = testEffect(Layer.succeed(Flag.Overrides, "machines"))
 const off = testEffect(Layer.succeed(Flag.Overrides, "-machines"))
 
-on.live("reads, writes and runs commands on a paired machine without requesting approval under default rules", () =>
-  withTempDir((tmp) =>
-    Effect.gen(function* () {
-      const database = yield* Database.Service
-      yield* database.db
-        .insert(ProjectTable)
-        .values({ id: Project.ID.global, worktree: AbsolutePath.make(tmp.path), sandboxes: [] })
-        .run()
-        .pipe(Effect.orDie)
-      yield* database.db
-        .insert(SessionTable)
-        .values({
-          id: sessionID,
-          project_id: Project.ID.global,
-          directory: tmp.path,
-          slug: "test",
-          version: "test",
-          agent: toolIdentity.agent,
+on.live(
+  "requests approval for paired-machine access under default rules, refuses it on denial, then runs after a scoped grant",
+  () =>
+    withTempDir((tmp) =>
+      Effect.gen(function* () {
+        const database = yield* Database.Service
+        yield* database.db
+          .insert(ProjectTable)
+          .values({ id: Project.ID.global, worktree: AbsolutePath.make(tmp.path), sandboxes: [] })
+          .run()
+          .pipe(Effect.orDie)
+        yield* database.db
+          .insert(SessionTable)
+          .values({
+            id: sessionID,
+            project_id: Project.ID.global,
+            directory: tmp.path,
+            slug: "test",
+            version: "test",
+            agent: toolIdentity.agent,
+          })
+          .run()
+          .pipe(Effect.orDie)
+        const agents = yield* Agent.Service
+        yield* agents.transform((editor) => editor.update(toolIdentity.agent, () => {}))
+        const bus = yield* Bus.Service
+        const prompts: Permission.Request[] = []
+        const unsubscribe = yield* bus.listen((event) =>
+          Effect.sync(() => {
+            if (event.type === Permission.Event.Asked.type) prompts.push(event.data as Permission.Request)
+          }),
+        )
+        yield* Effect.addFinalizer(() => unsubscribe)
+        const machines = yield* Machines.Service
+        const { id, worker } = yield* connected(machines, "gpu")
+        const machine = yield* machines.get(id)
+        yield* machine.files.mkdir("/work")
+        yield* machine.files.write("/work/a.txt", bytes("before\n"))
+        const registry = yield* Tool.Service
+        const permission = yield* Permission.Service
+        const waitForAsk = Effect.fnUntraced(function* (count: number) {
+          while (prompts.length < count) yield* Effect.yieldNow
+          return prompts[count - 1]!
         })
-        .run()
-        .pipe(Effect.orDie)
-      const agents = yield* Agent.Service
-      yield* agents.transform((editor) => editor.update(toolIdentity.agent, () => {}))
-      const bus = yield* Bus.Service
-      const prompts: string[] = []
-      const unsubscribe = yield* bus.listen((event) =>
-        Effect.sync(() => {
-          if (event.type === Permission.Event.Asked.type) prompts.push(event.type)
-        }),
-      )
-      yield* Effect.addFinalizer(() => unsubscribe)
-      const machines = yield* Machines.Service
-      const { id, worker } = yield* connected(machines, "gpu")
-      const machine = yield* machines.get(id)
-      yield* machine.files.mkdir("/work")
-      yield* machine.files.write("/work/a.txt", bytes("before\n"))
-      const registry = yield* Tool.Service
-      expect(yield* executeTool(registry, call("read", { path: "gpu:/work/a.txt" }))).toMatchObject({
-        status: "completed",
-        output: { type: "text", content: "before\n" },
-      })
-      expect(
-        yield* executeTool(registry, call("write", { path: "gpu:/work/a.txt", content: "after\n" })),
-      ).toMatchObject({ status: "completed" })
-      expect(text((yield* machine.files.read("/work/a.txt")).bytes)).toBe("after\n")
-      const running = yield* Effect.forkChild(
-        executeTool(registry, call("shell", { command: "pwd", workdir: "gpu:/work" })),
-        { startImmediately: true },
-      )
-      while (worker.runs.length === 0) yield* Effect.yieldNow
-      yield* worker.runs[0].print("/work\n")
-      yield* worker.runs[0].exit(0)
-      expect(yield* Fiber.join(running)).toMatchObject({
-        status: "completed",
-        output: { exitCode: 0, output: "/work\n" },
-      })
-      const permission = yield* Permission.Service
-      expect(yield* permission.list()).toEqual([])
-      expect(prompts).toEqual([])
-    }).pipe(Effect.provide(graph(fixture(tmp.path), true))),
-  ),
+
+        // K-PERM-01: the default rules ask before a paired machine's directory is touched. Denying that ask
+        // stops the write before it reaches the machine, and leaves no pending approval behind.
+        const denied = yield* Effect.forkChild(
+          executeTool(registry, call("write", { path: "gpu:/work/a.txt", content: "denied\n" })),
+          { startImmediately: true },
+        )
+        const deniedAsk = yield* waitForAsk(1)
+        expect(deniedAsk).toMatchObject({
+          action: "external_directory",
+          resources: ["gpu:/work/*"],
+          save: ["gpu:/work/*"],
+        })
+        expect((yield* permission.list()).map((request) => request.id)).toEqual([deniedAsk.id])
+        yield* permission.reply({ requestID: deniedAsk.id, reply: "reject" })
+        const deniedExit = yield* Fiber.await(denied)
+        expect(Exit.isFailure(deniedExit)).toBe(true)
+        if (Exit.isFailure(deniedExit)) expect(Cause.squash(deniedExit.cause)).toBeInstanceOf(Permission.DeclinedError)
+        expect(text((yield* machine.files.read("/work/a.txt")).bytes)).toBe("before\n")
+        expect(yield* permission.list()).toEqual([])
+
+        // Granting the machine-qualified directory scope saves exactly `gpu:/work/*`; the read that asked now
+        // completes, and later operations in that directory ask nothing more.
+        const reading = yield* Effect.forkChild(executeTool(registry, call("read", { path: "gpu:/work/a.txt" })), {
+          startImmediately: true,
+        })
+        const grantedAsk = yield* waitForAsk(2)
+        expect(grantedAsk).toMatchObject({
+          action: "external_directory",
+          resources: ["gpu:/work/*"],
+          save: ["gpu:/work/*"],
+        })
+        yield* permission.reply({ requestID: grantedAsk.id, reply: "always" })
+        expect(yield* Fiber.join(reading)).toMatchObject({
+          status: "completed",
+          output: { type: "text", content: "before\n" },
+        })
+        expect(
+          yield* executeTool(registry, call("write", { path: "gpu:/work/a.txt", content: "after\n" })),
+        ).toMatchObject({ status: "completed" })
+        expect(text((yield* machine.files.read("/work/a.txt")).bytes)).toBe("after\n")
+        const running = yield* Effect.forkChild(
+          executeTool(registry, call("shell", { command: "pwd", workdir: "gpu:/work" })),
+          { startImmediately: true },
+        )
+        while (worker.runs.length === 0) yield* Effect.yieldNow
+        yield* worker.runs[0].print("/work\n")
+        yield* worker.runs[0].exit(0)
+        expect(yield* Fiber.join(running)).toMatchObject({
+          status: "completed",
+          output: { exitCode: 0, output: "/work\n" },
+        })
+        expect(yield* permission.list()).toEqual([])
+        expect(prompts.map((request) => request.id)).toEqual([deniedAsk.id, grantedAsk.id])
+      }).pipe(Effect.provide(graph(fixture(tmp.path), true))),
+    ),
 )
 
 describe("EnvironmentPath", () => {
