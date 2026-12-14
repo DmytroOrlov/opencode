@@ -13,6 +13,11 @@ import { Effect, Layer } from "effect"
 import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
+import { verifyTlsCaMode } from "@opencode/util/tls-ca"
+
+// The production route graph verifies the TLS CA mode on server-info reads; name it here instead of
+// depending on another test file's load order under sharded runs.
+verifyTlsCaMode("bundled")
 
 setDefaultTimeout(30_000)
 

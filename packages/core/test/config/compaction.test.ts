@@ -46,7 +46,11 @@ const it = testEffect(
       [
         aiClient.replace(
           TestAI.layer({
-            stream: () => Stream.make(StreamEvent.textDelta({ id: "summary", text: "## Objective\n- summary" })),
+            stream: () =>
+              Stream.make(
+                StreamEvent.textDelta({ id: "summary", text: "## Objective\n- summary" }),
+                StreamEvent.finish({ reason: "stop" }),
+              ),
           }),
         ),
         Config.node.replace(config),

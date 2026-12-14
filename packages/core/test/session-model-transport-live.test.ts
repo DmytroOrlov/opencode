@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import { AI, ai, AIError, Message } from "@opencode/ai/effect"
+import { AI, ai, AIError, Message, TransportError } from "@opencode/ai/effect"
 import { WebSocketTransport, type ChannelObservation, type WebSocketChannelExchange } from "@opencode/ai/internal"
-import { model as openai } from "@opencode/ai/providers/openai"
+import { generationSuperseded } from "@opencode/ai/route"
+import { model as openaiModel, openai } from "@opencode/ai/providers/openai"
 import { SessionModelTransport } from "@opencode/core/session/model-transport"
 import { WebSocketConstructor } from "@opencode/core/effect/websocket-constructor"
 import { Session } from "@opencode/schema/session"
-import { Effect, Fiber, Layer, Stream } from "effect"
+import { Effect, Fiber, Layer, Scope, Stream } from "effect"
 import { Headers, HttpClient } from "effect/http"
 import { Socket } from "effect/socket"
 import { makeWebSocketServer, type WebSocketServerFixture, type WebSocketServerOptions } from "./lib/websocket-server"
@@ -42,6 +43,29 @@ const withServer = <A>(
         ),
       )
     }).pipe(Effect.scoped, Effect.provide(WebSocketConstructor.layer)),
+  )
+
+const productionRuntime = Layer.merge(
+  SessionModelTransport.layer.pipe(Layer.provide(WebSocketConstructor.layer)),
+  AI.layerWith(
+    Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("Unexpected HTTP request")),
+    ),
+  ),
+)
+
+const withProductionServer = <A>(
+  options: WebSocketServerOptions,
+  effect: (
+    server: WebSocketServerFixture,
+  ) => Effect.Effect<A, unknown, Layer.Success<typeof productionRuntime> | Scope.Scope>,
+) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const server = yield* makeWebSocketServer(options)
+      return yield* effect(server)
+    }).pipe(Effect.scoped, Effect.provide(productionRuntime)),
   )
 
 const collect = (transport: SessionModelTransport.Interface, item: WebSocketChannelExchange) =>
@@ -101,7 +125,7 @@ describe("SessionModelTransport local WebSocket server", () => {
         Effect.gen(function* () {
           const transport = yield* SessionModelTransport.Service
           const executor = transport.bind(sessionID)
-          const model = openai("gpt-5.2", {
+          const model = openaiModel("gpt-5.2", {
             baseURL: server.url.replace(/^ws/, "http").replace(/responses$/, ""),
             apiKey: "local",
           })
@@ -133,6 +157,75 @@ describe("SessionModelTransport local WebSocket server", () => {
           expect(Message.text(first.message)).toBe("Hello")
           expect(Message.text(second.message)).toBe("Brief")
           expect(server.state.opens).toBe(1)
+          expect(requests[1]).toMatchObject({
+            previous_response_id: "resp_1",
+            input: [{ role: "user", content: [{ type: "input_text", text: "Be brief" }] }],
+          })
+        }),
+    )
+  })
+
+  test("production layer continues a real Responses connection over one socket", async () => {
+    const requests: Array<Record<string, unknown>> = []
+    await withProductionServer(
+      {
+        message: (socket, message) => {
+          const request = JSON.parse(message.toString())
+          requests.push(request)
+          const index = requests.length
+          const id = `msg_${index}`
+          const text = index === 1 ? "Hello" : "Brief"
+          const reasoning = { type: "reasoning", id: `rs_${index}`, summary: [], encrypted_content: "stream-encrypted" }
+          const item = {
+            type: "message",
+            id,
+            status: "completed",
+            role: "assistant",
+            content: [{ type: "output_text", text, annotations: [], logprobs: [] }],
+          }
+          socket.send(JSON.stringify({ type: "response.created", response: { id: `resp_${index}` } }))
+          socket.send(JSON.stringify({ type: "response.output_item.done", item: reasoning }))
+          socket.send(JSON.stringify({ type: "response.output_item.added", item: { type: "message", id } }))
+          socket.send(JSON.stringify({ type: "response.output_text.delta", item_id: id, delta: text }))
+          socket.send(JSON.stringify({ type: "response.output_text.done", item_id: id, text }))
+          socket.send(JSON.stringify({ type: "response.output_item.done", item }))
+          socket.send(
+            JSON.stringify({
+              type: "response.completed",
+              response: {
+                id: `resp_${index}`,
+                output: [{ ...reasoning, encrypted_content: "terminal-encrypted" }, item],
+              },
+            }),
+          )
+        },
+      },
+      (server) =>
+        Effect.gen(function* () {
+          const transport = yield* SessionModelTransport.Service
+          const executor = transport.bind(sessionID)
+          const model = openai({
+            baseURL: server.url.replace(/^ws/, "http").replace(/responses$/, ""),
+            apiKey: "local",
+          }).model("gpt-5.2")
+
+          const first = yield* AI.Service.use((llm) =>
+            llm.generate(ai.request({ model, prompt: "First" }), { webSocket: executor }),
+          )
+          const second = yield* AI.Service.use((llm) =>
+            llm.generate(
+              ai.request({
+                model,
+                messages: [Message.user("First"), first.message, Message.user("Be brief")],
+              }),
+              { webSocket: executor },
+            ),
+          )
+
+          expect(Message.text(first.message)).toBe("Hello")
+          expect(Message.text(second.message)).toBe("Brief")
+          expect(server.state.opens).toBe(1)
+          expect(server.state.upgrades).toBe(1)
           expect(requests[1]).toMatchObject({
             previous_response_id: "resp_1",
             input: [{ role: "user", content: [{ type: "input_text", text: "Be brief" }] }],
@@ -181,7 +274,7 @@ describe("SessionModelTransport local WebSocket server", () => {
         Effect.gen(function* () {
           const transport = yield* SessionModelTransport.Service
           const executor = transport.bind(sessionID)
-          const model = openai("gpt-5.2", {
+          const model = openaiModel("gpt-5.2", {
             baseURL: server.url.replace(/^ws/, "http").replace(/responses$/, ""),
             apiKey: "local",
           })
@@ -319,4 +412,128 @@ describe("SessionModelTransport local WebSocket server", () => {
       }),
     )
   })
+
+  test("does not send a stale generation after queue and handshake suspension", async () => {
+    await withServer({ message: () => {} }, (server) =>
+      Effect.gen(function* () {
+        const transport = yield* SessionModelTransport.Service
+        let accepts = 0
+        const result = yield* Effect.result(
+          collect(transport, {
+            ...exchange(server, "stale"),
+            dispatch: {
+              accept: Effect.sync(() => {
+                accepts++
+                return false
+              }),
+            },
+          }),
+        )
+
+        expect(accepts).toBe(1)
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { reason: { _tag: "Transport", code: "generation-superseded", delivery: "not-sent" } },
+        })
+        expect(server.state.messages).toEqual([])
+      }),
+    )
+  })
+
+  test("revalidates one generation before a definitive not-sent HTTP replacement", () =>
+    Effect.gen(function* () {
+      let accepts = 0
+      let fallbacks = 0
+      const dispatch = {
+        accept: Effect.sync(() => {
+          accepts++
+          return true
+        }),
+      }
+      const transport = yield* SessionModelTransport.Service
+      const result = yield* collect(transport, {
+        ...exchange({ url: "http://never.invalid", state: { messages: [] } } as never, "not-sent"),
+        dispatch,
+        fallback: () => {
+          fallbacks++
+          return Stream.fromEffect(dispatch.accept).pipe(
+            Stream.flatMap((accepted) => (accepted ? Stream.make("http") : Stream.fail(generationSuperseded()))),
+          )
+        },
+      })
+
+      expect(result).toEqual(["http"])
+      expect(accepts).toBe(2)
+      expect(fallbacks).toBe(1)
+    }).pipe(
+      Effect.provide(
+        SessionModelTransport.makeLayer({
+          open: () =>
+            Effect.succeed({
+              sendText: () =>
+                Effect.fail(
+                  new AIError({
+                    reason: new TransportError({
+                      message: "WebSocket is not open",
+                      transport: "websocket",
+                      operation: "write",
+                      phase: "send",
+                      delivery: "not-sent",
+                    }),
+                  }),
+                ),
+              messages: Stream.never,
+              close: Effect.void,
+            }),
+        }),
+      ),
+      Effect.scoped,
+      Effect.runPromise,
+    ))
+
+  test("never replays an ambiguous WebSocket delivery", () =>
+    Effect.gen(function* () {
+      let fallbacks = 0
+      const transport = yield* SessionModelTransport.Service
+      const result = yield* Effect.result(
+        collect(transport, {
+          ...exchange({ url: "http://never.invalid", state: { messages: [] } } as never, "ambiguous"),
+          dispatch: { accept: Effect.succeed(true) },
+          fallback: () => {
+            fallbacks++
+            return Stream.make("http")
+          },
+        }),
+      )
+
+      expect(fallbacks).toBe(0)
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { reason: { _tag: "Transport", delivery: "ambiguous" } },
+      })
+    }).pipe(
+      Effect.provide(
+        SessionModelTransport.makeLayer({
+          open: () =>
+            Effect.succeed({
+              sendText: () =>
+                Effect.fail(
+                  new AIError({
+                    reason: new TransportError({
+                      message: "delivery unknown",
+                      transport: "websocket",
+                      operation: "write",
+                      phase: "send",
+                      delivery: "ambiguous",
+                    }),
+                  }),
+                ),
+              messages: Stream.never,
+              close: Effect.void,
+            }),
+        }),
+      ),
+      Effect.scoped,
+      Effect.runPromise,
+    ))
 })

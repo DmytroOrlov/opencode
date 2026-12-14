@@ -1,19 +1,81 @@
 import { NodeFileSystem } from "@effect/platform-node"
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { Effect } from "effect"
 import { Service } from "../src/effect/service"
-import { ensure, stop } from "../src/promise/service"
+import { PtyHandoff } from "../src/pty-handoff"
+import { discover as promiseDiscover, ensure, stop } from "../src/promise/service"
 import type { EnsureOptions, EnsureReason, StopOptions } from "../src/service"
+import { withEnsureTiming } from "../src/service-timing"
 import { serviceFixture, stopSignal, stoppedExitCode } from "./fixture/service-fixture"
 import { accelerate } from "./fixture/service-timing"
 
 const effect = accelerate(Service.ensure)
+const effectDiscover = accelerate(Service.discover)
 const clients = [
-  { name: "Promise", ensure: accelerate(ensure), stop },
+  { name: "Promise", ensure: accelerate(ensure), discover: accelerate(promiseDiscover), stop },
   {
     name: "Effect",
     ensure: (options: EnsureOptions) => Effect.runPromise(effect(options).pipe(Effect.provide(NodeFileSystem.layer))),
+    discover: (options: Parameters<typeof Service.discover>[0]) =>
+      Effect.runPromise(effectDiscover(options).pipe(Effect.provide(NodeFileSystem.layer))),
     stop: (options: StopOptions) => Effect.runPromise(Service.stop(options).pipe(Effect.provide(NodeFileSystem.layer))),
+  },
+]
+
+async function waitForProbeRequest(registration: string, pid: number) {
+  for (let attempt = 0; attempt < 600; attempt++) {
+    const requests = (
+      await Bun.file(registration + ".requests")
+        .text()
+        .catch(() => "")
+    )
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map(Number)
+    if (requests.includes(pid)) return
+    await Bun.sleep(5)
+  }
+  throw new Error(`Timed out waiting for probe request from ${pid}`)
+}
+
+async function waitForProbeCount(registration: string, count: number) {
+  for (let attempt = 0; attempt < 600; attempt++) {
+    const requests = (
+      await Bun.file(registration + ".requests")
+        .text()
+        .catch(() => "")
+    )
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+    if (requests.length >= count) return
+    await Bun.sleep(5)
+  }
+  throw new Error(`Timed out waiting for ${count} probe requests`)
+}
+
+const timeoutTiming = {
+  pollInterval: 200,
+  requestTimeout: 50,
+  spawnDelay: 10_000,
+  maxSpawnDelay: 10_000,
+  promiseTimeout: 3_000,
+  stopPollInterval: 5,
+  stopPollAttempts: 30,
+}
+
+const timedClients = [
+  {
+    name: "Promise",
+    ensure: (options: EnsureOptions) => ensure(withEnsureTiming(options, timeoutTiming)),
+  },
+  {
+    name: "Effect",
+    ensure: (options: EnsureOptions) =>
+      Effect.runPromise(
+        Service.ensure(withEnsureTiming(options, timeoutTiming)).pipe(Effect.provide(NodeFileSystem.layer)),
+      ),
   },
 ]
 
@@ -91,4 +153,338 @@ for (const client of clients) {
     expect(await fixture.signal()).toBe(stopSignal)
     expect(await Bun.file(fixture.registration).exists()).toBe(false)
   })
+
+  test(`${client.name} still replaces a matching-policy old-version owner`, async () => {
+    await using fixture = await serviceFixture()
+    const owner = fixture.spawn("old-system")
+    await fixture.waitForFile()
+    const starts: EnsureReason[] = []
+    const endpoint = await client.ensure({
+      file: fixture.registration,
+      version: "test",
+      requiredTlsCaMode: "system",
+      command: fixture.command("test-system"),
+      onStart: (reason) => starts.push(reason),
+    })
+    const replacement = await Bun.file(fixture.registration).json()
+    fixture.track(replacement.pid)
+
+    expect(await owner.exited).toBe(stoppedExitCode)
+    expect(await fixture.signal()).toBe(stopSignal)
+    expect(starts).toEqual(["version-mismatch"])
+    expect(replacement.pid).not.toBe(owner.pid)
+    expect(replacement.version).toBe("test")
+    expect(endpoint.url).toBe(replacement.url)
+    expect((await fixture.ptyRequests()).some((line) => line.startsWith(`${owner.pid} `))).toBe(true)
+    // The replacement is adopted and the stale handoff sidecar is cleaned up.
+    expect(await Bun.file(fixture.registration + ".pty-handoff").exists()).toBe(false)
+  })
+
+  test(`${client.name} re-observes a registration changed before automatic replacement`, async () => {
+    await using fixture = await serviceFixture()
+    const owner = fixture.spawn("old-system-race")
+    await fixture.waitForFile()
+    const starts: EnsureReason[] = []
+    const pending = client.ensure({
+      file: fixture.registration,
+      version: "test",
+      requiredTlsCaMode: "system",
+      command: fixture.command("record-start"),
+      onStart: (reason) => starts.push(reason),
+    })
+
+    await fixture.waitForFile(fixture.registration + ".probe-responded")
+    const successor = fixture.spawn("test-system")
+    const replacement = await fixture.waitForRegistration(successor.pid)
+    await Bun.write(fixture.registration + ".probe-release", "")
+    const endpoint = await pending
+
+    // The old owner's version decision is discarded. The successor was observed normally,
+    // then reused without announcement, handoff, signal or eviction of either process.
+    expect(endpoint.url).toBe(replacement.url)
+    expect(starts).toEqual([])
+    expect(await fixture.policyRequests()).toBe(2)
+    expect(await Bun.file(fixture.registration).json()).toEqual(replacement)
+    expect(await fixture.ptyRequests()).toEqual([])
+    expect(await Bun.file(fixture.registration + ".signal").exists()).toBe(false)
+    expect(await Bun.file(fixture.registration + ".pty-handoff").exists()).toBe(false)
+    expect(await Bun.file(fixture.registration + ".started").exists()).toBe(false)
+    expect(owner.exitCode).toBe(null)
+    expect(successor.exitCode).toBe(null)
+  })
+
+  test(`${client.name} re-observes a credential change during acquisition instead of stopping the new owner`, async () => {
+    await using fixture = await serviceFixture()
+    const owner = fixture.spawn("tls-system-race")
+    await fixture.waitForFile()
+    const starts: EnsureReason[] = []
+    const pending = client.ensure({
+      file: fixture.registration,
+      version: "test",
+      requiredTlsCaMode: "system",
+      command: fixture.command("record-start"),
+      onStart: (reason) => starts.push(reason),
+    })
+
+    await fixture.waitForFile(fixture.registration + ".probe-responded")
+    const original = await Bun.file(fixture.registration).json()
+    await Bun.write(fixture.registration, JSON.stringify({ ...original, password: "rotated" }))
+    await Bun.write(fixture.registration + ".probe-release", "")
+    const endpoint = await pending
+
+    // The first authenticated decision was keyed to the old credential. It is discarded; the
+    // second observation reuses the same owner with the rotated credential and has no side effect.
+    expect(endpoint.url).toBe(original.url)
+    expect(starts).toEqual([])
+    expect(await fixture.policyRequests()).toBe(2)
+    expect(await Bun.file(fixture.registration).json()).toMatchObject({ pid: owner.pid, password: "rotated" })
+    expect(await fixture.ptyRequests()).toEqual([])
+    expect(await Bun.file(fixture.registration + ".signal").exists()).toBe(false)
+    expect(await Bun.file(fixture.registration + ".pty-handoff").exists()).toBe(false)
+    expect(await Bun.file(fixture.registration + ".started").exists()).toBe(false)
+    expect(owner.exitCode).toBe(null)
+  })
+
+  test(`${client.name} discover re-observes a registration replaced while its authenticated probe is pending`, async () => {
+    await using fixture = await serviceFixture()
+    const owner = fixture.spawn("tls-system-race")
+    await fixture.waitForFile()
+    const pending = client.discover({
+      file: fixture.registration,
+      requiredTlsCaMode: "system",
+    })
+
+    await fixture.waitForFile(fixture.registration + ".probe-responded")
+    const successor = fixture.spawn("test-system")
+    const replacement = await fixture.waitForRegistration(successor.pid)
+    await Bun.write(fixture.registration + ".probe-release", "")
+    const endpoint = await pending
+
+    // The first authenticated answer belonged to the superseded owner; discovery re-observed the
+    // replacement and returned only its endpoint without stopping, spawning or handing off either.
+    expect(endpoint?.url).toBe(replacement.url)
+    expect(await fixture.policyRequests()).toBe(2)
+    expect(await Bun.file(fixture.registration).json()).toEqual(replacement)
+    expect(await fixture.ptyRequests()).toEqual([])
+    expect(await Bun.file(fixture.registration + ".signal").exists()).toBe(false)
+    expect(await Bun.file(fixture.registration + ".pty-handoff").exists()).toBe(false)
+    expect(owner.exitCode).toBe(null)
+    expect(successor.exitCode).toBe(null)
+  })
+
+  test(`${client.name} discover fails closed when required-policy owner churn exhausts re-observation`, async () => {
+    await using fixture = await serviceFixture()
+    const owners: Array<ReturnType<typeof fixture.spawn>> = []
+    const registrations = []
+    for (let index = 0; index < 5; index++) {
+      const owner = fixture.spawn("tls-system-race-pid")
+      owners.push(owner)
+      registrations.push(await fixture.waitForRegistration(owner.pid))
+    }
+    await Bun.write(fixture.registration, JSON.stringify(registrations[0]))
+
+    const pending = client.discover({
+      file: fixture.registration,
+      requiredTlsCaMode: "system",
+    })
+
+    for (let index = 0; index < 4; index++) {
+      await fixture.waitForFile(fixture.registration + `.probe-responded-${owners[index]!.pid}`)
+      await Bun.write(fixture.registration, JSON.stringify(registrations[index + 1]))
+      await Bun.write(fixture.registration + `.probe-release-${owners[index]!.pid}`, "")
+    }
+
+    const error = await pending.catch((cause: unknown) => cause)
+    expect(error).toBeInstanceOf(Error)
+    if (!(error instanceof Error)) throw error
+    expect(error.message).toBe("Could not establish a stable authenticated background service registration")
+    expect(await fixture.policyRequests()).toBe(4)
+    expect(await fixture.ptyRequests()).toEqual([])
+    expect(await Bun.file(fixture.registration + ".signal").exists()).toBe(false)
+    expect(await Bun.file(fixture.registration + ".pty-handoff").exists()).toBe(false)
+    expect(owners.every((owner) => owner.exitCode === null)).toBe(true)
+  })
+
+  test(`${client.name} ensure resets timeout accounting when the authenticated owner changes`, async () => {
+    await using fixture = await serviceFixture()
+    const stalled: Array<ReturnType<typeof fixture.spawn>> = []
+    const stalledRegistrations = []
+    for (let index = 0; index < 4; index++) {
+      const owner = fixture.spawn("hanging")
+      stalled.push(owner)
+      stalledRegistrations.push(await fixture.waitForRegistration(owner.pid))
+    }
+    const successor = fixture.spawn("test-system")
+    const replacement = await fixture.waitForRegistration(successor.pid)
+    await Bun.write(fixture.registration, JSON.stringify(stalledRegistrations[0]))
+
+    const starts: EnsureReason[] = []
+    const pending = client.ensure({
+      file: fixture.registration,
+      version: "test",
+      requiredTlsCaMode: "system",
+      command: fixture.command("record-start"),
+      onStart: (reason) => starts.push(reason),
+    })
+
+    for (let index = 0; index < stalled.length; index++) {
+      await waitForProbeRequest(fixture.registration, stalled[index]!.pid)
+      await Bun.write(fixture.registration, JSON.stringify(stalledRegistrations[index + 1] ?? replacement))
+    }
+    const endpoint = await pending
+
+    expect(endpoint.url).toBe(replacement.url)
+    expect(starts).toEqual([])
+    expect(await fixture.ptyRequests()).toEqual([])
+    expect(await Bun.file(fixture.registration + ".signal").exists()).toBe(false)
+    expect(await Bun.file(fixture.registration + ".pty-handoff").exists()).toBe(false)
+    expect(await Bun.file(fixture.registration + ".started").exists()).toBe(false)
+    expect(stalled.every((owner) => owner.exitCode === null)).toBe(true)
+    expect(successor.exitCode).toBe(null)
+  })
+
+  test(`${client.name} discover keeps policy-neutral churn as absence`, async () => {
+    await using fixture = await serviceFixture()
+    const owners: Array<ReturnType<typeof fixture.spawn>> = []
+    const registrations = []
+    for (let index = 0; index < 5; index++) {
+      const owner = fixture.spawn("tls-system-race-pid")
+      owners.push(owner)
+      registrations.push(await fixture.waitForRegistration(owner.pid))
+    }
+    await Bun.write(fixture.registration, JSON.stringify(registrations[0]))
+
+    const pending = client.discover({ file: fixture.registration })
+
+    for (let index = 0; index < 4; index++) {
+      await fixture.waitForFile(fixture.registration + `.probe-responded-${owners[index]!.pid}`)
+      await Bun.write(fixture.registration, JSON.stringify(registrations[index + 1]))
+      await Bun.write(fixture.registration + `.probe-release-${owners[index]!.pid}`, "")
+    }
+
+    expect(await pending).toBeUndefined()
+    expect(owners.every((owner) => owner.exitCode === null)).toBe(true)
+  })
+
+  test(`${client.name} discover re-observes a credential rotation while its authenticated probe is pending`, async () => {
+    await using fixture = await serviceFixture()
+    const owner = fixture.spawn("tls-system-race")
+    const original = await fixture.waitForRegistration(owner.pid)
+    const pending = client.discover({
+      file: fixture.registration,
+      requiredTlsCaMode: "system",
+    })
+
+    await fixture.waitForFile(fixture.registration + ".probe-responded")
+    await Bun.write(fixture.registration, JSON.stringify({ ...original, password: "rotated" }))
+    await Bun.write(fixture.registration + ".probe-release", "")
+    const endpoint = await pending
+
+    // The stale authenticated answer is discarded; the same owner is re-probed with the rotated
+    // credential and the matching positive control still returns its endpoint.
+    expect(endpoint?.url).toBe(original.url)
+    expect(await fixture.policyRequests()).toBe(2)
+    expect(await Bun.file(fixture.registration).json()).toMatchObject({ pid: owner.pid, password: "rotated" })
+    expect(await fixture.ptyRequests()).toEqual([])
+    expect(await Bun.file(fixture.registration + ".signal").exists()).toBe(false)
+    expect(await Bun.file(fixture.registration + ".pty-handoff").exists()).toBe(false)
+    expect(owner.exitCode).toBe(null)
+  })
+}
+
+for (const client of timedClients) {
+  test(`${client.name} completed timeout observations do not accumulate across credential rotations`, async () => {
+    await using fixture = await serviceFixture()
+    const owner = fixture.spawn("hanging")
+    const original = await fixture.waitForRegistration(owner.pid)
+    const rotated = (password: string) => ({ ...original, password })
+    await Bun.write(fixture.registration, JSON.stringify(rotated("first")))
+
+    const pending = client.ensure({
+      file: fixture.registration,
+      version: "test",
+      command: fixture.command("record-start"),
+    })
+
+    // Rotate only after each completed timeout observation, in the poll window before the next
+    // probe starts. A pending-probe change is already discarded by the post-probe freshness check.
+    await waitForProbeCount(fixture.registration, 1)
+    await Bun.sleep(80)
+    await Bun.write(fixture.registration, JSON.stringify(rotated("second")))
+    await waitForProbeCount(fixture.registration, 2)
+    await Bun.sleep(80)
+    await Bun.write(fixture.registration, JSON.stringify(rotated("third")))
+    await waitForProbeCount(fixture.registration, 3)
+    await Bun.sleep(80)
+
+    const successor = fixture.spawn("test-system")
+    const replacement = await fixture.waitForRegistration(successor.pid)
+    fixture.track(replacement.pid)
+    const endpoint = await pending
+
+    // The third rotated credential has one timeout observation, not three inherited ones. It is
+    // then superseded by a ready owner before recovery could be authorized.
+    expect(endpoint.url).toBe(replacement.url)
+    expect(await fixture.signal()).toBeUndefined()
+    expect(await fixture.starts()).toEqual([])
+    expect(await Bun.file(fixture.registration + ".started").exists()).toBe(false)
+    expect(await fixture.ptyRequests()).toEqual([])
+    expect(await Bun.file(fixture.registration + ".pty-handoff").exists()).toBe(false)
+    expect(owner.exitCode).toBe(null)
+    expect(successor.exitCode).toBe(null)
+    expect(await Bun.file(fixture.registration).json()).toEqual(replacement)
+  })
+}
+
+for (const client of clients) {
+  for (const stale of ["absent", "present"] as const) {
+    test(`${client.name} does not recruit from an ${stale} observation when a successor appears during preparation`, async () => {
+      await using fixture = await serviceFixture()
+      const owner = stale === "present" ? fixture.spawn("hanging") : undefined
+      if (owner) await fixture.waitForFile()
+
+      const entered = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      const original = PtyHandoff.environment
+      const spy = spyOn(PtyHandoff, "environment").mockImplementation(async (file, env) => {
+        entered.resolve()
+        await release.promise
+        return original(file, env)
+      })
+      const pending = client.ensure({
+        file: fixture.registration,
+        version: "test",
+        command: fixture.command("record-start"),
+      })
+
+      try {
+        await entered.promise
+        const successor = fixture.spawn("test-system")
+        const replacement = await fixture.waitForRegistration(successor.pid)
+        fixture.track(replacement.pid)
+        release.resolve()
+        spy.mockRestore()
+        const endpoint = await pending
+
+        expect(endpoint.url).toBe(replacement.url)
+        if (stale === "present") {
+          // Three unresponsive observations still authorize recovery of the old owner; only the
+          // stale recruitment after that recovery must be discarded.
+          expect(await fixture.signal()).toBe(stopSignal)
+          expect(owner?.exitCode).toBe(stoppedExitCode)
+        } else {
+          expect(await fixture.signal()).toBeUndefined()
+          expect(owner?.exitCode ?? null).toBe(null)
+        }
+        expect(await fixture.starts()).toEqual([])
+        expect(await Bun.file(fixture.registration + ".started").exists()).toBe(false)
+        expect(await fixture.ptyRequests()).toEqual([])
+        expect(await Bun.file(fixture.registration + ".pty-handoff").exists()).toBe(false)
+        expect(successor.exitCode).toBe(null)
+      } finally {
+        release.resolve()
+        spy.mockRestore()
+      }
+    })
+  }
 }

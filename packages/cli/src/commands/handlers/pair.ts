@@ -6,6 +6,7 @@ import { OpenCode } from "@opencode/client/promise"
 import { renderUnicodeCompact } from "@opencode/util/qr"
 import { Commands } from "../commands"
 import { Runtime } from "../../framework/runtime"
+import { ServerConnection } from "../../services/server-connection"
 import { RemoteTunnel } from "../../services/remote-tunnel"
 import { ServiceConfig } from "../../services/service-config"
 import { isLoopback, serverURLs } from "../../services/service-urls"
@@ -20,13 +21,20 @@ export default Runtime.handler(
       )
     if (input.remote && Option.isSome(input.url))
       return yield* Effect.fail(new Error("--remote cannot be combined with --url"))
+    const options = yield* ServiceConfig.options()
+    const requiredTlsCaMode = yield* ServerConnection.managedTlsCaRequirement()
+    const managed = requiredTlsCaMode === undefined ? options : { ...options, requiredTlsCaMode }
     if (input.remote && config.remote === undefined) {
+      // Enabling remote access stops the service before configuring the tunnel. Check the
+      // currently registered owner's TLS policy first so a mismatch never reaches that stop,
+      // then the configuration deny policy, both before the consent prompt.
+      if (requiredTlsCaMode !== undefined) yield* Service.discover({ ...managed, version: undefined })
       yield* ServiceConfig.assertRemoteAllowed()
       if (!(yield* remoteConsent(config, input))) return
       // Changing the setting restarts the service, and the ensure below starts it again with the tunnel.
-      yield* ServiceConfig.set("remote", "true")
+      yield* ServiceConfig.remoteForPairing(managed)
     }
-    const endpoint = yield* Service.ensure(yield* ServiceConfig.options())
+    const endpoint = yield* Service.ensure(managed)
     const client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
     // Before waiting for the tunnel URL, so a deny policy fails immediately instead of timing out.
     if (input.remote) yield* ServiceConfig.assertRemoteAllowed(client)

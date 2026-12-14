@@ -30,6 +30,7 @@ import { useMarkdown } from "../context/markdown"
 import { useSources } from "../context/sources"
 import { SourcesChip } from "../sources/sources-chip"
 import type { TurnSources } from "../sources/sources"
+import { formatGenerationRate, type DecodeMeasurement } from "../timeline/generation-telemetry"
 import { ImagePreview } from "@opencode/ui/image-preview"
 import { getFilename } from "@opencode/util/path"
 import { AttachmentCard } from "./attachment-card"
@@ -1113,7 +1114,7 @@ export function AssistantTextContent(props: {
   showCopy: boolean
   keepCopyVisible?: boolean
   turnDurationMs?: number | null
-  turnTokensPerSecond?: number
+  finalGenerationRate?: DecodeMeasurement
   /** The finished turn's web searches and fetches, shown as a chip in its footer. */
   sources?: TurnSources
   onOpenSources?: () => void
@@ -1185,16 +1186,7 @@ export function AssistantTextContent(props: {
     ]
   })
 
-  const speed = createMemo(() => {
-    if (props.turnTokensPerSecond === undefined) return undefined
-
-    return i18n.t("ui.message.tokensPerSecond", {
-      value: new Intl.NumberFormat(i18n.locale(), {
-        minimumFractionDigits: 1,
-        maximumFractionDigits: 1,
-      }).format(props.turnTokensPerSecond),
-    })
-  })
+  const speed = createMemo(() => formatGenerationRate(props.finalGenerationRate, i18n.locale()))
 
   const copy = createCopyFeedback()
 

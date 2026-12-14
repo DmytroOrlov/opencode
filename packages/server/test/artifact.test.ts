@@ -10,6 +10,11 @@ import { Context, Effect } from "effect"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { serveRoutes } from "./fixture/routes"
+import { verifyTlsCaMode } from "@opencode/util/tls-ca"
+
+// The production route graph verifies the TLS CA mode on server-info reads; name it here instead of
+// depending on another test file's load order under sharded runs.
+verifyTlsCaMode("bundled")
 
 const client = (handler: (request: Request) => Promise<Response>) =>
   OpenCode.make({

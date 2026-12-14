@@ -17,6 +17,7 @@ import {
 } from "./current-tool-state"
 import type { UserRun } from "../timeline/user-runs"
 import type { TurnSources } from "../sources/sources"
+import type { DecodeMeasurement } from "../timeline/generation-telemetry"
 
 export type { SessionUserActions, SessionUserAttachmentReference, SessionUserComment } from "../actions"
 
@@ -74,7 +75,7 @@ export function SessionAssistantContent(props: {
   showAssistantCopyPartID?: string | null
   keepCopyVisible?: boolean
   turnDurationMs?: number | null
-  turnTokensPerSecond?: number
+  finalGenerationRate?: DecodeMeasurement
   sources?: TurnSources
   onOpenSources?: () => void
   defaultOpen?: boolean
@@ -94,7 +95,7 @@ export function SessionAssistantContent(props: {
             showCopy={props.showAssistantCopyPartID === props.contentID}
             keepCopyVisible={props.keepCopyVisible}
             turnDurationMs={props.turnDurationMs}
-            turnTokensPerSecond={props.turnTokensPerSecond}
+            finalGenerationRate={props.finalGenerationRate}
             sources={props.sources}
             onOpenSources={props.onOpenSources}
           />

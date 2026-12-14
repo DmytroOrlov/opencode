@@ -21,7 +21,7 @@ import {
   UnknownProviderError,
 } from "@opencode/ai/effect"
 import { compileRequest } from "@opencode/ai/testing"
-import { expect } from "bun:test"
+import { expect, test } from "bun:test"
 import { Effect, Layer, Stream } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -116,6 +116,30 @@ it.effect("keys language models by package and flattened overlays", () =>
   }),
 )
 
+it.effect("keys language and SDK caches by adaptive provider controls before stripping native settings", () =>
+  Effect.gen(function* () {
+    const aisdk = yield* AISDK.Service
+    const loaded: string[] = []
+    yield* aisdk.hook.sdk((event) => {
+      loaded.push(event.package)
+      expect(event.options).not.toHaveProperty("splashAdaptiveSseTimeout")
+      event.sdk = { languageModel: () => ({ package: event.package, marker: loaded.length }) }
+    })
+
+    const disabled = model("@ai-sdk/openai-compatible", { reasoningEffort: "high" })
+    const adaptive = model("@ai-sdk/openai-compatible", {
+      reasoningEffort: "high",
+      splashAdaptiveSseTimeout: true,
+    })
+
+    const first = yield* aisdk.language(disabled)
+    const second = yield* aisdk.language(adaptive)
+    expect(first).not.toBe(second)
+    expect(yield* aisdk.language(disabled)).toBe(first)
+    expect(loaded).toHaveLength(2)
+  }),
+)
+
 it.effect("uses canonical names and metadata without merging connection cache partitions", () =>
   Effect.gen(function* () {
     const aisdk = yield* AISDK.Service
@@ -165,6 +189,9 @@ it.effect("projects request settings, headers, and body overlays", () =>
 
     const input = model("@ai-sdk/google", {
       apiKey: "secret",
+      mlxTelemetry: true,
+      splashTelemetry: true,
+      splashAdaptiveSseTimeout: true,
       thinkingConfig: { thinkingBudget: 1024 },
       compaction: { type: "native" },
       cache: { ttl: "1h" },
@@ -193,8 +220,21 @@ it.effect("projects request settings, headers, and body overlays", () =>
     })
     expect(prepared.body.headers).toEqual({ "x-test": "header" })
     expect(body).toEqual({ safety_setting: "strict" })
-    for (const key of ["compaction", "cache", "encoding", "timeout", "transport"])
+    for (const key of [
+      "compaction",
+      "cache",
+      "encoding",
+      "timeout",
+      "transport",
+      "mlxTelemetry",
+      "splashTelemetry",
+      "splashAdaptiveSseTimeout",
+    ])
       expect(options).not.toHaveProperty(key)
+    // Per-request options are flattened under the package's provider key, and telemetry never belongs there.
+    const requestOptions = prepared.body.providerOptions?.google ?? {}
+    for (const key of ["mlxTelemetry", "splashTelemetry", "splashAdaptiveSseTimeout", "timeout", "cache", "encoding"])
+      expect(requestOptions).not.toHaveProperty(key)
   }),
 )
 
@@ -832,6 +872,124 @@ it.effect("sends AI SDK requests directly when no HTTP hook middleware is attach
   }),
 )
 
+it.effect("clears inherited generation ownership for independent SDK hook traffic", () =>
+  Effect.gen(function* () {
+    let selectedFetch: typeof fetch | undefined
+    let sends = 0
+    let accepts = 0
+    let hooks = 0
+    const aisdk = yield* AISDK.Service
+    yield* aisdk.hook.sdk((event) => {
+      selectedFetch = event.options.fetch as typeof fetch
+      event.sdk = createOpenAICompatible({
+        ...event.options,
+        name: String(event.options.name),
+        baseURL: String(event.options.baseURL),
+      })
+    })
+    const resolved = yield* aisdk.model(
+      model("@ai-sdk/openai-compatible", {
+        apiKey: "test",
+        baseURL: "https://example.test/v1",
+        fetch: Object.assign(
+          async () => {
+            sends++
+            return new Response(chatChunk("upstream"), { headers: { "content-type": "text/event-stream" } })
+          },
+          { preconnect: fetch.preconnect },
+        ),
+      }),
+    )
+
+    const events = yield* ai
+      .stream(ai.request({ model: resolved, prompt: "Hello" }), {
+        dispatch: {
+          accept: Effect.sync(() => {
+            accepts++
+            return true
+          }),
+        },
+        http: (request, handler) =>
+          Effect.gen(function* () {
+            hooks++
+            // An independent hook request through the same selected fetch must not claim the model generation.
+            yield* Effect.promise(() => selectedFetch!("https://hook.test/independent"))
+            return yield* handler(request)
+          }),
+      })
+      .pipe(Stream.runCollect, Effect.provide(client))
+
+    expect(hooks).toBe(1)
+    expect(sends).toBe(2)
+    expect(accepts).toBe(1)
+    expect(Array.from(events).filter((event) => event.type === "text-delta").map((event) => event.text)).toEqual(["upstream"])
+  }),
+)
+
+it.effect("does not claim compatibility SDK dispatch when the selected fetch rejects the generation", () =>
+  Effect.gen(function* () {
+    let sent = 0
+    let accepts = 0
+    const resolved = yield* compatibleModel(
+      Object.assign(
+        async () => {
+          sent++
+          return new Response(chatChunk("must not be sent"), { headers: { "content-type": "text/event-stream" } })
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    )
+    const error = yield* ai.generate(ai.request({ model: resolved, prompt: "Hello" }), {
+      dispatch: {
+        accept: Effect.sync(() => {
+          accepts++
+          return false
+        }),
+      },
+    }).pipe(Effect.provide(client), Effect.flip)
+
+    expect(sent).toBe(0)
+    expect(accepts).toBe(1)
+    expect(error.reason).toMatchObject({ _tag: "Transport", code: "generation-superseded", delivery: "not-sent" })
+  }),
+)
+
+it.effect("accepts the hook lane only after body conversion and middleware forwarding", () =>
+  Effect.gen(function* () {
+    let sent = 0
+    let accepts = 0
+    let converted = 0
+    const resolved = yield* compatibleModel(
+      Object.assign(
+        async () => {
+          sent++
+          return new Response(chatChunk("must not be sent"), { headers: { "content-type": "text/event-stream" } })
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    )
+    const error = yield* ai.generate(ai.request({ model: resolved, prompt: "Hello" }), {
+      http: (request, handler) =>
+        Effect.gen(function* () {
+          const web = yield* HttpClientRequest.toWeb(request)
+          converted = web.body ? (yield* Effect.promise(() => web.arrayBuffer())).byteLength : 0
+          return yield* handler(request)
+        }),
+      dispatch: {
+        accept: Effect.sync(() => {
+          accepts++
+          return false
+        }),
+      },
+    }).pipe(Effect.provide(client), Effect.flip)
+
+    expect(converted).toBeGreaterThan(0)
+    expect(sent).toBe(0)
+    expect(accepts).toBe(1)
+    expect(error.reason).toMatchObject({ _tag: "Transport", code: "generation-superseded", delivery: "not-sent" })
+  }),
+)
+
 it.effect("fails with a retryable transport error when response headers time out", () =>
   Effect.gen(function* () {
     const aisdk = yield* AISDK.Service
@@ -1116,8 +1274,22 @@ it.effect("classifies data-only AI SDK provider codes", () =>
   }),
 )
 
+it.effect("classifies data-only AI SDK authentication errors", () =>
+  Effect.gen(function* () {
+    const error = yield* streamFailure(
+      apiCallError({
+        statusCode: 400,
+        data: { error: { code: "authentication_error" } },
+      }),
+    )
+    expect(error.reason).toMatchObject({ _tag: "Authentication" })
+    expect(error.isRetryable).toBeFalse()
+  }),
+)
+
 Object.entries({
   json: '{"message":"Request failed"}',
+  malformed: "<html>Request failed</html>",
   empty: "",
 }).forEach(([kind, responseBody]) => {
   it.effect(`classifies SDK data alongside the original ${kind} response body`, () =>
@@ -1267,3 +1439,45 @@ it.effect("falls back to the status alone for malformed response bodies", () =>
     expect(error.message).toBe("Provider request failed with HTTP 502")
   }),
 )
+
+test("uses the runtime default fetch when the compatible provider names no fetch", async () => {
+  let requests = 0
+  let pathname = ""
+  let body = ""
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      requests++
+      pathname = new URL(request.url).pathname
+      body = await request.text()
+      return new Response(chatChunk("default-fetch"), { headers: { "content-type": "text/event-stream" } })
+    },
+  })
+  try {
+    const response = await Effect.runPromise(
+      Effect.gen(function* () {
+        const aisdk = yield* AISDK.Service
+        yield* aisdk.hook.sdk((event) => {
+          event.sdk = createOpenAICompatible({
+            ...event.options,
+            name: String(event.options.name),
+            baseURL: String(event.options.baseURL),
+          })
+        })
+        const resolved = yield* aisdk.model(
+          model("@ai-sdk/openai-compatible", { apiKey: "test", baseURL: `${server.url}v1` }),
+        )
+        return yield* ai.generate(ai.request({ model: resolved, prompt: "Hello" }))
+      }).pipe(Effect.scoped, Effect.provide(AISDK.locationLayer), Effect.provide(client)),
+    )
+
+    expect(Message.text(response.message)).toBe("default-fetch")
+    expect(requests).toBe(1)
+    expect(pathname).toBe("/v1/chat/completions")
+    expect(JSON.parse(body)).toMatchObject({ model: "api-model" })
+    expect(body).toContain("Hello")
+  } finally {
+    server.stop(true)
+  }
+})

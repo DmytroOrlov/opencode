@@ -38,10 +38,14 @@ export async function mockWorkspace(page: Page, input: WorkspaceInput) {
     session({ directory, projectID, ...item }),
   )
 
+  // Shared with the mock handler: a test can change entries and push `config.updated` to exercise the real reader.
+  const configEntries = input.configEntries ?? []
+
   const mock = await mockOpenCodeServer(page, {
     provider: provider(),
     pageMessages: () => ({ items: [] }),
     ...input,
+    configEntries,
     directory,
     project: project({ id: projectID, directory, name: input.name, ...input.project }),
     sessions,
@@ -53,7 +57,15 @@ export async function mockWorkspace(page: Page, input: WorkspaceInput) {
     ...input.seed,
   })
 
-  return { server: SERVER, directory, projectID, sessions, persistentPty: mock.persistentPty, push: mock.push }
+  return {
+    server: SERVER,
+    directory,
+    projectID,
+    sessions,
+    config: { entries: configEntries },
+    persistentPty: mock.persistentPty,
+    push: mock.push,
+  }
 }
 
 // Opens a session (default: the first) and waits until its composer accepts input.

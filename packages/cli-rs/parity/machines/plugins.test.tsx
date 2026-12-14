@@ -276,8 +276,19 @@ async function actManager(app: App, action: string) {
     return
   }
   const before = row(frame)
-  setup.mockInput.pressEnter()
-  await until(setup, (frame) => row(frame) !== before, "the toggle's outcome")
+  const wasInactive = before?.includes("inactive") ?? false
+  // A reconcile re-render can change the row text without flipping its status; wait for the flip.
+  // The dialog ignores Enter while a toggle is in flight, so re-press until the flip shows: locked
+  // presses are no-ops, and the loop stops as soon as the one effective toggle lands.
+  const flipped = (frame: string) => {
+    const current = row(frame)
+    return current !== undefined && current.includes("inactive") !== wasInactive
+  }
+  for (let attempt = 0; attempt < 20; attempt++) {
+    setup.mockInput.pressEnter()
+    if (await poll(setup, flipped, 250)) return
+  }
+  await until(setup, flipped, "the toggle's outcome")
 }
 
 // An action of the views machine: /plugins, life typed into the filter, the key the footer offers for view error, or

@@ -1,6 +1,9 @@
 import { DESKTOP_NATIVE_ENGLISH } from "./desktop-native"
 
 export const dict = {
+  "ui.sessionTurn.status.fallback.none": "None",
+  "ui.sessionTurn.status.fallback.sameModel": "Same model",
+  "ui.sessionTurn.status.fallback.inactiveDescription": "Fallback inactive: it would repeat the primary model",
   "experiment.voiceCalls": "Voice calls",
   "automations.title": "Automations",
   "automations.new": "New automation",
@@ -99,6 +102,12 @@ export const dict = {
   "server.status.connecting": "Connecting over SSH…",
   "server.thisComputer": "This computer",
   "server.status.authentication": "Authentication required",
+  "server.tlsCa.mode.bundled": "CA:BUNDLED",
+  "server.tlsCa.mode.system": "CA:SYSTEM",
+  "server.tlsCa.mode.unknown": "CA:UNKNOWN",
+  "server.tlsCa.description.bundled": "Bundled CA trust set verified at startup.",
+  "server.tlsCa.description.system": "System CA trust set verified at startup.",
+  "server.tlsCa.description.unknown": "TLS CA trust set was not verified.",
   "command.category.suggested": "Suggested",
   "command.category.view": "View",
   "command.category.project": "Project",

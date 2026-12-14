@@ -1,17 +1,18 @@
-import { type EnsureTiming, withEnsureTiming } from "../../src/service-timing"
+import { withEnsureTiming } from "../../src/service-timing"
 
-const timing: Partial<EnsureTiming> = {
+const timing = {
   pollInterval: 20,
   requestTimeout: 100,
   spawnDelay: 200,
   maxSpawnDelay: 1_200,
+  promiseTimeout: 3_000,
   stopPollInterval: 5,
+  // Retain the current local termination bound while restoring the historical deadline control.
   stopPollAttempts: 30,
 }
 
-export function accelerate<A extends object, B>(fn: (options?: A) => B) {
-  return (options: A, overrides?: Partial<EnsureTiming>) =>
-    fn(withEnsureTiming(options, overrides === undefined ? timing : { ...timing, ...overrides }))
+export function accelerate<A extends object, B>(ensure: (options?: A) => B) {
+  return (options: A) => ensure(withEnsureTiming(options, timing))
 }
 
 export async function waitForExit(pid: number) {

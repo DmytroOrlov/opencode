@@ -1,0 +1,37 @@
+{
+  "issuer": "CN=Test Identity Root CA",
+  "certificates": {
+    "identity-root.pem": {
+      "subject": "CN=Test Identity Root CA",
+      "issuer": "CN=Test Identity Root CA",
+      "fingerprint256": "F4:54:CF:FD:48:76:D5:1C:8E:D8:C6:D0:79:90:C4:64:4F:34:5F:9C:14:96:60:4A:AD:0D:14:E2:1D:20:B4:8F",
+      "subjectAltName": null,
+      "validFrom": "Jan  1 00:00:00 2018 GMT",
+      "validTo": "Jan  1 00:00:00 2036 GMT"
+    },
+    "identity-valid.pem": {
+      "subject": "CN=localhost",
+      "issuer": "CN=Test Identity Root CA",
+      "fingerprint256": "05:3D:26:B6:A5:CB:5A:1C:4A:97:12:F8:F1:41:FC:36:BC:42:59:02:DC:E6:64:EF:E8:26:0D:CF:B2:76:BE:9E",
+      "subjectAltName": "DNS:localhost, IP Address:127.0.0.1",
+      "validFrom": "Jan  1 00:00:00 2024 GMT",
+      "validTo": "Jan  1 00:00:00 2036 GMT"
+    },
+    "identity-wrong-host.pem": {
+      "subject": "CN=localhost",
+      "issuer": "CN=Test Identity Root CA",
+      "fingerprint256": "A9:80:24:4E:54:3F:A3:FD:30:E9:6D:01:E0:2E:53:82:8A:FD:E6:36:AC:7A:68:58:DC:41:E9:9B:A3:78:A9:CB",
+      "subjectAltName": "DNS:localhost",
+      "validFrom": "Jan  1 00:00:00 2024 GMT",
+      "validTo": "Jan  1 00:00:00 2036 GMT"
+    },
+    "identity-expired.pem": {
+      "subject": "CN=localhost",
+      "issuer": "CN=Test Identity Root CA",
+      "fingerprint256": "39:D5:D5:31:08:3B:63:DD:DE:08:CC:75:78:57:6D:7B:35:54:20:6F:8F:15:70:CB:89:D8:FA:1C:66:36:15:FB",
+      "subjectAltName": "DNS:localhost, IP Address:127.0.0.1",
+      "validFrom": "Jan  1 00:00:00 2020 GMT",
+      "validTo": "Jan  1 00:00:00 2021 GMT"
+    }
+  }
+}

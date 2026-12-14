@@ -328,6 +328,235 @@ test("creation failure rejects gated prompt, compaction, and following preparati
   gate.resolve()
 })
 
+test("shows exact candidate preparation before publication", () => {
+  using fixture = setup()
+  const candidateID = "msg_candidate"
+  const summaryID = "msg_summary"
+  fixture.emit({
+    ...event,
+    type: "session.compaction.started",
+    data: { sessionID, reason: "manual", candidateID },
+  })
+  expect(fixture.data.session.message.list(sessionID)).toMatchObject([
+    { id: candidateID, type: "compaction", status: "running", candidateID, published: false },
+  ])
+
+  fixture.emit({
+    ...event,
+    type: "session.compaction.ended",
+    data: {
+      sessionID,
+      reason: "manual",
+      text: "Summary",
+      candidateID,
+      summaryID,
+      checkpointMetadata: {},
+    },
+  })
+  expect(fixture.data.session.message.list(sessionID)).toMatchObject([
+    {
+      id: candidateID,
+      type: "compaction",
+      status: "completed",
+      candidateID,
+      summaryID,
+      summary: "Summary",
+      published: false,
+    },
+  ])
+
+  fixture.emit({
+    ...event,
+    type: "session.compaction.published",
+    data: { sessionID, candidateID, summaryID },
+  })
+  expect(fixture.data.session.message.list(sessionID)).toMatchObject([
+    { id: candidateID, type: "compaction", status: "completed", candidateID, summaryID, published: true },
+  ])
+
+  // A repeated preparation delivery must not downgrade the published row.
+  fixture.emit({
+    ...event,
+    type: "session.compaction.ended",
+    data: {
+      sessionID,
+      reason: "manual",
+      text: "Summary",
+      candidateID,
+      summaryID,
+      checkpointMetadata: {},
+    },
+  })
+  expect(fixture.data.session.message.list(sessionID)).toMatchObject([
+    { id: candidateID, type: "compaction", status: "completed", published: true },
+  ])
+})
+
+test("wrong or missing publication pairs never become authority", async () => {
+  using fixture = setup(async (request) => {
+    if (request.url.includes("/message")) return Response.json({ data: [] })
+    return undefined
+  })
+  const candidateID = "msg_candidate"
+  const summaryID = "msg_summary"
+  fixture.emit({
+    ...event,
+    type: "session.compaction.started",
+    data: { sessionID, reason: "manual", candidateID },
+  })
+  fixture.emit({
+    ...event,
+    type: "session.compaction.published",
+    data: { sessionID, candidateID, summaryID },
+  })
+  expect(fixture.data.session.message.list(sessionID)).toMatchObject([{ status: "running", published: false }])
+
+  fixture.emit({
+    ...event,
+    type: "session.compaction.ended",
+    data: {
+      sessionID,
+      reason: "manual",
+      text: "Wrong",
+      candidateID: "msg_other_candidate",
+      summaryID,
+      checkpointMetadata: {},
+    },
+  })
+  expect(fixture.data.session.message.list(sessionID)).toMatchObject([
+    { id: candidateID, status: "running", published: false },
+  ])
+
+  fixture.emit({
+    ...event,
+    type: "session.compaction.ended",
+    data: {
+      sessionID,
+      reason: "manual",
+      text: "Summary",
+      candidateID,
+      summaryID,
+      checkpointMetadata: {},
+    },
+  })
+  fixture.emit({
+    ...event,
+    type: "session.compaction.published",
+    data: { sessionID, candidateID, summaryID: "msg_other_summary" },
+  })
+  expect(fixture.data.session.message.list(sessionID)).toMatchObject([
+    { id: candidateID, status: "completed", summaryID, published: false },
+  ])
+})
+
+test("a historical candidate completion without durable evidence refreshes stored state", async () => {
+  const candidateID = "msg_candidate"
+  const summaryID = "msg_summary"
+  const stored = {
+    id: candidateID,
+    type: "compaction" as const,
+    status: "running" as const,
+    reason: "manual" as const,
+    summary: "",
+    candidateID,
+    published: false,
+    time: { created: 10 },
+  }
+  let refreshes = 0
+  using fixture = setup(async (request) => {
+    if (request.url.includes("/message")) {
+      refreshes++
+      return Response.json({ data: [stored], cursor: {} })
+    }
+    return undefined
+  })
+  fixture.emit({
+    ...event,
+    type: "session.compaction.started",
+    data: { sessionID, reason: "manual", candidateID },
+  })
+  fixture.emit({
+    ...event,
+    type: "session.compaction.ended",
+    data: { sessionID, reason: "manual", text: "Summary", candidateID, summaryID },
+  })
+  expect(fixture.data.session.message.list(sessionID)).toMatchObject([
+    { id: candidateID, status: "running", published: false },
+  ])
+  await wait(() => refreshes > 0)
+  expect(fixture.data.session.message.list(sessionID)).toMatchObject([
+    { id: candidateID, status: "running", published: false },
+  ])
+})
+
+test("an evidence-unproven historical publication refreshes instead of promoting locally", async () => {
+  const candidateID = "msg_candidate"
+  const summaryID = "msg_summary"
+  const stored = {
+    id: candidateID,
+    type: "compaction" as const,
+    status: "completed" as const,
+    reason: "manual" as const,
+    summary: "Summary",
+    candidateID,
+    summaryID,
+    published: false,
+    metadata: { checkpointEvidence: "legacy-replay-unproven" },
+    time: { created: 10 },
+  }
+  let refreshes = 0
+  using fixture = setup(async (request) => {
+    if (request.url.includes("/message")) {
+      refreshes++
+      return Response.json({ data: [stored], cursor: {} })
+    }
+    return undefined
+  })
+  fixture.emit({
+    ...event,
+    type: "session.compaction.started",
+    data: { sessionID, reason: "manual", candidateID },
+  })
+  fixture.emit({
+    ...event,
+    metadata: { checkpointEvidence: "legacy-replay-unproven" },
+    type: "session.compaction.ended",
+    data: {
+      sessionID,
+      reason: "manual",
+      text: "Summary",
+      candidateID,
+      summaryID,
+      checkpointMetadata: {},
+    },
+  })
+  expect(fixture.data.session.message.list(sessionID)).toMatchObject([
+    { id: candidateID, status: "completed", summaryID, published: false },
+  ])
+  fixture.emit({
+    ...event,
+    type: "session.compaction.published",
+    data: { sessionID, candidateID, summaryID },
+  })
+  expect(fixture.data.session.message.list(sessionID)).toMatchObject([
+    { id: candidateID, status: "completed", published: false },
+  ])
+  await wait(() => refreshes > 0)
+  expect(fixture.data.session.message.list(sessionID)).toMatchObject([
+    { id: candidateID, status: "completed", published: false },
+  ])
+})
+
+test("a publication without the exact completed candidate does not fabricate a row", () => {
+  using fixture = setup()
+  fixture.emit({
+    ...event,
+    type: "session.compaction.published",
+    data: { sessionID, candidateID: "msg_missing", summaryID: "msg_summary" },
+  })
+  expect(fixture.data.session.message.list(sessionID)).toEqual([])
+})
+
 const sessionID = "ses_compact"
 const event = { id: "evt_compact", created: 10, durable: { aggregateID: sessionID, seq: 1, version: 1 } }
 const item = (id: string, timeCreated = 10): SessionInboxCompaction => ({

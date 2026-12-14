@@ -1,11 +1,11 @@
-import { Service, type Endpoint, type EnsureOptions } from "@opencode/client/effect/service"
+import { Service, type Endpoint, type EnsureOptions, type ServiceTlsCaMode } from "@opencode/client/effect/service"
 import { ClientError, isUnauthorizedError, OpenCode } from "@opencode/client/promise"
 import { OPENCODE_VERSION } from "../version"
 import { Effect, Option, Redacted } from "effect"
-import { Server, Standalone } from "../commands/commands"
+import { managedTlsCaRequirement, Server as ServerFlag, Standalone as StandaloneFlag } from "../commands/commands"
 import { Env } from "../env"
 import { ServiceConfig } from "./service-config"
-import { start } from "./standalone"
+import { Standalone } from "./standalone"
 import { errorMessage } from "../util/error"
 
 export type Args = {
@@ -15,6 +15,8 @@ export type Args = {
   /** Start the background service when none is running. When false, use a standalone server instead. */
   readonly autostart?: boolean
   readonly onStart?: EnsureOptions["onStart"]
+  /** Policy-neutral inspection of an existing managed connection; never imposes work acquisition. */
+  readonly diagnostic?: boolean
 }
 
 export type Resolved = {
@@ -22,11 +24,13 @@ export type Resolved = {
   readonly service?: ReturnType<typeof managedService>
   /** A private server started for this command alone. */
   readonly standalone?: boolean
+  /** The verified TLS CA mode this local managed connection imposes on managed work. */
+  readonly requiredTlsCaMode?: ServiceTlsCaMode
 }
 
 export const resolve = Effect.fn("cli.server-connection.resolve")(function* (args: Args = {}) {
-  const serverFlag = yield* Effect.serviceOption(Server).pipe(Effect.map(Option.flatten))
-  const standaloneFlag = yield* Effect.serviceOption(Standalone)
+  const serverFlag = yield* Effect.serviceOption(ServerFlag).pipe(Effect.map(Option.flatten))
+  const standaloneFlag = yield* Effect.serviceOption(StandaloneFlag)
   const server = args.server ?? Option.getOrUndefined(serverFlag)
   const standalone = args.standalone ?? Option.getOrElse(standaloneFlag, () => false)
   if (server !== undefined && standalone)
@@ -46,24 +50,44 @@ export const resolve = Effect.fn("cli.server-connection.resolve")(function* (arg
       process.stderr.write(
         `Warning: Server at ${endpoint.url} has version ${health.version}; this client is ${OPENCODE_VERSION}. Continuing anyway.\n`,
       )
-    return { endpoint } satisfies Resolved
+    return { endpoint, service: undefined, requiredTlsCaMode: undefined } satisfies Resolved
   }
   if (standalone || (yield* ServiceConfig.read()).disabled === true) {
-    return { endpoint: yield* start(), standalone: true } satisfies Resolved
+    return {
+      endpoint: yield* Standalone.start(),
+      service: undefined,
+      standalone: true,
+      requiredTlsCaMode: undefined,
+    } satisfies Resolved
   }
 
   const mismatch = args.mismatch ?? "ignore"
+  const requiredTlsCaMode = args.diagnostic ? undefined : yield* managedTlsCaRequirement()
   const options = yield* ServiceConfig.options({ checkVersion: mismatch !== "ignore" })
+  const managed = requiredTlsCaMode === undefined ? options : { ...options, requiredTlsCaMode }
   if (args.autostart === false) {
-    const endpoint = yield* Service.discover({ ...options, version: undefined })
-    if (!endpoint) return { endpoint: yield* start(), standalone: true } satisfies Resolved
-    return { endpoint, service: managedService(options) } satisfies Resolved
+    const endpoint = yield* Service.discover({ ...managed, version: undefined })
+    if (!endpoint)
+      return {
+        endpoint: yield* Standalone.start(),
+        service: undefined,
+        standalone: true,
+        requiredTlsCaMode: undefined,
+      } satisfies Resolved
+    return {
+      endpoint,
+      service: managedService(managed),
+      requiredTlsCaMode,
+    } satisfies Resolved
   }
   return {
-    endpoint: yield* resolveManaged({ ...options, onStart: args.onStart }, mismatch),
-    service: managedService(options),
+    endpoint: yield* resolveManaged({ ...managed, onStart: args.onStart }, mismatch),
+    service: managedService(managed),
+    requiredTlsCaMode,
   } satisfies Resolved
 })
+
+export { managedTlsCaRequirement }
 
 function managedService(options: EnsureOptions) {
   const reconnectOptions = { ...options, version: undefined }

@@ -4,6 +4,11 @@ import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
 import { makeRequest, options, untilEmpty, waitForAskPermission } from "./fixture/interactions"
+import { verifyTlsCaMode } from "@opencode/util/tls-ca"
+
+// The production route graph verifies the TLS CA mode on server-info reads; name it here instead of
+// depending on another test file's load order under sharded runs.
+verifyTlsCaMode("bundled")
 
 // Forms and permission requests are in-memory per Location. A move leaves them behind in the
 // source Location while every session-scoped route resolves the destination, so the session's

@@ -30,6 +30,9 @@ import { Shell } from "@opencode/core/shell"
 import { Job } from "@opencode/core/job"
 import { KV } from "@opencode/core/kv"
 import { Mcp } from "@opencode/core/mcp/index"
+import { ResourceCoordination } from "@opencode/core/effect/resource-coordination"
+import { SessionGenerationAdmission } from "@opencode/core/session/generation-admission"
+import { FallbackRuntimeIntent } from "@opencode/core/config/fallback-runtime-intent"
 import { Global } from "@opencode/util/global"
 import { FSUtil } from "@opencode/util/fs-util"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
@@ -138,7 +141,24 @@ export function createRoutes(
   serviceURLs: () => ReadonlyArray<string> = () => [],
   overrides: LayerNode.Replacements = [],
 ) {
-  return makeRoutes(options.password ? Option.some(options.password) : Option.none(), options, serviceURLs, overrides)
+  return makeRoutes(
+    options.password ? Option.some(options.password) : Option.none(),
+    options,
+    serviceURLs,
+    overrides,
+    false,
+  )
+}
+
+/** Workerd retains server authentication but uses the runtime's ambient TLS policy. */
+export function createWorkerdRoutes(options: ServerOptions, overrides: LayerNode.Replacements) {
+  return makeRoutes(
+    options.password ? Option.some(options.password) : Option.none(),
+    options,
+    () => [],
+    overrides,
+    true,
+  )
 }
 
 type InstanceNode = LayerNode.Provider<Instance.Service, never, typeof Node.tags.values.global>
@@ -158,6 +178,7 @@ export function createEmbeddedRoutes(
     options,
     () => [],
     instances ? [Instance.node.replace(instances), ...overrides] : overrides,
+    true,
   )
 }
 
@@ -167,6 +188,8 @@ function makeRoutes(
   serviceURLs: () => ReadonlyArray<string>,
   // Runtime-profile replacements (e.g. workerd) applied after the standard set, so later entries win.
   overrides: LayerNode.Replacements,
+  // Only a CLI-controlled host can attest to its verified TLS policy.
+  embedded: boolean,
 ) {
   const auth = ServerAuth.Config.configLayer({ password })
   // Code Mode `opencode://` fetches go straight to this router, set once the router below is built. They carry the
@@ -226,17 +249,81 @@ function makeRoutes(
       }),
     ),
   ]
-  const build = (overrides: LayerNode.Replacements) =>
-    AppNodeBuilder.build(applicationServices, [...standard, ...overrides])
-  const serviceLayer = options.simulation
-    ? Layer.unwrap(
-        Effect.gen(function* () {
-          const { simulationReplacements } = yield* Effect.promise(() => import("@opencode/simulation/backend"))
-          const simulation = yield* simulationReplacements({ version: App.make(options.app).version })
-          return build([...overrides, ...simulation])
-        }),
-      )
-    : build(overrides)
+  const build = (hostOverrides: LayerNode.Replacements, bound: LayerNode.Replacements = []) =>
+    AppNodeBuilder.build(applicationServices, [...standard, ...hostOverrides, ...bound])
+
+  const resourceBound = Effect.fn("Routes.resourceBound")(function* (hostOverrides: LayerNode.Replacements) {
+    const scope = yield* Effect.scope
+    const effective = yield* Layer.buildWithMemoMap(
+      LayerNode.compile(LayerNode.group([Global.node, FSUtil.node]), {
+        replacements: [...standard, ...hostOverrides],
+      }),
+      Layer.makeMemoMapUnsafe(),
+      scope,
+    )
+    const global = Context.get(effective, Global.Service)
+    const fs = Context.get(effective, FSUtil.Service)
+
+    const disabled =
+      options.config?.writable === false ||
+      fs.configWriteBlocked === true ||
+      (!options.config?.directory && (options.config?.content !== undefined || options.config?.file !== undefined))
+
+    const identity = disabled
+      ? Option.none()
+      : yield* FSUtil.identifyConfigResource(fs, global.config).pipe(
+          Effect.map(Option.some),
+          Effect.catch((error) =>
+            Effect.logWarning("Config writer resource could not be established", {
+              error,
+            }).pipe(Effect.as(Option.none())),
+          ),
+        )
+
+    if (Option.isNone(identity)) {
+      return build(hostOverrides, [
+        Global.node.replace(Layer.succeed(Global.Service, global)),
+        FSUtil.node.replace(
+          Layer.succeed(
+            FSUtil.Service,
+            FSUtil.Service.of({
+              ...fs,
+              configWriteBlocked: true,
+            }),
+          ),
+        ),
+      ])
+    }
+
+    const resource = identity.value
+    const pair = yield* ResourceCoordination.borrow(resource.namespace, resource.directoryKey)
+
+    return build(hostOverrides, [
+      Global.node.replace(
+        Layer.succeed(
+          Global.Service,
+          Global.Service.of({
+            ...global,
+            config: resource.directory,
+          }),
+        ),
+      ),
+      FSUtil.node.replace(Layer.succeed(FSUtil.Service, fs)),
+      SessionGenerationAdmission.node.replace(Layer.succeed(SessionGenerationAdmission.Service, pair.admission)),
+      FallbackRuntimeIntent.node.replace(Layer.succeed(FallbackRuntimeIntent.Service, pair.fallbackIntent)),
+    ])
+  })
+
+  const serviceLayer = Layer.unwrap(
+    Effect.gen(function* () {
+      if (!options.simulation) return yield* resourceBound(overrides)
+      const { simulationReplacements } = yield* Effect.promise(() => import("@opencode/simulation/backend"))
+      const simulation = yield* simulationReplacements({
+        version: App.make(options.app).version,
+      })
+      return yield* resourceBound([...overrides, ...simulation])
+    }),
+  )
   return serviceLayer.pipe(
     Layer.flatMap((context) => {
       const services = Layer.succeedContext(context)
@@ -251,7 +338,11 @@ function makeRoutes(
             WellKnown.Service,
           )(context),
         ),
-        ServerInfo.layer(serviceURLs, Context.get(context, Global.Service).tmp, options.app),
+        (embedded ? ServerInfo.embeddedLayer : ServerInfo.layer)(
+          serviceURLs,
+          Context.get(context, Global.Service).tmp,
+          options.app,
+        ),
       )
       const api = HttpApiBuilder.layer(Api, { openapiPath: "/openapi.json" }).pipe(
         Layer.provide(handlers.pipe(Layer.provide(services), Layer.provide(Layer.succeed(CorsConfig, options)))),

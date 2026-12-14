@@ -33,7 +33,8 @@ import {
   type ToolMessage,
   type UsageInput,
 } from "@opencode/ai/effect"
-import { Api, ProviderShared, RequestExecutor } from "@opencode/ai/internal"
+import { Api, ProviderShared } from "@opencode/ai/internal"
+import { RequestExecutor, generationSuperseded, type GenerationDispatch, type Transport } from "@opencode/ai/route"
 import { isRecord } from "@opencode/util/record"
 import { Cause, Context, Effect, Layer, Option, Schema, Scope, Stream, Struct } from "effect"
 import { makeParser } from "effect/encoding/Sse"
@@ -194,10 +195,18 @@ function prepareOptions(model: RuntimeInfo, pkg: string, outbound: Fetch, bearer
     if (certified) Object.assign(opts, certified.init, { redirect: "error" })
     const send: Fetch = certified ? certified.fetch : isFetch(customFetch) ? customFetch : outbound
     const middleware = httpMiddleware.getStore()
+    const selected: Fetch =
+      middleware?.dispatch === undefined
+        ? send
+        : async (input, init) => {
+            if (!(await Effect.runPromiseWith(middleware.context)(middleware.dispatch!.accept)))
+              throw generationSuperseded()
+            return send(input, init)
+          }
     const res = await (
-      middleware
-        ? throughMiddleware(middleware, send, target.input, { ...opts, timeout: false })
-        : send(target.input, { ...opts, timeout: false })
+      middleware?.http
+        ? throughMiddleware({ ...middleware, http: middleware.http }, send, target.input, { ...opts, timeout: false })
+        : selected(target.input, { ...opts, timeout: false })
     ).finally(() => clearTimeout(headerTimer))
     if (timeouts.chunkTimeout === false) return res
     return wrapSSE(res, timeouts.chunkTimeout, chunks)
@@ -211,11 +220,15 @@ type Fetch = (input: Parameters<typeof fetch>[0], init?: BunFetchRequestInit) =>
 const isFetch = (value: unknown): value is Fetch => typeof value === "function"
 
 // HTTP hook middleware is scoped to one model request, but the SDK's fetch is baked into the
-// cached language model, so the active middleware rides along in async context instead.
-const httpMiddleware = new AsyncLocalStorage<{ http: HttpMiddleware; context: Context.Context<never> }>()
+// cached language model, so the active middleware and physical-generation claim ride along in async context instead.
+const httpMiddleware = new AsyncLocalStorage<{
+  http?: HttpMiddleware
+  context: Context.Context<never>
+  dispatch?: GenerationDispatch
+}>()
 
 function throughMiddleware(
-  store: { http: HttpMiddleware; context: Context.Context<never> },
+  store: { http: HttpMiddleware; context: Context.Context<never>; dispatch?: GenerationDispatch },
   send: Fetch,
   input: Parameters<typeof fetch>[0],
   init: BunFetchRequestInit,
@@ -227,27 +240,40 @@ function throughMiddleware(
       // Hooks see a byte body like on the native route, so they may convert it to a web Request
       // as many times as they like without contending for one stream.
       const body = request.body ? new Uint8Array(yield* Effect.promise(() => request.arrayBuffer())) : undefined
-      const response = yield* store.http(
-        body
-          ? HttpClientRequest.bodyUint8Array(
-              HttpClientRequest.fromWeb(request),
-              body,
-              request.headers.get("content-type") ?? undefined,
-            )
-          : HttpClientRequest.fromWeb(request),
-        (sent) =>
-          Effect.gen(function* () {
-            const web = yield* HttpClientRequest.toWeb(sent)
-            const response = yield* Effect.tryPromise(async () =>
-              send(web.url, {
-                ...init,
-                method: web.method,
-                headers: web.headers,
-                body: web.body ? await web.arrayBuffer() : undefined,
-              }),
-            )
-            return HttpClientResponse.fromWeb(sent, response)
-          }).pipe(Effect.mapError(toError)),
+      const dispatch = store.dispatch
+      // Independent hook traffic must not inherit the parent model attempt or re-enter the same HTTP hook.
+      const hookStore = { ...store, http: undefined, dispatch: undefined }
+      const response = yield* Effect.promise(() =>
+        httpMiddleware.run(hookStore, () =>
+          Effect.runPromiseWith(store.context)(
+            store.http(
+              body
+                ? HttpClientRequest.bodyUint8Array(
+                    HttpClientRequest.fromWeb(request),
+                    body,
+                    request.headers.get("content-type") ?? undefined,
+                  )
+                : HttpClientRequest.fromWeb(request),
+              (sent) =>
+                Effect.gen(function* () {
+                  const web = yield* HttpClientRequest.toWeb(sent)
+                  // The body is fully extracted before the physical-generation gate: only the selected send is claimed.
+                  const body = web.body ? yield* Effect.promise(() => web.arrayBuffer()) : undefined
+                  if (dispatch !== undefined && !(yield* dispatch.accept))
+                    return yield* Effect.fail(generationSuperseded())
+                  const response = yield* Effect.tryPromise(async () =>
+                    send(web.url, {
+                      ...init,
+                      method: web.method,
+                      headers: web.headers,
+                      body,
+                    }),
+                  )
+                  return HttpClientResponse.fromWeb(sent, response)
+                }).pipe(Effect.mapError(toError)),
+            ),
+          ),
+        ),
       )
       const stream = [204, 205, 304].includes(response.status)
         ? null
@@ -449,9 +475,14 @@ function modelFromLanguage(info: RuntimeInfo, language: LanguageModelV3) {
       id: "ai-sdk",
       prepare: (input) =>
         Effect.succeed({ body: input.body as LanguageModelV3CallOptions, middleware: input.middleware }),
-      execute: (prepared: { readonly body: LanguageModelV3CallOptions; readonly middleware?: HttpMiddleware }) =>
+      execute: (
+        prepared: { readonly body: LanguageModelV3CallOptions; readonly middleware?: HttpMiddleware },
+        _request: LLMRequest,
+        _runtime: Transport.TransportRuntime,
+        options?: Transport.TransportExecuteOptions,
+      ) =>
         Effect.succeed({
-          frames: streamLanguage(language, prepared.body, prepared.middleware).pipe(
+          frames: streamLanguage(language, prepared.body, prepared.middleware, options?.dispatch).pipe(
             Stream.map((event) => new Emitted(event)),
           ),
         }),
@@ -761,14 +792,22 @@ function metadataProviderOptions(input: NativeMetadata | undefined): SharedV3Pro
   return Object.fromEntries(Object.entries(input).map(([key, value]) => [key, jsonObject(value)]))
 }
 
-function streamLanguage(language: LanguageModelV3, options: LanguageModelV3CallOptions, http?: HttpMiddleware) {
+function streamLanguage(
+  language: LanguageModelV3,
+  options: LanguageModelV3CallOptions,
+  http?: HttpMiddleware,
+  dispatch?: GenerationDispatch,
+) {
   const state: StreamState = { toolNames: {}, open: {} }
   return Stream.unwrap(
     Effect.gen(function* () {
       const context = yield* Effect.context<never>()
+      const store =
+        http !== undefined || dispatch !== undefined
+          ? { ...(http === undefined ? {} : { http }), context, ...(dispatch === undefined ? {} : { dispatch }) }
+          : undefined
       return yield* Effect.tryPromise({
-        try: () =>
-          http ? httpMiddleware.run({ http, context }, () => language.doStream(options)) : language.doStream(options),
+        try: () => (store ? httpMiddleware.run(store, () => language.doStream(options)) : language.doStream(options)),
         catch: (error) => llmError(error, "request"),
       })
     }).pipe(

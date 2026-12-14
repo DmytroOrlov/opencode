@@ -6,6 +6,11 @@ import { HttpEffect, HttpRouter, HttpServer } from "effect/http"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { createRoutes } from "../src/routes"
+import { verifyTlsCaMode } from "@opencode/util/tls-ca"
+
+// The production route graph verifies the TLS CA mode on server-info reads; name it here instead of
+// depending on another test file's load order under sharded runs.
+verifyTlsCaMode("bundled")
 
 it.live(
   "catalog reads answer while plugins are still activating",

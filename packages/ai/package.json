@@ -23,6 +23,9 @@
     "./testing": "./src/testing.ts",
     "./experimental": "./src/experimental.ts",
     "./internal": "./src/internal.ts",
+    "./telemetry/mlx": "./src/telemetry/mlx.ts",
+    "./telemetry/splash": "./src/telemetry/splash.ts",
+    "./route": "./src/route.ts",
     "./providers": "./src/providers.ts",
     "./providers/alibaba": "./src/providers/alibaba.ts",
     "./providers/alibaba/chat": "./src/providers/alibaba/chat.ts",
@@ -175,6 +178,7 @@
     "@smithy/eventstream-codec": "4.2.14",
     "@smithy/util-utf8": "4.2.2",
     "@opencode/schema": "workspace:*",
+    "@opencode/util": "workspace:*",
     "aws4fetch": "1.0.20",
     "effect": "catalog:",
     "google-auth-library": "10.9.1"

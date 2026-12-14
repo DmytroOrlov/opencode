@@ -266,6 +266,13 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
     return result
   }
 
+  // Manual dialog toggles for the current generation, by plugin id. A reconcile that re-derives the
+  // same generation must not undo them: watch bursts and server-list refreshes are not config edits,
+  // so without this every such reconcile resurrects a plugin the user turned off (the desired enabled
+  // defaults to true). A changed config directive or a changed generation supersedes the override.
+  const manual = new Map<string, boolean>()
+  let manualDirective = JSON.stringify(config.data.plugins ?? null)
+
   // Hot-reload local plugin sources: watch the discovery directory and any
   // local entrypoints (see watch.ts for the mechanics), debounced into a
   // serialized reconcile so bursts of events rebuild the generation once.
@@ -414,6 +421,21 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
       })
     }
 
+    // Manual toggles stand for an unchanged generation; a changed config directive clears them first,
+    // and a changed generation drops the one it no longer matches.
+    const directive = JSON.stringify(config.data.plugins ?? null)
+    if (directive !== manualDirective) {
+      manual.clear()
+      manualDirective = directive
+    }
+    for (const item of desired.values()) {
+      const override = manual.get(item.plugin.id)
+      if (override === undefined) continue
+      const registration = store.registrations[item.plugin.id]
+      if (registration && sameGeneration(registration, item)) item.enabled = override
+      else manual.delete(item.plugin.id)
+    }
+
     // Compare: unchanged plugins are never touched, and a fully unchanged
     // generation is a no-op, so spurious watch events cost nothing.
     const currentIds = Object.keys(store.registrations)
@@ -433,9 +455,9 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
       : desiredIds.filter((id) => {
           const registration = store.registrations[id]!
           const item = desired.get(id)!
-          // enabled derives from config directives alone, so config wins over
-          // manual dialog toggles on every reconcile — the same semantics
-          // config saves had before hot reload existed, just more frequent.
+          // A changed generation always swaps. For an unchanged generation the desired enabled
+          // already carries any manual override (applied above), and a config directive change
+          // cleared overrides before that, so a remaining active mismatch is a real change.
           return !sameGeneration(registration, item) || registration.active !== item.enabled
         })
 
@@ -628,8 +650,15 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
         inlineMath,
         // Manual dialog toggles join the same chain as reconciles so a
         // toggle mid-reload cannot mix registrations across generations.
-        activate: (id) => enqueue(() => activate(id)),
-        deactivate: (id) => enqueue(() => deactivate(id)),
+        activate: (id) => {
+          if (store.registrations[id]) manual.set(id, true)
+          // A reconcile ahead in the chain may already have applied the toggle; the goal state counts.
+          return enqueue(() => activate(id)).then((ok) => ok || store.registrations[id]?.active === true)
+        },
+        deactivate: (id) => {
+          if (store.registrations[id]) manual.set(id, false)
+          return enqueue(() => deactivate(id)).then((ok) => ok || store.registrations[id]?.active === false)
+        },
       }}
     >
       {props.children}

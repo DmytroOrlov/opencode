@@ -48,7 +48,7 @@ test("home commands do not wait for session search", async ({ page }) => {
 
 test("finds a setting and opens Settings with its row in view and highlighted", async ({ page }) => {
   await openPaletteWorkspace(page)
-  await page.keyboard.press("Control+K")
+  await page.keyboard.press("ControlOrMeta+K")
   const dialog = page.getByRole("dialog")
   const input = dialog.getByRole("combobox")
   await expect(input).toBeFocused()
@@ -858,6 +858,21 @@ test("command palette finds and opens a session by ID across servers from Home a
   await expect(dialog).toHaveCount(0)
   await expect(page.getByRole("heading", { name: "Remote server session", exact: true })).toBeVisible()
   await expect(page.locator('[data-component="composer-editor"]')).toBeEditable()
+  // The preparing composer is editable before the ready page commits; the timeline only renders once
+  // the session is ready. Its palette registration (inside the session's file context) commits shortly
+  // after the timeline paints during cross-server navigation, so poll the placeholder condition itself
+  // instead of pressing once at paint time and landing on the shell registration.
+  await expect(page.locator('[data-slot="session-timeline-scroll"]')).toBeVisible()
+  await expect
+    .poll(async () => {
+      await page.keyboard.press(shortcut)
+      await expect(input).toBeFocused()
+      const placeholder = await input.getAttribute("placeholder")
+      await page.keyboard.press("Escape")
+      await expect(dialog).toHaveCount(0)
+      return placeholder
+    })
+    .toBe("Search files, commands, and sessions")
 
   await page.keyboard.press(shortcut)
   await expect(input).toBeFocused()

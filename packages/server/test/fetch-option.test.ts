@@ -9,6 +9,11 @@ import { waitUntil } from "../../core/test/lib/eventually"
 import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { createRoutes } from "../src/routes"
+import { verifyTlsCaMode } from "@opencode/util/tls-ca"
+
+// The production route graph verifies the TLS CA mode on server-info reads; name it here instead of
+// depending on another test file's load order under sharded runs.
+verifyTlsCaMode("bundled")
 
 // `.invalid` never resolves, so only the embedder's fetch can answer these.
 const consoleServer = "https://console.invalid"

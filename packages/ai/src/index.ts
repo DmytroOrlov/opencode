@@ -1,4 +1,4 @@
-import { Effect, ManagedRuntime, Schema, Stream } from "effect"
+import { Effect, Layer, ManagedRuntime, Schema, Stream } from "effect"
 import { fetchLayer, layerWith, middleware, withMiddleware, type Services } from "./ai.js"
 import { Decision, type DecisionModel, type DecisionQuestions, type DecisionRequestInput } from "./decision.js"
 import { Embedding, type EmbeddingModel, type EmbeddingRequestInput } from "./embedding.js"
@@ -14,6 +14,7 @@ import {
   type TriggerCompactOptions,
 } from "./route/client.js"
 import { RequestExecutor } from "./route/executor.js"
+import { CurrentSseRequest, type SseTransportSummary } from "./route/transport/http.js"
 import {
   AIError,
   InvalidRequestError,
@@ -63,6 +64,8 @@ import { Video, type VideoModel, type VideoRequest, type VideoRequestInput } fro
  * so importing this module does not.
  */
 export interface ClientOptions {
+  /** Hosts the client over this layer instead of the fetch/middleware layer; inject a recorder or sink here. */
+  readonly layer?: Layer.Layer<Services>
   /** Sends every provider request and download; defaults to `globalThis.fetch`. */
   readonly fetch?: typeof globalThis.fetch
   /** Runs on every request the client makes, outside any per-call `middleware`. */
@@ -111,25 +114,51 @@ const abortEffect = (signal: AbortSignal | undefined) =>
       })
 
 const make = (options: ClientOptions = {}) => {
-  const runtime = ManagedRuntime.make(clientLayer(options))
+  const runtime = ManagedRuntime.make(options.layer ?? clientLayer(options))
 
   const run = <A, E>(effect: Effect.Effect<A, E, Services>, options?: RunOptions) =>
-    runtime.runPromise(Effect.raceFirst(scoped(effect, options?.middleware), abortEffect(options?.signal)))
-
-  const iterate = <A, E>(stream: Stream.Stream<A, E, Services>, options?: RunOptions): AsyncIterable<A> =>
-    Stream.toAsyncIterable(
-      Stream.unwrap(
-        runtime.contextEffect.pipe(
-          Effect.map(
-            (context): Stream.Stream<A, unknown> =>
-              scoped(stream, options?.middleware).pipe(
-                Stream.interruptWhen(abortEffect(options?.signal)),
-                Stream.provideContext(context),
-              ),
-          ),
+    runtime.runPromise(
+      Effect.raceFirst(
+        scoped(effect, options?.middleware).pipe(
+          Effect.provideService(CurrentSseRequest, {
+            signal: options?.signal,
+          }),
         ),
+        abortEffect(options?.signal),
       ),
     )
+
+  const iterate = <A, E>(stream: Stream.Stream<A, E, Services>, options?: RunOptions): AsyncIterable<A> => ({
+    [Symbol.asyncIterator]() {
+      let returned = false
+      const iterator = Stream.toAsyncIterable(
+        Stream.unwrap(
+          runtime.contextEffect.pipe(
+            Effect.map(
+              (context): Stream.Stream<A, unknown> =>
+                scoped(stream, options?.middleware).pipe(
+                  Stream.provideService(CurrentSseRequest, {
+                    signal: options?.signal,
+                    consumerReturned: () => returned,
+                  }),
+                  Stream.interruptWhen(abortEffect(options?.signal)),
+                  Stream.provideContext(context),
+                ),
+            ),
+          ),
+        ),
+      )[Symbol.asyncIterator]()
+
+      return {
+        next: () => iterator.next(),
+        return: () => {
+          returned = true
+          return iterator.return!()
+        },
+        throw: (error?: unknown) => iterator.throw!(error),
+      }
+    },
+  })
 
   function generate<
     const Model extends LanguageModel,
@@ -406,6 +435,19 @@ const scoped = <Self extends Effect.Effect<unknown, unknown, unknown> | Stream.S
   self: Self,
   middleware: FetchMiddleware | undefined,
 ) => (middleware === undefined ? self : withMiddleware(fromFetch(middleware))(self))
+
+/** @internal — adapts host/test diagnostic delivery without retaining an Effect waiter. */
+export const adaptSseDiagnosticSink =
+  (callback: (summary: SseTransportSummary) => void | PromiseLike<void>) => (summary: SseTransportSummary) =>
+    Effect.sync(() => {
+      try {
+        const delivery = callback(summary)
+        // Attach rejection handling in the same synchronous handoff. Never await or adopt delivery into Effect.
+        void Promise.resolve(delivery).catch(() => undefined)
+      } catch {
+        // Observational delivery cannot fail the request.
+      }
+    })
 
 const fileError = (message: string, cause: unknown) =>
   new AIError({ reason: new InvalidRequestError({ message, cause }) })
