@@ -830,6 +830,7 @@ test("command palette finds and opens a session by ID across servers from Home a
   const remoteID = "ses_dc99b02a4ffewLjRLvd2CpSsmr"
   await mockRemoteServer(page, {
     name: "Remote",
+    findFiles: ({ query }) => (query === "remote-only" ? [{ path: "remote-only.ts", type: "file" }] : []),
     sessions: [
       {
         id: remoteID,
@@ -865,6 +866,8 @@ test("command palette finds and opens a session by ID across servers from Home a
   await page.keyboard.press(shortcut)
   await expect(input).toBeFocused()
   await expect(input).toHaveAttribute("placeholder", "Search files, commands, and sessions")
+  await input.fill("remote-only")
+  await expect(dialog.getByRole("option", { name: /remote-only\.ts/ })).toBeVisible()
   await input.fill(paletteSession.id)
   const localOption = dialog.getByRole("option", { name: /Palette fixture session/ })
   await expect(localOption).toHaveAttribute("aria-selected", "true")
