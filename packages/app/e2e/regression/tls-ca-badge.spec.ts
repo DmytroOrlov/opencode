@@ -625,6 +625,7 @@ test("project-navigation Home binds its resolved loading target and keeps the ba
   page,
 }) => {
   const absent = "http://127.0.0.1:4999"
+
   const { alias } = await setup(page, {
     aDefaults: { sidecar: {} },
     seed: {
@@ -634,9 +635,11 @@ test("project-navigation Home binds its resolved loading target and keeps the ba
       },
     },
   })
+
   const projects = await holdRoute(page, (url) => url.origin === A && url.pathname === "/api/project", {
     method: "GET",
   })
+
   try {
     await page.goto(fixtureUrl())
     await projects.arrived
@@ -657,12 +660,14 @@ test("project-navigation Home binds its resolved loading target and keeps the ba
     await openSettingsFromSidebar(page)
     const settings = page.getByTestId("settings-screen")
     const layout = settings.locator('[data-action="settings-tab-position"]')
+
     if (await layout.count()) {
       await layout.click()
       await page.getByRole("option", { name: "Top tabs", exact: true }).click()
     } else {
       await settings.getByText("Top tabs", { exact: true }).click()
     }
+
     await expect
       .poll(() => page.evaluate((key) => window.__tlsCaFixture!.health(key), A))
       .toEqual({ type: "healthy", tlsCaMode: "bundled" })

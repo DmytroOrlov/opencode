@@ -66,6 +66,7 @@ export function fileStreamUrl(
 function directMediaUrl(url: URL, admission: ServerConnection.SidecarAdmission | undefined) {
   // Denied generations fall back to the rejecting SDK. Independent connections stay unmarked.
   if (admission?.status === "denied") return
+
   if (admission?.status === "accepted")
     url.searchParams.set(SIDECAR_DIRECT_GENERATION_PARAM, String(admission.generation))
 
@@ -84,7 +85,9 @@ export function machineFileStreamUrl(
   if (server.password) return
 
   const url = machineFileURL(server.url, path)
+
   if (!url) return
+
   return directMediaUrl(new URL(url), admission)
 }
 

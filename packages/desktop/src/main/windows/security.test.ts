@@ -192,11 +192,14 @@ test("machine media HEAD and Range stay bound to the original sidecar across den
   const first = SidecarCredentials.set({ ...server, password: "first" })
   const old = machineFileStreamUrl(server, path, first.admission)!
   const local = fileStreamUrl(server, { directory: "/work", path: "a.mp4" }, first.admission)!
+
   const head = (url: string) =>
     headStreamedFile(
       async (target, init) => {
         expect(init.method).toBe("HEAD")
+
         if (!wiring.send(target).sent) throw new TypeError("Retired media URL")
+
         return new Response(null, { status: 200 })
       },
       url,
@@ -214,6 +217,7 @@ test("machine media HEAD and Range stay bound to the original sidecar across den
   expect(machineFileStreamUrl(server, path, denied.admission)).toBeUndefined()
 
   const next = SidecarCredentials.set({ ...server, password: "next" })
+
   for (const retired of [old, local]) {
     expect(wiring.request(retired)).toBe(true)
     expect(wiring.headers(retired)).toEqual({ cancel: true })

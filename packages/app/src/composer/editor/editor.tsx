@@ -250,6 +250,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
 
     return id.slice("attachment:".length)
   })
+
   const telemetryText = createMemo(() =>
     mode() === "normal" ? formatLiveTelemetry(props.telemetry?.live()?.measurement, i18n.locale()) : undefined,
   )

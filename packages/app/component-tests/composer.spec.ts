@@ -541,12 +541,15 @@ for (const direction of ["ltr", "rtl"]) {
           Math.abs((direction === "ltr" ? action.x - last.x - last.width : last.x - action.x - action.width) - 12),
         ).toBeLessThan(1)
         await page.keyboard.press("Enter")
+
         // Below the mobile breakpoint the variant picker opens in a bottom drawer instead of a menu.
         const picker =
           width < 768
             ? page.getByRole("dialog", { name: "Choose model variant", exact: true })
             : page.getByRole("menuitemradio", { name: "high", exact: true })
+
         await expect(width < 768 ? picker.getByRole("button", { name: "high", exact: true }) : picker).toBeVisible()
+
         if (width < 768) {
           // An Escape sent while the drawer is still opening can be lost with the transition; dismiss only
           // once the drawer has settled and focus has moved inside it, as operateFocusedControl does above.
@@ -562,10 +565,12 @@ for (const direction of ["ltr", "rtl"]) {
             )
             .toBe(true)
         }
+
         await page.keyboard.press("Escape")
         await expect(variant).toBeFocused()
         await expect(submit).toBeInViewport()
         await expect(add).toBeInViewport()
+
         // The drawer's overlay leaves with its exit transition and intercepts pointer input until it is gone.
         if (width < 768) await expect(page.locator("[data-corvu-drawer-overlay]")).toHaveCount(0)
         await add.click()

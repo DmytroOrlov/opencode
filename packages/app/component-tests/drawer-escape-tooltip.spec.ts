@@ -10,6 +10,7 @@ test("closes the variant drawer on one Escape after hover-opening the fallback c
     args: { alternate: "queue" },
     globals: { direction: "ltr" },
   })
+
   await page.setViewportSize({ width: 360, height: 720 })
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
   const controls = component.locator('[data-slot="composer-controls"]')
@@ -28,6 +29,7 @@ test("closes the variant drawer on one Escape after hover-opening the fallback c
       await page.waitForTimeout(900)
       await expect(page.locator('[data-component="tooltip-v2"]')).toHaveCount(0)
     }
+
     await variant.focus()
     await page.keyboard.press("Enter")
     const picker = page.getByRole("dialog", { name: "Choose model variant", exact: true })
