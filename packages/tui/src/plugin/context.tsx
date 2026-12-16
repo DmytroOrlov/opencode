@@ -273,6 +273,23 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
   const manual = new Map<string, boolean>()
   let manualDirective = JSON.stringify(config.data.plugins ?? null)
 
+  const toggle = (id: string, enabled: boolean) => {
+    const item = store.registrations[id]
+    const generation = item && { version: item.version, options: item.options }
+    const directive = manualDirective
+    return enqueue(async () => {
+      const current = store.registrations[id]
+      if (!current || !generation || directive !== manualDirective || !sameGeneration(current, generation)) return false
+      if (current.active !== enabled) {
+        const changed = await (enabled ? activate(id) : deactivate(id))
+        if (!changed) return false
+      }
+      // Publish only a successful action, in the same chain that owns the registration.
+      manual.set(id, enabled)
+      return true
+    })
+  }
+
   // Hot-reload local plugin sources: watch the discovery directory and any
   // local entrypoints (see watch.ts for the mechanics), debounced into a
   // serialized reconcile so bursts of events rebuild the generation once.
@@ -648,17 +665,8 @@ export function PluginProvider(props: ParentProps<{ packages: PackageSource; dir
         slots: { register: registerSlot, resolved },
         markdown,
         inlineMath,
-        // Manual dialog toggles join the same chain as reconciles so a
-        // toggle mid-reload cannot mix registrations across generations.
-        activate: (id) => {
-          if (store.registrations[id]) manual.set(id, true)
-          // A reconcile ahead in the chain may already have applied the toggle; the goal state counts.
-          return enqueue(() => activate(id)).then((ok) => ok || store.registrations[id]?.active === true)
-        },
-        deactivate: (id) => {
-          if (store.registrations[id]) manual.set(id, false)
-          return enqueue(() => deactivate(id)).then((ok) => ok || store.registrations[id]?.active === false)
-        },
+        activate: (id) => toggle(id, true),
+        deactivate: (id) => toggle(id, false),
       }}
     >
       {props.children}
