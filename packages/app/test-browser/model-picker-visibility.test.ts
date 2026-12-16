@@ -427,6 +427,7 @@ for (const method of ["show", "push"] as const) {
       let session!: ReturnType<typeof useDialog>
       const root = document.createElement("div")
       document.body.append(root)
+
       const cleanup = render(
         () =>
           createComponent(DialogProvider, {
@@ -445,6 +446,7 @@ for (const method of ["show", "push"] as const) {
           }),
         root,
       )
+
       cleanups.push(cleanup)
 
       const record = () => {
@@ -452,6 +454,7 @@ for (const method of ["show", "push"] as const) {
 
         return null
       }
+
       await home.show(() => {
         useDialogLayer()?.setExitDuration(held ? 60_000 : 0)
         onCleanup(() => {
@@ -462,18 +465,21 @@ for (const method of ["show", "push"] as const) {
         return record()
       }, undefined, "palette")
       const closed = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+
       const nested = (index: number) => () => {
         useDialogLayer()?.setExitDuration(held ? 60_000 : 0)
         onCleanup(closed[index].resolve)
 
         return record()
       }
+
       await session.push(nested(0), undefined, "nested")
       session.close("nested")
       await session.push(nested(1), undefined, "replacement")
       expect(seen).toEqual(["home", "home", "home"])
       session.close("replacement")
       home.close("palette")
+
       if (!held) await Promise.all([disposed.promise, ...closed.map((item) => item.promise)])
       expect(count).toBe(held ? 0 : 1)
       expect(session.active).toBeUndefined()
