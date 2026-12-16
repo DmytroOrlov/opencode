@@ -42,3 +42,36 @@ test("closes the variant drawer on one Escape after hover-opening the fallback c
     await expect(page.locator("[data-corvu-drawer-overlay]")).toHaveCount(0)
   }
 })
+
+test("a closing toolbar tooltip cannot consume the primary variant drawer Escape after Tab", async ({ mount, page }) => {
+  await page.setViewportSize({ width: 360, height: 720 })
+  const component = await mount("opencode-composer-flow--telemetry-lifecycle", {
+    args: { alternate: "queue", longLabels: true, working: true, step: "large", fallbackVariant: true },
+    globals: { direction: "rtl" },
+  })
+
+  await page.evaluate(() => {
+    // Hold only the outgoing tooltip animation. Drawer timing and input remain native.
+    document.addEventListener("animationstart", (event) => {
+      if (event.animationName !== "tooltipV2Out" || !(event.target instanceof HTMLElement)) return
+      for (const animation of event.target.getAnimations()) animation.pause()
+    })
+  })
+  const variant = component.getByRole("button", { name: "Choose model variant", exact: true })
+  await component.getByRole("textbox", { name: "Prompt", exact: true }).click()
+  for (let index = 0; index < 8 && !(await variant.evaluate((el) => el === document.activeElement)); index++) {
+    await page.keyboard.press("Tab")
+  }
+  await expect(variant).toBeFocused()
+  await page.keyboard.press("Enter")
+
+  const drawer = page.getByRole("dialog", { name: "Choose model variant", exact: true })
+  await expect(variant).toHaveAttribute("aria-expanded", "true")
+  await expect(drawer.getByRole("button", { name: /^default$/i })).toBeFocused()
+  await expect(drawer).not.toHaveAttribute("data-transitioning")
+  await page.keyboard.press("Escape")
+  await expect(drawer).toHaveCount(0)
+  await expect(variant).toHaveAttribute("aria-expanded", "false")
+  await expect(variant).toBeFocused()
+  await expect(page.locator("[data-corvu-drawer-overlay]")).toHaveCount(0)
+})

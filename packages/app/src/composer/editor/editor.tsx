@@ -1183,6 +1183,7 @@ function ComposerEditorAddMenu(props: {
 
   return (
     <Tooltip
+      contentClass="composer-toolbar-tooltip"
       placement="top"
       value={
         <>
@@ -1332,6 +1333,7 @@ function ComposerEditorSelect(props: {
   return (
     <Tooltip
       inactive={props.mobileDrawer && mobile()}
+      contentClass="composer-toolbar-tooltip"
       placement="top"
       value={
         <>

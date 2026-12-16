@@ -99,3 +99,10 @@
   background: transparent !important;
   box-shadow: none !important;
 }
+
+/* An exiting Kobalte tooltip still consumes Escape ahead of the mobile drawer opened after Tab. */
+@media (max-width: 767px) {
+  [data-component="tooltip-v2"].composer-toolbar-tooltip[data-closed] {
+    animation: none;
+  }
+}
