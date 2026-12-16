@@ -44,6 +44,7 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { aiClient, aiHttpClient } from "../../effect/app-node-platform.js"
 import { StepFailedError } from "../error.js"
 import { SessionRunnerRetry } from "./retry.js"
+import type { SessionRunnerModel } from "./model.js"
 import { SessionStep } from "./step.js"
 import { PersistentPty } from "../../persistent-pty/index.js"
 import { ToolOutput } from "../../tool-output.js"
@@ -78,13 +79,17 @@ const selectionRef = (choice: ConfigModel.Selection) =>
  * before the original model's send still supersedes it.
  */
 type Candidate = {
-  readonly ref: Model.Ref
+  readonly model: SessionRunnerModel.Resolved
   readonly observation: ConfigFallback.RecoveryObservation
 }
 
 /** Failed preparation excludes one resolved observation, not a dispatched model identity. */
 const preparationKey = (candidate: Candidate) =>
-  JSON.stringify([modelKey(candidate.ref), candidate.ref.variant ?? null, candidate.observation.preparationKey])
+  JSON.stringify([
+    modelKey(candidate.model.ref),
+    candidate.model.ref.variant ?? null,
+    candidate.observation.preparationKey,
+  ])
 
 const layer = Layer.effect(
   Service,
@@ -291,7 +296,7 @@ const layer = Layer.effect(
               }
               const ready = yield* restore(
                 Effect.gen(function* () {
-                  const selected = yield* prepareContext(sessionID)
+                  const selected = yield* prepareContext(yield* identify(sessionID))
                   // Delivery re-plans after preparation; only a fresh turn's entry may take a queued prompt.
                   const promoted = yield* inbox.promote(
                     sessionID,
@@ -323,12 +328,19 @@ const layer = Layer.effect(
       }
     })
 
-    const prepareContext = Effect.fn("SessionRunner.prepareContext")(function* (sessionID: SessionSchema.ID) {
+    const identify = Effect.fn("SessionRunner.identify")(function* (sessionID: SessionSchema.ID) {
       // Plugins can reload mid-turn; each step and retry must read the settled agents, models and skills.
       yield* plugins.awaitActivation
-      const selected = yield* context.select(sessionID)
+      return yield* context.identify(sessionID)
+    })
+
+    const prepareContext = Effect.fn("SessionRunner.prepareContext")(function* (
+      identity: SessionContext.Identity,
+      model?: SessionRunnerModel.Resolved,
+    ) {
+      const selected = yield* context.snapshot(identity, model)
       // A blocked initial instruction baseline must leave admitted input pending.
-      yield* InstructionState.prepare(db, bus, selected.instructions, sessionID)
+      yield* InstructionState.prepare(db, bus, selected.instructions, identity.session.id)
       return selected
     })
 
@@ -401,7 +413,7 @@ const layer = Layer.effect(
        * belongs to the generation that physically reached the provider, so a prepared candidate that is
        * superseded consumes nothing.
        */
-      const resolveFallback = Effect.fnUntraced(function* (selection: SessionContext.Selection) {
+      const resolveFallback = Effect.fnUntraced(function* (selection: SessionContext.Identity) {
         // The Config owner resolves staged/committed arbitration once and hands back an observation whose
         // currency this runner rechecks at each preparation boundary. An explicit null disables fallback;
         // an absent staged override falls back to the committed tier (or the legacy default).
@@ -418,7 +430,7 @@ const layer = Layer.effect(
           .resolveModel({ ...selection.session, model: fallback }, { kind: "primary", agent: selection.agent.id })
           .pipe(Effect.orElseSucceed(() => undefined))
         if (served === undefined) return { intent } as const
-        return { candidate: { ref: served.ref, observation: intent } satisfies Candidate, intent } as const
+        return { candidate: { model: served, observation: intent } satisfies Candidate, intent } as const
       })
       /**
        * FR-008's freshness half, asked at every boundary below: is the prepared generation still the newest
@@ -436,7 +448,7 @@ const layer = Layer.effect(
         // model's send is accepted. A newer accepted fallback then supersedes it rather than being ignored.
         return yield* freshIntent(forCandidate?.observation ?? preparationIntent)
       })
-      const chooseFallback = Effect.fnUntraced(function* (selection: SessionContext.Selection) {
+      const chooseFallback = Effect.fnUntraced(function* (selection: SessionContext.Identity) {
         while (true) {
           const resolved = yield* resolveFallback(selection)
 
@@ -446,7 +458,7 @@ const layer = Layer.effect(
           const candidate = resolved.candidate
           if (candidate === undefined) return { intent: resolved.intent } as const
 
-          const identity = modelKey(candidate.ref)
+          const identity = modelKey(candidate.model.ref)
           if (
             identity === modelKey(currentModel) ||
             attempted.has(identity) ||
@@ -478,7 +490,7 @@ const layer = Layer.effect(
         let loaded = initial
         initial = undefined
         if (loaded === undefined) {
-          const selection = yield* prepareContext(sessionID)
+          const selection = yield* identify(sessionID)
           // Resolved at the boundary where this attempt's retry backoff finished. A reload caused by pre-attempt
           // compaction keeps that candidate rather than choosing again, which could retarget the model or
           // consume the attempted-identity guard without dispatching anything.
@@ -491,15 +503,21 @@ const layer = Layer.effect(
           // disabled or unresolvable candidate ends the turn with the failure its failed attempt carried.
           if (pendingRecovery && candidate === undefined && distinctRecovery !== undefined)
             return yield* Effect.failCause(Cause.fail(distinctRecovery))
-          // A retry keeps the model attribution it started with: the fallback chosen for it, otherwise the model
-          // this request began on. Everything else in the reload is still re-read by `prepareContext`, so plugins,
-          // agents, tools, instructions and the history window behave exactly as the accepted reload tests require.
-          // A reload that is not a retry (pre-attempt or overflow compaction) keeps reading the current selection,
-          // which is what `reloads a model switch ...` and the overflow cases depend on.
-          const recoveryModel = candidate?.ref ?? (pendingRecovery ? requestModel : undefined)
-          const effectiveSelection = recoveryModel
-            ? { ...selection, session: { ...selection.session, model: recoveryModel } }
-            : selection
+          // The observation covers the whole unsent recovery, including a reload after auto-compaction.
+          // Once the attempt settles it is cleared, so overflow and ordinary continuations select afresh.
+          const recoveryModel =
+            candidate?.model ??
+            (preparationIntent
+              ? yield* context.resolveModel(
+                  { ...selection.session, model: requestModel },
+                  { kind: "primary", agent: selection.agent.id },
+                )
+              : undefined)
+          if (!(yield* fresh(candidate))) {
+            yield* superseded()
+            continue
+          }
+          const effectiveSelection = yield* prepareContext(selection, recoveryModel)
           loaded = yield* (retryAttempt === undefined
             ? loadContext(effectiveSelection)
             : context.load(effectiveSelection))
@@ -516,6 +534,7 @@ const layer = Layer.effect(
         if (compacted.status === "completed") {
           mediaLimits.clearSession(sessionID)
           assistantMessageID = SessionMessage.ID.create()
+          if (!(yield* fresh(candidate))) yield* superseded()
           continue
         }
         // Freshness checkpoint 3: automatic/preflight compaction has suspended. A summary that already ran keeps
