@@ -5,8 +5,8 @@
 // neither reads the other. `bun run parity:machines` in packages/cli-rs covers each edge once and the seeded walks;
 // `bun run parity:machines:deep` adds every path to the file's depth and the fault trials, which take a few minutes. Both
 // run with parity/ as the working directory, whose bunfig.toml loads the TUI's preloads.
-import { CodeRenderable, InputRenderable, type Renderable } from "@opentui/core"
-import { expect, test } from "bun:test"
+import { BoxRenderable, CodeRenderable, InputRenderable, type Renderable, TextRenderable } from "@opentui/core"
+import { expect, spyOn, test } from "bun:test"
 import { existsSync } from "node:fs"
 import { mkdir, symlink } from "node:fs/promises"
 import path from "node:path"
@@ -244,6 +244,14 @@ function internal(frame: string) {
   return ["show", "hide"].find((word) => frame.includes(`${word} internal`))
 }
 
+// DialogSelect removes the selected row's background while locked. The status can
+// flip before plugin cleanup finishes, so wait for the highlight to return too.
+function lifeSelected(node: Renderable): boolean {
+  if (node instanceof TextRenderable && node.plainText === "parity.life")
+    return node.parent instanceof BoxRenderable && node.parent.backgroundColor.a > 0
+  return node.getChildren().some(lifeSelected)
+}
+
 // An action of the manager machine: /plugins, escape, ctrl+a, or enter on the selected row.
 async function actManager(app: App, action: string) {
   const setup = app.setup
@@ -278,16 +286,12 @@ async function actManager(app: App, action: string) {
   const before = row(frame)
   const wasInactive = before?.includes("inactive") ?? false
   // A reconcile re-render can change the row text without flipping its status; wait for the flip.
-  // The dialog ignores Enter while a toggle is in flight, so re-press until the flip shows: locked
-  // presses are no-ops, and the loop stops as soon as the one effective toggle lands.
+  // One machine action sends one Enter. Retrying input here would conceal a dropped action.
   const flipped = (frame: string) => {
     const current = row(frame)
-    return current !== undefined && current.includes("inactive") !== wasInactive
+    return current !== undefined && current.includes("inactive") !== wasInactive && lifeSelected(setup.renderer.root)
   }
-  for (let attempt = 0; attempt < 20; attempt++) {
-    setup.mockInput.pressEnter()
-    if (await poll(setup, flipped, 250)) return
-  }
+  setup.mockInput.pressEnter()
   await until(setup, flipped, "the toggle's outcome")
 }
 
@@ -601,6 +605,44 @@ test.if(deep)(
   },
   600_000,
 )
+
+// These controls exercise the real app after the manager opens. The negative control drops only
+// its first toggle key: a retrying reader would send another key and conceal that dropped input.
+test("one plugin-manager toggle sends one Enter", async () => {
+  await using app = await open()
+  await actManager(app, "open")
+  await focusedInput(app.setup)
+  expect(observeManager(app.setup)).toBe(managerKeys.states.listOn[0])
+  const pressEnter = app.setup.mockInput.pressEnter.bind(app.setup.mockInput)
+  const input = spyOn(app.setup.mockInput, "pressEnter").mockImplementation(pressEnter)
+  try {
+    await actManager(app, "toggle")
+    expect(input).toHaveBeenCalledTimes(1)
+    expect(observeManager(app.setup)).toBe(managerKeys.states.listOff[0])
+  } finally {
+    input.mockRestore()
+  }
+}, 60_000)
+
+test("a plugin-manager toggle reports a dropped ready input", async () => {
+  await using app = await open()
+  await actManager(app, "open")
+  await focusedInput(app.setup)
+  expect(observeManager(app.setup)).toBe(managerKeys.states.listOn[0])
+  const pressEnter = app.setup.mockInput.pressEnter.bind(app.setup.mockInput)
+  let calls = 0
+  const input = spyOn(app.setup.mockInput, "pressEnter").mockImplementation(() => {
+    // Any later key reaches the app, so the accepted retry loop cannot pass this control.
+    if (++calls > 1) pressEnter()
+  })
+  try {
+    await expect(actManager(app, "toggle")).rejects.toThrow("the toggle's outcome never showed")
+    expect(input).toHaveBeenCalledTimes(1)
+    expect(observeManager(app.setup)).toBe(managerKeys.states.listOn[0])
+  } finally {
+    input.mockRestore()
+  }
+}, 60_000)
 
 test("the plugin manager's keys follow the shared fixture", async () => {
   const rows = known(managerKeys.xfail)

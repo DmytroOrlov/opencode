@@ -53,9 +53,6 @@ export function fileStreamUrl(
 ) {
   if (server.password) return
 
-  // A denied generation has no direct work authority; the caller falls back to the SDK, which rejects.
-  if (admission?.status === "denied") return
-
   const url = new URL(
     `api/fs/read/${input.path.split("/").map(encodeURIComponent).join("/")}`,
     server.url.endsWith("/") ? server.url : `${server.url}/`,
@@ -63,6 +60,12 @@ export function fileStreamUrl(
 
   url.searchParams.set("location[directory]", input.directory)
 
+  return directMediaUrl(url, admission)
+}
+
+function directMediaUrl(url: URL, admission: ServerConnection.SidecarAdmission | undefined) {
+  // Denied generations fall back to the rejecting SDK. Independent connections stay unmarked.
+  if (admission?.status === "denied") return
   if (admission?.status === "accepted")
     url.searchParams.set(SIDECAR_DIRECT_GENERATION_PARAM, String(admission.generation))
 
@@ -73,10 +76,16 @@ export function fileStreamUrl(
  * The ranged read of a file on a paired machine, for media elements; none with a password, as `fileStreamUrl`. A
  * server with a password issues a URL carrying a ticket for that one path instead (`machine.file.ticket`).
  */
-export function machineFileStreamUrl(server: ServerConnection.HttpBase, path: string) {
+export function machineFileStreamUrl(
+  server: ServerConnection.HttpBase,
+  path: string,
+  admission: ServerConnection.SidecarAdmission | undefined,
+) {
   if (server.password) return
 
-  return machineFileURL(server.url, path)
+  const url = machineFileURL(server.url, path)
+  if (!url) return
+  return directMediaUrl(new URL(url), admission)
 }
 
 /** A server-relative URL the server returned, such as a ticketed machine file read, under the server's base path. */

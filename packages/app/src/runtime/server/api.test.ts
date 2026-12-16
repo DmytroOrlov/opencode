@@ -43,8 +43,8 @@ test("fileStreamUrl never puts a credential in a media URL and tags only an acce
   ).toBeUndefined()
 
   const path = "win:C:/clips/final cut.mp4"
-  expect(machineFileStreamUrl({ url: "http://127.0.0.1:4096", password: "secret" }, path)).toBeUndefined()
-  expect(machineFileStreamUrl({ url: "http://127.0.0.1:4096" }, path)).toBe(
+  expect(machineFileStreamUrl({ url: "http://127.0.0.1:4096", password: "secret" }, path, undefined)).toBeUndefined()
+  expect(machineFileStreamUrl({ url: "http://127.0.0.1:4096" }, path, undefined)).toBe(
     "http://127.0.0.1:4096/api/experimental/machine/file/read?path=win%3AC%3A%2Fclips%2Ffinal+cut.mp4",
   )
 })

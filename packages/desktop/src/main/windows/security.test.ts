@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test"
 import { EventEmitter } from "node:events"
 import type { BrowserWindow, Session, WebContents } from "electron"
+import { fileStreamUrl, machineFileStreamUrl, serverRelativeUrl } from "../../../../app/src/runtime/server/api"
 import { createServerTransport } from "../../../../app/src/runtime/server/transport"
+import { headStreamedFile } from "../../../../app/src/workspaces/files/artifact"
 import { DIRECT_GENERATION_PARAM, SidecarCredentials } from "../service/sidecar-credentials"
 import { allowRendererPermissions, receivesPluginPort, wireRendererHeaders } from "./security"
 
@@ -147,13 +149,13 @@ function wireRequestSession() {
     return response?.cancel === true
   }
 
-  const headers = (url: string, frameUrl = "oc://renderer/index.html") => {
+  const headers = (url: string, frameUrl = "oc://renderer/index.html", requestHeaders: Record<string, string> = {}) => {
     if (!beforeSendHeaders) throw new Error("Missing before-send-headers handler")
     let response: BeforeSendHeadersResponse | undefined
 
     // SAFETY: the listener reads only the url, frame and request headers this fixture supplies.
     beforeSendHeaders(
-      { url, frame: frame(frameUrl), requestHeaders: {} } as Electron.OnBeforeSendHeadersListenerDetails,
+      { url, frame: frame(frameUrl), requestHeaders } as Electron.OnBeforeSendHeadersListenerDetails,
       (value) => {
         response = value
       },
@@ -182,6 +184,60 @@ function header(headers: Record<string, string>, name: string) {
 }
 
 const basic = (password: string) => `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`
+
+test("machine media HEAD and Range stay bound to the original sidecar across denial and recovery", async () => {
+  const wiring = wireRequestSession()
+  const server = { url: "http://127.0.0.1:4321" }
+  const path = "gpu:/work/a #1+%.mp4"
+  const first = SidecarCredentials.set({ ...server, password: "first" })
+  const old = machineFileStreamUrl(server, path, first.admission)!
+  const local = fileStreamUrl(server, { directory: "/work", path: "a.mp4" }, first.admission)!
+  const head = (url: string) =>
+    headStreamedFile(
+      async (target, init) => {
+        expect(init.method).toBe("HEAD")
+        if (!wiring.send(target).sent) throw new TypeError("Retired media URL")
+        return new Response(null, { status: 200 })
+      },
+      url,
+      new AbortController().signal,
+    )
+
+  expect(new URL(old).searchParams.get("path")).toBe(path)
+  expect((await head(old)).ok).toBe(true)
+  expect(wiring.request(old)).toBe(false)
+  const denied = SidecarCredentials.deny({ required: "bundled", observed: "system" })!
+  // This request already passed the first hook. Denial must still stop the second hook.
+  expect(wiring.headers(old)).toEqual({ cancel: true })
+  expect(wiring.request(old)).toBe(true)
+  await expect(head(old)).rejects.toThrow("Retired media URL")
+  expect(machineFileStreamUrl(server, path, denied.admission)).toBeUndefined()
+
+  const next = SidecarCredentials.set({ ...server, password: "next" })
+  for (const retired of [old, local]) {
+    expect(wiring.request(retired)).toBe(true)
+    expect(wiring.headers(retired)).toEqual({ cancel: true })
+    await expect(head(retired)).rejects.toThrow("Retired media URL")
+  }
+
+  const fresh = machineFileStreamUrl(server, path, next.admission)!
+  expect((await head(fresh)).ok).toBe(true)
+  expect(wiring.headers(fresh, undefined, { Range: "bytes=100-" }).requestHeaders).toEqual({
+    Range: "bytes=100-",
+    Authorization: basic("next"),
+  })
+  const remote = { url: "https://remote.example/base" }
+  const independent = machineFileStreamUrl(remote, path, undefined)!
+  expect(independent).toBe(
+    "https://remote.example/base/api/experimental/machine/file/read?path=gpu%3A%2Fwork%2Fa+%231%2B%25.mp4",
+  )
+  expect(wiring.send(independent)).toEqual({ sent: true, headers: {} })
+  const protectedServer = { ...remote, password: "remote" }
+  expect(machineFileStreamUrl(protectedServer, path, undefined)).toBeUndefined()
+  const ticket = serverRelativeUrl(protectedServer, "/api/experimental/machine/file/read?ticket=fixture")
+  expect(ticket).toBe("https://remote.example/base/api/experimental/machine/file/read?ticket=fixture")
+  expect(wiring.send(ticket)).toEqual({ sent: true, headers: {} })
+})
 
 test("an actual SDK mutation carries its generation and cannot use the later hook after denial", async () => {
   const wiring = wireRequestSession()
