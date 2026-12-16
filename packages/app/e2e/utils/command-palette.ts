@@ -36,7 +36,12 @@ export async function openCommandPalette(page: Page, home = false) {
   return { dialog, input, push: mock.push }
 }
 
-export async function openPaletteWorkspace(page: Page, home = false, sessions = [paletteSession]) {
+export async function openPaletteWorkspace(
+  page: Page,
+  home = false,
+  sessions = [paletteSession],
+  beforeOpen?: () => Promise<void>,
+) {
   const mock = await mockOpenCodeServer(page, {
     directory: paletteSession.directory,
     project: project({ id: paletteSession.projectID, directory: paletteSession.directory, name: "command-palette" }),
@@ -46,6 +51,7 @@ export async function openPaletteWorkspace(page: Page, home = false, sessions = 
     findFiles: () => [],
   })
 
+  await beforeOpen?.()
   await page.goto(home ? "/" : sessionHref(paletteSession.id))
 
   if (home) {

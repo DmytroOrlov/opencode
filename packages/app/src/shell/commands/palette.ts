@@ -443,7 +443,7 @@ export function createAllServerSessionEntries(props?: { includeArchived?: boolea
       server: ServerConnection.key(conn),
       includeArchived,
       known: createKnownServerSessions(() => ctx),
-      apply: ctx.data.session.apply,
+      apply: (rows) => ctx.data.session.apply(rows, { source: "palette" }),
       projects: ctx.projects.list,
       // Archiving bumps `time.updated`, so one list would let recently archived sessions crowd active matches out of
       // its limit. Active and archived matches are each their own page, and a failed archived page drops only them.

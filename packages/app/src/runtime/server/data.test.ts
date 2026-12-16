@@ -491,3 +491,32 @@ test("projects external session.archived and session.unarchived onto unloaded ca
     setup.dispose()
   }
 })
+
+test("Home anchors palette recency through passive reads until idle, reload or send catch-up", () => {
+  const make = (updated: number, idle?: number) => ({ ...session, time: { created: 0, updated, idle } })
+  const owner = createSessionRecency()
+  const palette = (row: SessionInfo) => owner.apply([row], true, "palette")[0]
+  owner.apply([make(10)], true, "home")
+  const passive = make(30)
+
+  for (const loaded of [[], [make(30)]]) {
+    const [row] = mergeRootSessionIndex([passive], loaded)
+    expect(palette(row).time.updated).toBe(10)
+  }
+
+  expect(createSessionRecency().apply([passive], true, "palette")[0].time.updated).toBe(30)
+  expect(palette({ ...passive, parentID: "ses_parent" }).time.updated).toBe(30)
+  expect(palette({ ...passive, time: { ...passive.time, archived: 25 } }).time.archived).toBe(25)
+  expect(palette(make(40, 39)).time.updated).toBe(40)
+  expect(palette(make(45, 39)).time.updated).toBe(40)
+  owner.apply([make(50, 39)], true, "home")
+  expect(palette(make(60, 39)).time.updated).toBe(50)
+  owner.acceptSend(session.id, passive, 100)
+  expect(palette(make(60, 39)).time.updated).toBe(100)
+  expect(palette(make(70, 39)).time.updated).toBe(70)
+  owner.forget(session.id)
+  expect(palette(passive).time.updated).toBe(30)
+
+  for (let index = 0; index < 600; index++) owner.apply([{ ...make(1), id: "ses_" + index }], true, "home")
+  expect(palette({ ...passive, id: "ses_0" }).time.updated).toBe(30)
+})

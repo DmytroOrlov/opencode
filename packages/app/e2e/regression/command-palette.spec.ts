@@ -1,12 +1,12 @@
 import type { OpenCodeEvent } from "@opencode/client/promise"
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import {
   captureConsoleWarnings,
   openCommandPalette,
   openPaletteWorkspace,
   paletteSession,
 } from "../utils/command-palette"
-import { REMOTE_SERVER, SERVER } from "../utils/app"
+import { holdRoute, REMOTE_SERVER, SERVER } from "../utils/app"
 import { mockRemoteServer, mockWorkspace } from "../utils/workspace"
 
 test.use({ serviceWorkers: "block", permissions: ["clipboard-read", "clipboard-write"] })
@@ -333,6 +333,14 @@ declare global {
 }
 
 test("titlebar search keeps recent order stable across agent steps", async ({ page }) => {
+  await checkRecentOrder(page, false)
+})
+
+test("titlebar search keeps recent order when Home prefetch returns after a step", async ({ page }) => {
+  await checkRecentOrder(page, true)
+})
+
+async function checkRecentOrder(page: Page, late: boolean) {
   const busy = { ...paletteSession, time: { ...paletteSession.time } }
 
   const fresh = {
@@ -342,10 +350,25 @@ test("titlebar search keeps recent order stable across agent steps", async ({ pa
     time: { created: 1700000001000, updated: 1700000001000 },
   }
 
-  const mock = await openPaletteWorkspace(page, true, [busy, fresh])
+  const path = "/api/session/" + busy.id
+  let read: Awaited<ReturnType<typeof holdRoute>> | undefined
+
+  const mock = await openPaletteWorkspace(page, true, [busy, fresh], async () => {
+    if (late) read = await holdRoute(page, (url) => url.pathname === path, { method: "GET" })
+  })
+
+  const request = await read?.arrived
   // A step bumps the busy session's time on the server, but only a finished run reorders recent sessions.
   busy.time.updated = 1700000002000
+
+  if (read && request) {
+    read.release()
+
+    const response = await request.response()
+    expect(await response?.json()).toMatchObject({ data: { id: busy.id, time: { updated: busy.time.updated } } })
+  }
   // SAFETY: a step in a session whose transcript is not open; only its session ID and time matter here.
+
   await mock.push([
     {
       id: "evt_busy_step",
@@ -393,7 +416,7 @@ test("titlebar search keeps recent order stable across agent steps", async ({ pa
   await openAndClose()
 
   expect(await page.evaluate(() => window.__paletteOrders)).toEqual([[fresh.title, paletteSession.title]])
-})
+}
 
 const olderSession = {
   ...paletteSession,

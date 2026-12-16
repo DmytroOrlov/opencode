@@ -6,6 +6,8 @@ import { uuid } from "@opencode/util/uuid"
 
 type SessionMutation = { readonly id: string; readonly type: "remove"; readonly sessionID: string }
 
+type IndexSource = "home" | "palette"
+
 type SendRecency = { readonly sentAt: number; readonly serverUpdatedAt: number }
 
 type ArchiveOverride = { readonly at: number; readonly archived: number | undefined }
@@ -104,10 +106,10 @@ export function createDesktopData(input: { data: Data; remove: (sessionID: strin
   }
 
   // `reloads` marks a list that reloads its own snapshot at run end, so its roots need no per-session refresh.
-  const apply = (sessions: readonly SessionInfo[], options?: { reloads: true }) => {
+  const apply = (sessions: readonly SessionInfo[], options?: { reloads?: true; source?: IndexSource }) => {
     version.value
 
-    const result = recency.apply(mutation.apply(sessions).map(applyArchive), !options?.reloads)
+    const result = recency.apply(mutation.apply(sessions).map(applyArchive), !options?.reloads, options?.source)
 
     // A record can settle a send while a memo reads it. Rerun the other readers after this computation
     // so every list converges on the same recency in the next tick.
@@ -157,6 +159,9 @@ export function createSessionRecency() {
   const latest = new Map<string, number>()
   // Run-end refresh eligibility comes from reads of lists that do not reload themselves.
   const listedRoots = new Map<string, true>()
+  // A late Home prefetch and the palette list can both contain a passive step bump.
+  // Keep only the indexed root time, never a second copy of the session or a projected send.
+  const indexed = new Map<string, { idle: number; updated: number }>()
   let mutated = false
 
   const keep = <Key, Value>(map: Map<Key, Value>, key: Key, value: Value) => {
@@ -203,7 +208,7 @@ export function createSessionRecency() {
         ),
       })
     },
-    apply(infos: readonly SessionInfo[], listed = true) {
+    apply(infos: readonly SessionInfo[], listed = true, source?: IndexSource) {
       mutated = false
       const newest = new Map<string, number>()
 
@@ -226,9 +231,31 @@ export function createSessionRecency() {
         grow(floors, sessionID, updated)
       })
 
-      return infos.map(project)
+      if (!source) return infos.map(project)
+
+      return infos.map((info, index) => {
+        const row = project(info)
+
+        if (info.parentID || info.time.archived !== undefined) return row
+
+        const previous = indexed.get(info.id)
+        const idle = info.time.idle ?? 0
+        const updated = rawTime(info)
+        const reload = source === "home" && index < RECENCY_SESSION_LIMIT
+
+        if (reload || (previous && idle > previous.idle)) {
+          if (!previous || idle > previous.idle || (idle === previous.idle && updated > previous.updated)) {
+            keep(indexed, info.id, { idle, updated })
+            mutated = true
+          }
+        }
+
+        if (source !== "palette" || !previous || idle > previous.idle) return row
+
+        return withTime(row, Math.max(previous.updated, sends.get(info.id)?.sentAt ?? 0, floors.get(info.id) ?? 0))
+      })
     },
-    // True when apply settled a send or raised a floor, so the caller can rerun other readers once.
+    // Notify readers once when an indexed time changes or a send settles.
     takeMutated() {
       const value = mutated
       mutated = false
@@ -240,6 +267,7 @@ export function createSessionRecency() {
       floors.delete(sessionID)
       latest.delete(sessionID)
       listedRoots.delete(sessionID)
+      indexed.delete(sessionID)
     },
   }
 }
