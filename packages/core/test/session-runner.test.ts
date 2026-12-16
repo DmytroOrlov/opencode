@@ -107,6 +107,7 @@ import {
 } from "effect"
 import { TestClock } from "effect/testing"
 import { and, asc, desc, eq, sql } from "drizzle-orm"
+import { PluginTestLayer } from "./plugin/fixture"
 import { TestDatabase } from "./lib/database"
 import { testEffect } from "./lib/effect"
 import { promptLocationNode } from "./fixture/prompt-location"
@@ -253,6 +254,7 @@ const makeRunnerState = (compaction?: SessionRunnerModel.Resolved["compaction"])
   return {
     currentModel: model,
     catalog: new Array<Model.Info>(),
+    editorCatalog: undefined as Model.Interface | undefined,
     compaction,
     fallbackIntent: Effect.runSync(FallbackRuntimeIntent.make),
     preparationFailures: new Array<PreparationFailure>(),
@@ -443,15 +445,23 @@ const layer = Layer.unwrap(
         }),
       resolve: (session) =>
         state.modelResolveHook.pipe(
-          Effect.map(() => {
-            const selected = selectedModel(session.model)
+          Effect.andThen(() =>
+            session.model && state.editorCatalog
+              ? state.editorCatalog.get(session.model.providerID, session.model.id)
+              : Effect.undefined,
+          ),
+          Effect.map((alias) => {
+            const selected = alias ? testModel(alias.modelID) : selectedModel(session.model)
             const resolved = SessionRunnerModel.resolved(selected, {
               capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
               cost: [],
-              limit: modelLimits.get(String(selected.id)) ?? defaultModelLimit,
+              limit: alias
+                ? { context: 4_000, output: 50 }
+                : (modelLimits.get(String(selected.id)) ?? defaultModelLimit),
               variant: session.model?.variant,
               compaction: state.compaction,
             })
+            if (alias && session.model) return { ...resolved, ref: session.model }
             return selected.id === "mlx-held" ? { ...resolved, mlxTelemetry: true } : resolved
           }),
         ),
@@ -527,6 +537,7 @@ const layer = Layer.unwrap(
     ])
     const promptModels = Layer.mock(Model.Service, {
       get: (providerID, id) =>
+        state.editorCatalog?.get(providerID, id) ??
         Effect.succeed(state.catalog.find((item) => item.providerID === providerID && item.id === id)),
       all: () => Effect.succeed(state.catalog),
       available: () => Effect.succeed(state.catalog),
@@ -7948,6 +7959,156 @@ describe("SessionRunnerLLM", () => {
       { id: "replacement", providerID: "fake", variant: "high" },
     ])
   })
+
+  for (const changed of [false, true]) {
+    scenario(`rechecks a failed unsent primary with ${changed ? "superseded" : "current"} intent`, function* (s) {
+      yield* s.fallbackIntent.stage(null)
+      const entered = yield* Deferred.make<void>()
+      const release = yield* Deferred.make<void>()
+      const unavailable = new SessionRunnerModel.ModelUnavailableError({
+        providerID: Provider.ID.make("fake"),
+        modelID: ID.make("fake-model"),
+      })
+      let armed = false
+      let failures = 0
+      s.modelResolveHook = Effect.suspend(() => {
+        if (!armed) return Effect.void
+        armed = false
+        failures++
+        return Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.andThen(Effect.fail(unavailable)),
+        )
+      })
+      yield* s.admit("Recover once")
+      yield* s.llm.push(
+        TestLLM.failAfter(
+          incompleteStream(),
+          StreamEvent.toolCall({ id: "call-once", name: "echo", input: { text: "once" } }),
+        ),
+        TestLLM.text("Fallback answer", "fb-after-resolution"),
+      )
+      const scheduled = yield* subscribeRetries(s)
+      const run = yield* s.resume.pipe(Effect.forkChild)
+      yield* Queue.take(scheduled)
+      armed = true
+      yield* TestClock.adjust("2400 millis")
+      yield* Deferred.await(entered)
+      if (changed) yield* s.fallbackIntent.stage(runnerFallbackSelection("replacement", "high"))
+      yield* Deferred.succeed(release, undefined)
+      if (changed) yield* Fiber.join(run)
+      else expect(yield* Effect.flip(Fiber.join(run))).toBe(unavailable)
+
+      const primary = { id: "fake-model", providerID: "fake" }
+      const refs = changed ? [primary, fakeRef("replacement", "high")] : [primary]
+      expect(failures).toBe(1)
+      expect(s.executions).toEqual(["once"])
+      expect(s.requests.map((request) => String(request.model.id))).toEqual(refs.map((ref) => ref.id))
+      expect(yield* recordedStepStartedModels(sessionID)).toEqual(refs)
+      expect(acceptedAttemptSpans(s)).toEqual(refs.map((ref) => ref.id))
+      expect(
+        (yield* recordedEventTypes(sessionID)).filter((type) => type === "session.retry.scheduled.1"),
+      ).toHaveLength(1)
+    })
+  }
+
+  for (const mode of ["stable", "changed", "Code Mode"]) {
+    scenario(`reloads a selected fallback alias after a real summary with ${mode} catalog`, function* (s) {
+      const registry = yield* Tool.Service
+      const primary = fakeRef("compact", "low")
+      const alias = fakeRef("editor", "high")
+      const services = yield* Layer.build(PluginTestLayer)
+      const providers = Context.get(services, Provider.Service)
+      const catalog = Context.get(services, Model.Service)
+      yield* providers.transform((editor) =>
+        editor.add({
+          info: { ...Provider.Info.empty(alias.providerID), activation: "enabled" },
+          models: [{ ...Model.Info.default(alias.providerID, alias.id), modelID: ID.make("gpt-5") }],
+        }),
+      )
+      s.editorCatalog = catalog
+      let resolutions = 0
+      s.modelResolveHook = Effect.sync(() => {
+        resolutions++
+      })
+      s.currentModel = compactModel
+      yield* s.bus.publish(SessionEvent.ModelSelected, { sessionID, model: primary })
+      yield* s.fallbackIntent.stage(runnerFallbackSelection("editor", "high"))
+      const edits = ["edit", "patch", "write"]
+      const ran: string[] = []
+      for (const name of edits) {
+        yield* transformTools(
+          registry,
+          {
+            [name]: {
+              name,
+              description: "Fixture " + name,
+              input: Schema.Struct({}),
+              output: Schema.String,
+              execute: () =>
+                Effect.sync(() => {
+                  ran.push(name)
+                  return { output: name, content: name }
+                }),
+            },
+          },
+          { permission: "edit", codemode: mode === "Code Mode" ? { pinned: true } : false },
+        )
+      }
+      const text = "line of output\n".repeat(600)
+      yield* s.admit("Recover with editor")
+      yield* s.llm.push(
+        TestLLM.failAfter(
+          incompleteStream(),
+          StreamEvent.toolCall({ id: "call-before", name: "echo", input: { text } }),
+        ),
+      )
+      const scheduled = yield* subscribeRetries(s)
+      const run = yield* s.resume.pipe(Effect.forkChild)
+      yield* Queue.take(scheduled)
+      const summary = yield* s.llm.gate()
+      const tool = mode === "stable" ? "patch" : "edit"
+      yield* s.llm.push(
+        TestLLM.text("## Objective\n- Output retained", "summary"),
+        TestLLM.toolCall("call-editor", tool, {}),
+        TestLLM.stop(),
+      )
+      yield* TestClock.adjust("2400 millis")
+      yield* summary.started
+      expect(String(s.requests[1].model.id)).toBe("gpt-5")
+      const beforeReload = resolutions
+      // A catalog publication changes the API route while keeping the selection and intent unchanged.
+      if (mode !== "stable") {
+        yield* catalog.transform((editor) =>
+          editor.update(alias.providerID, alias.id, (draft) => {
+            draft.modelID = ID.make("replacement")
+          }),
+        )
+      }
+      expect((yield* catalog.get(alias.providerID, alias.id))?.modelID).toBe(
+        ID.make(mode === "stable" ? "gpt-5" : "replacement"),
+      )
+      yield* summary.release
+      yield* Fiber.join(run)
+
+      expect((yield* s.context).filter((m) => m.type === "compaction" && m.status === "completed")).toHaveLength(1)
+      expect(s.executions).toEqual([text])
+      const retry = s.requests[2]
+      const direct = retry.tools.map((item) => item.name).filter((name) => edits.includes(name))
+      if (mode === "Code Mode") {
+        expect(direct).toEqual([])
+        const catalog = [...retry.system.map((p) => p.text), ...systemTexts(retry)].join("\n")
+        expect(catalog).toContain("tools.edit")
+        expect(catalog).toContain("tools.write")
+      } else expect(direct).toEqual(mode === "stable" ? ["patch"] : ["edit", "write"])
+      expect(ran).toEqual([tool])
+      expect(String(retry.model.id)).toBe(mode === "stable" ? "gpt-5" : "replacement")
+      // One fresh resolution on reload and one for the tool-driven continuation.
+      expect(resolutions - beforeReload).toBe(2)
+      expect(yield* recordedStepStartedModels(sessionID)).toEqual([primary, alias, primary])
+      expect(acceptedAttemptSpans(s)).toHaveLength(3)
+    })
+  }
 
   scenario("keeps accepted fallback attribution immutable under a newer intent", function* (s) {
     yield* s.fallbackIntent.stage(runnerFallbackSelection("replacement", "high"))

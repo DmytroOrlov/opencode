@@ -2,7 +2,7 @@ export * as SessionRunnerLLM from "./llm.js"
 
 import { AIError, Message } from "@opencode/ai/effect"
 import { and, desc, eq, inArray, sql } from "drizzle-orm"
-import { Cause, Effect, Exit, FiberMap, Layer } from "effect"
+import { Cause, Effect, Exit, FiberMap, Layer, Result } from "effect"
 import { Database } from "../../database/database.js"
 import { Bus } from "../../bus.js"
 import { CodeModeAgents } from "../../codemode/agents.js"
@@ -491,9 +491,7 @@ const layer = Layer.effect(
         initial = undefined
         if (loaded === undefined) {
           const selection = yield* identify(sessionID)
-          // Resolved at the boundary where this attempt's retry backoff finished. A reload caused by pre-attempt
-          // compaction keeps that candidate rather than choosing again, which could retarget the model or
-          // consume the attempted-identity guard without dispatching anything.
+          // Recheck an unsent candidate after a summary through the same identity and eligibility guards.
           if (pendingRecovery) {
             const choice = yield* chooseFallback(selection)
             candidate = choice.candidate
@@ -505,19 +503,22 @@ const layer = Layer.effect(
             return yield* Effect.failCause(Cause.fail(distinctRecovery))
           // The observation covers the whole unsent recovery, including a reload after auto-compaction.
           // Once the attempt settles it is cleared, so overflow and ordinary continuations select afresh.
-          const recoveryModel =
-            candidate?.model ??
-            (preparationIntent
-              ? yield* context.resolveModel(
-                  { ...selection.session, model: requestModel },
-                  { kind: "primary", agent: selection.agent.id },
+          const primary =
+            !candidate && preparationIntent
+              ? yield* Effect.result(
+                  context.resolveModel(
+                    { ...selection.session, model: requestModel },
+                    { kind: "primary", agent: selection.agent.id },
+                  ),
                 )
-              : undefined)
+              : undefined
+          // Only typed resolution errors wait for the currency check. Interruption and defects propagate.
           if (!(yield* fresh(candidate))) {
             yield* superseded()
             continue
           }
-          const effectiveSelection = yield* prepareContext(selection, recoveryModel)
+          if (primary && Result.isFailure(primary)) return yield* Effect.fail(primary.failure)
+          const effectiveSelection = yield* prepareContext(selection, candidate?.model ?? primary?.success)
           loaded = yield* (retryAttempt === undefined
             ? loadContext(effectiveSelection)
             : context.load(effectiveSelection))
@@ -534,7 +535,9 @@ const layer = Layer.effect(
         if (compacted.status === "completed") {
           mediaLimits.clearSession(sessionID)
           assistantMessageID = SessionMessage.ID.create()
-          if (!(yield* fresh(candidate))) yield* superseded()
+          // A catalog transform can change an alias's API route without changing the intent revision.
+          // Drop the prepared route, retaining the failed attempt, retry budget and dispatch history.
+          if (candidate || !(yield* fresh(candidate))) yield* superseded()
           continue
         }
         // Freshness checkpoint 3: automatic/preflight compaction has suspended. A summary that already ran keeps

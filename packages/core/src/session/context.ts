@@ -191,10 +191,10 @@ const layer = Layer.effect(
       const [selected, hasWebSearch, fullCodeMode, replFlag, opencodeApi, agentsFlag, agentsImplementation] =
         yield* Effect.all(
           [
-            // A recovery already ran model resolution, including the plugin hook. Look up that
-            // catalog entry directly, even if the hook selected a model hidden from the picker.
+            // Use the same catalog identity and API route that the recovery resolved. A live lookup
+            // here could pair a newly published alias with the previous request's route.
             resolved
-              ? model.get(resolved.ref.providerID, resolved.ref.id)
+              ? Effect.succeed({ id: resolved.ref.id, modelID: resolved.model.id })
               : models.select(session, model.available).pipe(
                   Effect.map((item) => item.info),
                   Effect.orElseSucceed(() => undefined),
