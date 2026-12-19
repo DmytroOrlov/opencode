@@ -72,7 +72,12 @@ export const make = <const Name extends string>(input: {
           // function that lets one through fails with that cause: its AIError, defect or interruption.
           const failures = new Map<unknown, Cause.Cause<AIError>>()
           const fetch: Fetch = async (url, init) => {
-            const web = url instanceof Request ? new Request(url, init) : new Request(String(url), init)
+            const web =
+              url instanceof Request && init === undefined
+                ? url
+                : url instanceof Request
+                  ? new Request(url, init)
+                  : new Request(String(url), init)
             return runWeb(
               services,
               Effect.tryPromise({
@@ -104,6 +109,7 @@ export const make = <const Name extends string>(input: {
                     ),
                   ),
                 ),
+
               ),
               [controller.signal, web.signal],
               web.signal,

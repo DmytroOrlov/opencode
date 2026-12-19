@@ -74,6 +74,9 @@ struct ResponseHead {
 /// `CONNECT_TIMEOUT` (2 s), switches the socket to non-blocking mode, and returns it ready for
 /// the shared `opencode-events-rune` reactor.
 pub(in crate::client) fn dial_sse(server: &Server) -> Result<ConnectedSse, WireError> {
+    if server.admission_retired() {
+        return Err(down(WireKind::AuthorityRetired));
+    }
     let deadline = Instant::now() + worker::CONNECT_TIMEOUT;
     let parsed = parse_base(&server.base)?;
     if let Some(auth) = &server.auth

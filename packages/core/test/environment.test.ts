@@ -433,7 +433,10 @@ describe("localFiles", () => {
         await fs.writeFile(target, "old")
         await fs.chmod(target, 0o7755)
       })
-      expect((yield* Effect.promise(() => fs.stat(target))).mode & 0o7000).toBe(0o7000)
+      const initial = (yield* Effect.promise(() => fs.stat(target))).mode
+      // macOS ignores the sticky bit on regular files in some temp directories, so only the
+      // setuid/setgid bits are a portable precondition; the strip assertion below still covers all special bits.
+      expect(initial & 0o7000).not.toBe(0)
       yield* Environment.localFiles.writeStream!(target, Stream.make(new TextEncoder().encode("new")))
       const mode = (yield* Effect.promise(() => fs.stat(target))).mode
       expect(mode & 0o777).toBe(0o755)

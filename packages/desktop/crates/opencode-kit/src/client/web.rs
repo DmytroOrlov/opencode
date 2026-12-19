@@ -317,7 +317,7 @@ async fn events_inner(
             }
         }
         return Err(StreamFail {
-            error: WireError::new("GET", "/api/event", WireKind::Status { status, tag: None, message: None }),
+            error: WireError::new("GET", "/api/event", WireKind::Status { status, tag: None, message: None, code: None }),
             retry_after,
         });
     }
@@ -665,7 +665,7 @@ async fn fetch_info_once(server: &Server, timeout: Duration) -> InfoAttempt {
             clear_intercepted(&server.base);
             notify_page_auth_confirmed(&server.base, server.auth.as_deref());
             let pid = info.pid.and_then(|p| u32::try_from(p).ok());
-            (ProbeResult::Healthy { version: Some(info.version), hostname: info.hostname.filter(|h| !h.is_empty()) }, pid)
+            (ProbeResult::Healthy { version: Some(info.version), hostname: info.hostname.filter(|h| !h.is_empty()), tls_ca_mode: info.tls_ca_mode }, pid)
         })
         .unwrap_or((ProbeResult::Unreachable, None));
     InfoAttempt::Settled(result, pid)

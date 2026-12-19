@@ -172,7 +172,7 @@ fn settle_fly(s: &mut App, ok: bool, tx: &mut Play<App>) {
         Err(Some(WireError::new(
             "POST",
             "/api/session/inbox",
-            WireKind::Status { status: 403, tag: None, message: None },
+            WireKind::Status { status: 403, tag: None, message: None, code: None },
         )))
     };
     s.queue_settled(&id, attempt, result, Some(&mut *tx));

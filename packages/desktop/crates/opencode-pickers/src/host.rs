@@ -43,6 +43,10 @@ mod ops {
         fn picker_draft(&self) -> bool;
         fn picker_running(&self) -> Option<Selection>;
         fn picker_fallback_model(&self) -> Option<ModelRef>;
+        fn picker_fallback_supported(&self) -> bool;
+        fn picker_write_fallback(&mut self, value: Option<ModelRef>) -> bool;
+        fn picker_refresh_fallback(&mut self);
+        fn picker_pair_report(&mut self, outcome: opencode_kit::client::ConfigOutcome, message: &str);
         fn picker_changed(&mut self, scope: &str);
         fn commit_selection(&mut self, selected: Selection, kind: Kind);
         fn picker_uses_drawer(&self, kind: Kind) -> bool;
@@ -80,6 +84,10 @@ mod ops {
         fn picker_draft(&self) -> bool { <S as PickerHost>::picker_draft(self) }
         fn picker_running(&self) -> Option<Selection> { <S as PickerHost>::picker_running(self) }
         fn picker_fallback_model(&self) -> Option<ModelRef> { <S as PickerHost>::picker_fallback_model(self) }
+        fn picker_fallback_supported(&self) -> bool { <S as PickerHost>::picker_fallback_supported(self) }
+        fn picker_write_fallback(&mut self, value: Option<ModelRef>) -> bool { <S as PickerHost>::picker_write_fallback(self, value) }
+        fn picker_refresh_fallback(&mut self) { <S as PickerHost>::picker_refresh_fallback(self); }
+        fn picker_pair_report(&mut self, outcome: opencode_kit::client::ConfigOutcome, message: &str) { <S as PickerHost>::picker_pair_report(self, outcome, message); }
         fn picker_changed(&mut self, scope: &str) { <S as PickerHost>::picker_changed(self, scope); }
         fn commit_selection(&mut self, selected: Selection, kind: Kind) { <S as PickerHost>::commit_selection(self, selected, kind); }
         fn picker_uses_drawer(&self, kind: Kind) -> bool { <S as PickerHost>::picker_uses_drawer(self, kind) }
@@ -113,6 +121,10 @@ fn picker_current_ops(s: &dyn ops::HostOps, kind: Kind) -> String {
         Kind::Effort => if sel.model.variant.is_empty() { "default".into() } else { sel.model.variant },
         Kind::Speed => s.pickers().speed_of(&sel.model.key()).unwrap_or("standard").to_owned(),
         Kind::Project => s.picker_project_current(),
+        Kind::Fallback => match s.pickers().fallback_displayed() {
+            opencode_kit::client::ConfigFallback::Model(model) => model.key(),
+            _ => "none".to_owned(),
+        },
     }
 }
 
@@ -203,6 +215,36 @@ pub trait PickerHost: Sized + 'static {
     fn picker_reverted(&self) -> bool { false }
     /// The model when neither the session nor its agent names one.
     fn picker_fallback_model(&self) -> Option<ModelRef> { None }
+    /// Whether this host can read and write the server config `fallback` slot (the pair
+    /// driver's fallback owner). Hosts that cannot never show the fallback picker, and
+    /// promotion-shaped model picks are refused rather than written.
+    fn picker_fallback_supported(&self) -> bool { false }
+    /// Issue the fallback owner's config write (`None` disables fallback). Returns false
+    /// when the host could not issue it at all; completion arrives through
+    /// [`PickerHost::picker_fallback_write_done`].
+    fn picker_write_fallback(&mut self, _value: Option<ModelRef>) -> bool { false }
+    /// Re-read the effective config fallback from the server (reconciliation after a
+    /// committed/ambiguous/unconfirmed write); completion arrives through
+    /// [`PickerHost::picker_fallback_refreshed`].
+    fn picker_refresh_fallback(&mut self) {}
+    /// One report per failed exchange attempt, naming its classified outcome and the
+    /// server's own explanation (`common.requestFailed` toast in the former web driver).
+    fn picker_pair_report(&mut self, _outcome: opencode_kit::client::ConfigOutcome, _message: &str) {}
+    /// Re-observe the displayed pair after an external selection change (a durable
+    /// selection landing, a config refresh): absorbs owner reverts once per slot and
+    /// supersedes a pending exchange the display no longer belongs to, so compensation
+    /// can never overwrite newer intent.
+    fn picker_observe_pair(&mut self) {
+        selection::observe_pair(self);
+    }
+    /// A fallback config write settled: run the pair driver over its outcome.
+    fn picker_fallback_write_done(&mut self, result: Result<(), opencode_kit::client::ConfigWriteError>) {
+        selection::complete_fallback_write(self, result);
+    }
+    /// A reconciliation re-read settled: replace the catalog mirror and re-observe the pair.
+    fn picker_fallback_refreshed(&mut self, value: opencode_kit::client::ConfigFallback) {
+        selection::apply_refreshed_fallback(self, value);
+    }
     /// On a subagent's page: its session id and what it runs with. A reply to it always names
     /// its agent and model, so it carries on as itself.
     fn picker_subagent(&self) -> Option<(String, Selection)> { None }
@@ -385,6 +427,42 @@ pub trait PickerHost: Sized + 'static {
                     })
                     .collect(),
             ),
+            Kind::Fallback => {
+                let displayed = pk.fallback_displayed();
+                let (provider, id, current_key) = match &displayed {
+                    opencode_kit::client::ConfigFallback::Model(model) => {
+                        (model.provider.clone(), model.id.clone(), model.key())
+                    }
+                    _ => (String::new(), String::new(), String::new()),
+                };
+                let mut items = pk
+                    .cached_model_items(&provider, &id, || models::model_items(pk, &current_key))
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>();
+                // The opposite slot's model is offered here as a normal row even when the
+                // user hid it: an exchange must stay reachable (FR-024). It changes
+                // nothing about the model's stored visibility.
+                let primary_key = selection.model.key();
+                if items.iter().all(|item| item.key != primary_key)
+                    && let Some(m) = pk.catalog.models.iter().find(|m| m.key.as_ref() == primary_key.as_str())
+                {
+                    items.push(Item {
+                        key: m.key.to_string(),
+                        label: m.name.to_string(),
+                        group: m.provider().to_owned(),
+                        heading: pk.provider_label(&selection.model).unwrap_or_else(|| m.provider().to_owned()),
+                        note: String::new(),
+                        free: m.free(),
+                        latest: m.latest(),
+                        workspace: None,
+                    });
+                }
+                let mut with_none = Vec::with_capacity(items.len() + 1);
+                with_none.push(Item::new("none", opencode_i18n::t!("ui.sessionTurn.status.fallback.none")));
+                with_none.extend(items);
+                PickerItems::from_vec(with_none)
+            }
             Kind::Project => PickerItems::from_vec(self.picker_projects()),
         }
     }

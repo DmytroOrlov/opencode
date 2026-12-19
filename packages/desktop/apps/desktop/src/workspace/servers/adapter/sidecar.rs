@@ -37,6 +37,10 @@ fn managed_sidecar_candidate(sidecar_gen: u64, skip_unreachable: bool) -> Option
     let file = sidecar::registration_file_cached()?;
     opencode_kit::local_service::read_local_service_from(&[file])
         .map(server_from_local)
+        .map(|c| match sidecar::admission::live_epoch() {
+            Some(epoch) => c.with_admission(epoch),
+            None => c,
+        })
         .filter(|c| !skip_unreachable || c.reachable())
         .filter(sidecar::head_start_matches)
 }
@@ -68,6 +72,20 @@ pub(super) fn probe_native(
     } else {
         (ProbeResult::Unreachable, None)
     };
+    // Policy refusal is not a transport absence: a managed incumbent attesting any CA
+    // mode but the required bundled one is denied in place — never adopted, never
+    // fallback-discovered, and never auto-replaced (zero automatic work follows it).
+    if managed
+        && let ProbeResult::Healthy { tls_ca_mode, .. } = &result
+        && *tls_ca_mode != Some(opencode_kit::servers::probe::TlsCaMode::Bundled)
+    {
+        let observed = *tls_ca_mode;
+        super::super::sidecar::admission::deny_current(opencode_servers::sidecar::Denial::new(
+            opencode_kit::servers::probe::TlsCaMode::Bundled,
+            observed,
+        ));
+        return NativeProbeOutcome { server, result, pid, sidecar_gen, notice_gen, discovered: None };
+    }
     let mut from_fallback = false;
     if unversioned_idle
         && (!accepted || matches!(result, ProbeResult::Unreachable | ProbeResult::Unauthorized))

@@ -659,6 +659,10 @@ pub struct HttpOptions {
     pub encoding: Option<RequestEncoding>,
     /// TLS.
     pub tls: Option<ClientTls>,
+    /// Explicit opt-in to per-response adaptive SSE timing for a verified loopback origin.
+    pub splash_adaptive_sse_timeout: Option<bool>,
+    /// The loopback endpoint adaptive timing is scoped to, when it differs from the request URL.
+    pub splash_adaptive_endpoint: Option<String>,
 }
 
 impl std::fmt::Debug for HttpOptions {
@@ -670,6 +674,11 @@ impl std::fmt::Debug for HttpOptions {
             .field("body", &self.body)
             .field("encoding", &self.encoding)
             .field("tls", &self.tls)
+            .field(
+                "splash_adaptive_sse_timeout",
+                &self.splash_adaptive_sse_timeout,
+            )
+            .field("splash_adaptive_endpoint", &self.splash_adaptive_endpoint)
             .finish()
     }
 }
@@ -690,6 +699,18 @@ impl HttpOptions {
     /// Set timeout.
     pub fn timeout(mut self, timeout: TimeoutConfig) -> Self {
         self.timeout = Some(timeout);
+        self
+    }
+
+    /// Opt in to (or out of) adaptive SSE timing for this request's responses.
+    pub fn splash_adaptive_sse_timeout(mut self, enabled: bool) -> Self {
+        self.splash_adaptive_sse_timeout = Some(enabled);
+        self
+    }
+
+    /// Set the loopback endpoint adaptive timing is scoped to.
+    pub fn splash_adaptive_endpoint(mut self, endpoint: impl Into<String>) -> Self {
+        self.splash_adaptive_endpoint = Some(endpoint.into());
         self
     }
 
@@ -752,6 +773,13 @@ impl HttpOptions {
             body,
             encoding: overlay.encoding.or(self.encoding),
             tls: overlay.tls.clone().or_else(|| self.tls.clone()),
+            splash_adaptive_sse_timeout: overlay
+                .splash_adaptive_sse_timeout
+                .or(self.splash_adaptive_sse_timeout),
+            splash_adaptive_endpoint: overlay
+                .splash_adaptive_endpoint
+                .clone()
+                .or_else(|| self.splash_adaptive_endpoint.clone()),
         }
     }
 }

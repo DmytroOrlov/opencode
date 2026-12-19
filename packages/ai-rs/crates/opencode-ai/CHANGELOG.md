@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **Adaptive SSE timing:** `HttpOptions::splash_adaptive_sse_timeout` + `splash_adaptive_endpoint` opt in per request; the executor calibrates the idle-read deadline (300s initial, five qualifying >=100ms samples, ten times the second-largest bounded 30s–300s, fixed per pending read) and `RunOptions::sse_summary` receives one terminal `SseTransportSummary` per stream. An explicit chunk timeout always wins.
+- **Generation dispatch:** `RunOptions::dispatch` is claimed at the actual selected send (executor terminal transport or WebSocket frame) after the last awaited hook conversion; a rejected claim fails with code `generation-superseded` before anything reaches the wire, and HTTP replacement sends revalidate without minting a second generation. Preparation or middleware traffic alone never credits a dispatch.
 - **Meta video:** Muse Video 2 (`muse-video-2.0`) generates video through `Meta::from_env().video(...)` on the `meta-video` API, with `MetaVideoOptions` for `previous_video`, `safety_identifier` and `moderation`. `start` and image references go to `reference_images`, video and audio references to `reference_videos` and `reference_audios`, and the result's `/videos/{id}/content` URL downloads with the API key. A host's reported `usage.cost`, such as OpenCode's inference, becomes the cost.
 - **OpenAI Transcription:** OpenCode's `jeff-asr` accepts `TranscriptionTimestamps::Segment` or `TranscriptionTimestamps::Word`, requesting `verbose_json` and returning timed segments and words.
 - **Bedrock Converse:** user messages and tool results now accept inline audio and `s3://` audio URLs.

@@ -126,6 +126,17 @@ pub(crate) fn same_endpoint_base(a: &str, b: &str) -> bool {
     a == b
 }
 
+/// Whether two clients carry the same managed admission generation: both unstamped
+/// (independent traffic), or the very same shared epoch. A stamped publication never
+/// loses retention to an unstamped or older-epoch client for the same endpoint.
+pub(crate) fn same_admission(a: &Server, b: &Server) -> bool {
+    match (a.admission_epoch(), b.admission_epoch()) {
+        (None, None) => true,
+        (Some(left), Some(right)) => std::sync::Arc::ptr_eq(&left, &right),
+        _ => false,
+    }
+}
+
 fn same_endpoint(a: &Server, b: &Server) -> bool {
     #[cfg(target_arch = "wasm32")]
     if super::registry::same_server_endpoint(a, b) { return true; }
@@ -150,7 +161,7 @@ fn set_current(key: &ServerKey) {
 pub fn set_sidecar(server: &Server) {
     RUNTIME.with_borrow_mut(|r| {
         r.live = true;
-        if r.sidecar.as_ref().is_none_or(|s| !same_endpoint(s, server)) {
+        if r.sidecar.as_ref().is_none_or(|s| !same_endpoint(s, server) || !same_admission(s, server)) {
             r.sidecar = Some(server.clone().with_scope(ServerKey::SIDECAR));
             r.sidecar_gen = r.sidecar_gen.wrapping_add(1);
             r.registry_stamp = None;
@@ -297,6 +308,12 @@ pub fn label(key: &ServerKey) -> String {
 
 /// Server `key`'s health (`global.servers.health[key]`).
 pub fn health(key: &ServerKey) -> Option<Health> { super::health::get(key) }
+
+/// The CA trust set server `key` last attested (`tlsCaMode`); `None` is the badge's
+/// unknown state — never inferred from the connection.
+pub fn tls_ca_mode(key: &ServerKey) -> Option<opencode_kit::servers::probe::TlsCaMode> {
+    super::health::tls_ca_mode(key)
+}
 /// Whether server `key` refused our credentials (`selectServerSignedOut`).
 pub fn signed_out(key: &ServerKey) -> bool { RUNTIME.with_borrow(|r| r.controllers.signed_out(key)) }
 

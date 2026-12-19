@@ -466,6 +466,11 @@ pub trait ComposerHost: TimelineHost {
     fn composer_busy(&self) -> bool {
         self.active_session_id().is_some_and(|id| self.is_session_live(id))
     }
+    /// The composer's one live telemetry slot (contract 43): present only while the
+    /// foreground session's accepted attempt has a live measurement.
+    fn composer_telemetry(&self, p: &Pal) -> Option<El> {
+        crate::telemetry::live_slot(self, p)
+    }
     fn composer_send(&mut self, tx: &mut Tx);
     fn composer_send_in_place(&mut self, tx: &mut Tx) {
         self.composer_send(tx);

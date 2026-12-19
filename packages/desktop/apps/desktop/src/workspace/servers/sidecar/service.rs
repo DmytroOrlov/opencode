@@ -17,9 +17,10 @@ pub(super) use super::probe::{
     ERR_INCOMPATIBLE_PROTOCOL, ERR_START_FAILED, Endpoint, Info, PtyMode, auth_header, normalize_origin, read_info,
 };
 use super::probe::{
-    Decision, ProbeAgent, ProbeOutcome, ServiceState, decide, matches_version, probe_result, same_info,
-    same_registration,
+    Decision, EnsureError, ProbeAgent, ProbeOutcome, ServiceState, decide, matches_version, probe_result,
+    same_info, same_registration,
 };
+use opencode_kit::servers::probe::TlsCaMode;
 use super::{process, pty_handoff};
 
 /// Verified running service endpoint paired with its registered PID, `/api/info` version,
@@ -99,6 +100,9 @@ pub(super) fn is_timed_out_error(message: &str) -> bool {
 pub(super) struct EnsureOptions<'a> {
     pub(super) file: &'a Path,
     pub(super) version: Option<&'a str>,
+    /// The CA mode a managed incumbent must attest (`requiredTlsCaMode`); desktop's
+    /// controlled local sidecar always requires bundled.
+    pub(super) required_tls_ca_mode: TlsCaMode,
     pub(super) command: &'a [String],
     pub(super) env: &'a BTreeMap<String, String>,
     pub(super) timing: EnsureTiming,
@@ -132,7 +136,7 @@ pub(super) fn discover(file: &Path, required_version: Option<&str>) -> Option<Di
     let ProbeOutcome::Service(found) = probe_result(&info, &mut agent) else {
         return None;
     };
-    if found.state != ServiceState::Ready || !found.compatible {
+    if found.state != ServiceState::Ready || !found.compatible || found.tls_ca_mode != Some(TlsCaMode::Bundled) {
         return None;
     }
     if !matches_version(found.version.as_deref(), required_version) {
@@ -536,7 +540,7 @@ impl PollBackoff {
 }
 
 /// Service.ensure() (packages/client/src/promise/service.ts:24-95).
-pub(super) fn ensure(opts: &EnsureOptions<'_>, disposed: &AtomicBool) -> Result<Discovered, String> {
+pub(super) fn ensure(opts: &EnsureOptions<'_>, disposed: &AtomicBool) -> Result<Discovered, EnsureError> {
     let deadline = Instant::now() + opts.timing.promise_timeout;
     let mut pool = ContenderPool::new(opts.timing);
     let mut agent = ProbeAgent::new(opts.timing.request_timeout);
@@ -549,13 +553,13 @@ pub(super) fn ensure(opts: &EnsureOptions<'_>, disposed: &AtomicBool) -> Result<
 
     loop {
         if disposed.load(Ordering::Relaxed) {
-            return Err(opencode_servers::sidecar::DISPOSED_ERROR.into());
+            return Err(EnsureError::Message(opencode_servers::sidecar::DISPOSED_ERROR.to_owned()));
         }
         if Instant::now() >= deadline {
-            return Err(pool
+            return Err(EnsureError::Message(pool
                 .failure()
                 .map(str::to_owned)
-                .unwrap_or_else(|| opencode_i18n::t!("rune.sidecar.startTimedOut").into()));
+                .unwrap_or_else(|| opencode_i18n::t!("rune.sidecar.startTimedOut").into())));
         }
 
         let info = read_info(opts.file);
@@ -574,6 +578,16 @@ pub(super) fn ensure(opts: &EnsureOptions<'_>, disposed: &AtomicBool) -> Result<
             (_, Some(current)) => (probe_result(current, &mut agent), true),
             (_, None) => (ProbeOutcome::Unavailable, false),
         };
+        // interpretCompletedProbe: a registration replaced mid-probe makes the whole
+        // observation stale — discard it with zero effects and re-probe the owner.
+        if probed_now
+            && let Some(before) = &info
+            && read_info(opts.file).as_ref().is_none_or(|now| !same_registration(now, before))
+        {
+            let wait = backoff.next_sleep(pool.in_cooldown(), deadline.saturating_duration_since(Instant::now()));
+            if !wait.is_zero() { std::thread::sleep(wait); }
+            continue;
+        }
 
         let mut dangling = false;
         match (&outcome, &info) {
@@ -659,8 +673,9 @@ pub(super) fn ensure(opts: &EnsureOptions<'_>, disposed: &AtomicBool) -> Result<
 
         if let ProbeOutcome::Service(svc) = outcome {
             pool.service_answered();
-            match decide(&svc, opts.version) {
-                Decision::Fail(err) => return Err(err),
+            match decide(&svc, opts.version, opts.required_tls_ca_mode) {
+                Decision::Deny { required, observed } => return Err(EnsureError::Denied { required, observed }),
+                Decision::Fail(err) => return Err(EnsureError::Message(err)),
                 Decision::Reuse => {
                     pty_handoff::complete(opts.file, &svc.info);
                     let adopted_existing = !pool.owns_pid(svc.info.pid);
@@ -684,16 +699,22 @@ pub(super) fn ensure(opts: &EnsureOptions<'_>, disposed: &AtomicBool) -> Result<
             }
         } else {
             if let Some(failed) = reaped_error {
-                if !probed_now
-                    && let Some(current) = &info
-                    && let ProbeOutcome::Service(svc) = probe_result(current, &mut agent)
-                    && decide(&svc, opts.version) == Decision::Reuse
-                {
-                    pty_handoff::complete(opts.file, &svc.info);
-                    let adopted_existing = !pool.owns_pid(svc.info.pid);
-                    return Ok(Discovered { endpoint: svc.endpoint, pid: svc.info.pid, version: svc.version, adopted_existing });
+                if probed_now || info.is_none() {
+                    return Err(EnsureError::Message(failed));
                 }
-                return Err(failed);
+                let current = info.as_ref().expect("checked above");
+                match probe_result(current, &mut agent) {
+                    // Stale observation: re-probe the current owner next iteration,
+                    // with no recruit/spawn/handoff effect from the superseded read.
+                    ProbeOutcome::Service(svc)
+                        if read_info(opts.file).as_ref().is_none_or(|now| !same_registration(now, &svc.info)) => continue,
+                    ProbeOutcome::Service(svc) if decide(&svc, opts.version, opts.required_tls_ca_mode) == Decision::Reuse => {
+                        pty_handoff::complete(opts.file, &svc.info);
+                        let adopted_existing = !pool.owns_pid(svc.info.pid);
+                        return Ok(Discovered { endpoint: svc.endpoint, pid: svc.info.pid, version: svc.version, adopted_existing });
+                    }
+                    _ => return Err(EnsureError::Message(failed)),
+                }
             }
             // Match service-contender.ts:100-108: give a live booting registration one spawn
             // delay before competing, while a stale or rejected registration recruits at once.
@@ -726,8 +747,11 @@ pub(super) fn ensure(opts: &EnsureOptions<'_>, disposed: &AtomicBool) -> Result<
 /// Service.stop() (packages/client/src/promise/service.ts:98-107).
 pub(super) fn stop(file: &Path, pty: PtyMode, timing: EnsureTiming) -> Result<(), String> {
     let info = read_info(file);
+    // PTY effects first prove the checked registration still identifies the owner.
     match (pty, &info) {
-        (PtyMode::Handoff, Some(info)) => pty_handoff::prepare(file, info, DEFAULT_TIMING.request_timeout),
+        (PtyMode::Handoff, Some(info)) if read_info(file).as_ref().is_some_and(|now| same_info(now, info)) => {
+            pty_handoff::prepare(file, info, DEFAULT_TIMING.request_timeout)
+        }
         _ => pty_handoff::clear(file),
     }
     if let Some(info) = info {

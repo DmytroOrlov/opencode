@@ -65,7 +65,7 @@ impl MenuKind {
             Kind::Effort => Some(Self::Effort),
             Kind::Speed => Some(Self::Speed),
             Kind::Project => Some(Self::Project),
-            Kind::Model => None,
+            Kind::Model | Kind::Fallback => None,
         }
     }
 }

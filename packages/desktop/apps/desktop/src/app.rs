@@ -75,6 +75,8 @@ pub(crate) static FIXTURE_SENDS: Slot<u32> = Slot::new();
 pub(crate) static AGENT_HOVER: Slot<Option<(String, String)>> = Slot::new();
 /// Hover preview card state for inline session chips (`session_chips::preview`).
 pub(crate) static CHIP_PREVIEW: Slot<session_view::session_chips::preview::ChipPreview> = Slot::new();
+/// Live physical-attempt telemetry retained for the composer slot and completed hover.
+pub(crate) static TELEMETRY: Slot<crate::session::events::telemetry::TelemetryStore> = Slot::new();
 
 #[derive(Default)]
 pub struct App {

@@ -5,6 +5,7 @@
 //! together run one `ensure`.
 
 use opencode_kit::servers::HttpBase;
+use opencode_kit::servers::probe::TlsCaMode;
 use rune_core::machine::{Attempt, Effects};
 
 /// `initial` may adopt a service a probe found; `reconnect` always ensures one (`ConnectMode`, `:8-9`).
@@ -34,6 +35,41 @@ pub enum State {
     Disposed,
 }
 
+/// A classified managed-TLS-policy refusal (`ManagedTlsPolicyError`): the incumbent did
+/// not attest the required CA mode. Distinct from transport absence — it authorizes zero
+/// automatic stop, replacement, spawn, handoff or fallback, and revokes the accepted
+/// generation for every caller (no cached data survives it, joiners included).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Denial {
+    pub required: TlsCaMode,
+    /// `None` is the wire's `"unknown"`: the incumbent attested no usable mode.
+    pub observed: Option<TlsCaMode>,
+    pub error: String,
+}
+
+impl Denial {
+    pub fn new(required: TlsCaMode, observed: Option<TlsCaMode>) -> Self {
+        let observed_text = observed.map_or("unknown", |mode| mode_name(&mode));
+        Self {
+            required,
+            observed,
+            error: format!(
+                "Managed service requires TLS CA mode {} but reports {}.\nRun opencode service status to inspect it, or explicitly run\nopencode --tls-ca-mode={} service restart to replace it.",
+                mode_name(&required),
+                observed_text,
+                mode_name(&required),
+            ),
+        }
+    }
+}
+
+fn mode_name(mode: &TlsCaMode) -> &'static str {
+    match mode {
+        TlsCaMode::Bundled => "bundled",
+        TlsCaMode::System => "system",
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     ConnectionRequested(ReplyId),
@@ -42,8 +78,10 @@ pub enum Event {
     ProbeSucceeded { attempt: Attempt, data: HttpBase },
     ConnectSucceeded { attempt: Attempt, data: HttpBase },
     ConnectFailed { attempt: Attempt, error: String },
+    ConnectDenied { attempt: Attempt, denial: Denial },
     VerifySucceeded { attempt: Attempt, data: HttpBase },
     VerifyFailed { attempt: Attempt, error: String },
+    VerifyDenied { attempt: Attempt, denial: Denial },
     Disposed,
 }
 
@@ -54,6 +92,9 @@ pub enum Effect {
     Verify { attempt: Attempt },
     /// The active service changed: every window moves to it.
     Publish(HttpBase),
+    /// A classified refusal revokes the accepted generation synchronously, before any
+    /// waiter is rejected.
+    Deny(Denial),
     Resolve { replies: Vec<ReplyId>, data: HttpBase },
     Reject { replies: Vec<ReplyId>, error: String },
 }
@@ -174,6 +215,13 @@ fn connecting(state: &mut State, event: Event) -> Effects<Effect> {
             fx.extend(resolve(waiters, &data));
             fx
         }
+        Event::ConnectDenied { attempt: a, denial } if a == attempt => {
+            let waiters = std::mem::take(waiters);
+            *state = State::Failed { attempt, error: denial.error.clone(), last: None };
+            let mut fx = Effects::one(Effect::Deny(denial.clone()));
+            fx.extend(reject(waiters, &denial.error));
+            fx
+        }
         Event::ConnectFailed { attempt: a, error } if a == attempt => {
             let waiters = std::mem::take(waiters);
             *state = State::Failed { attempt, error: error.clone(), last: None };
@@ -211,6 +259,16 @@ fn reconnecting(state: &mut State, event: Event) -> Effects<Effect> {
             *state = State::Ready { attempt, data: next };
             fx
         }
+        // A classified refusal revokes the accepted endpoint for every caller: no cached
+        // data survives it, joiners included (`background-service-machine.ts` reconnecting).
+        Event::ConnectDenied { attempt: a, denial } if a == attempt => {
+            let waiters = std::mem::take(waiters);
+            let joiners = std::mem::take(joiners);
+            *state = State::Failed { attempt, error: denial.error.clone(), last: None };
+            let mut fx = Effects::one(Effect::Deny(denial.clone()));
+            fx.extend(reject([waiters, joiners].concat(), &denial.error));
+            fx
+        }
         // A window that only asked for the connection still gets the last service; only the
         // windows that asked to reconnect see the failure (`:190-195`).
         Event::ConnectFailed { attempt: a, error } if a == attempt => {
@@ -234,6 +292,13 @@ fn ready(state: &mut State, event: Event) -> Effects<Effect> {
             let attempt = Attempt(attempt.0 + 1);
             *state = State::Reconnecting { attempt, data: data.clone(), waiters: vec![r], joiners: Vec::new() };
             Effects::one(Effect::Connect { attempt, mode: ConnectMode::Reconnect })
+        }
+        // Verification classified a policy refusal: the accepted generation is revoked
+        // for everyone; there is no cached-data fallback on a refusal.
+        Event::VerifyDenied { attempt: a, denial } if a == *attempt => {
+            let error = denial.error.clone();
+            *state = State::Failed { attempt: *attempt, error, last: None };
+            Effects::one(Effect::Deny(denial))
         }
         // `ensure` replaced the probed service (it had exited or was incompatible): move every
         // window to it. A failed verification keeps the probed one, which answered the probe.

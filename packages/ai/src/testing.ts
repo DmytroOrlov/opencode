@@ -12,6 +12,7 @@ import {
   type EndpointCompactOptions,
   type TriggerCompactOptions,
 } from "./route/client.js"
+import { generationSuperseded } from "./route/generation.js"
 import {
   StreamEvent,
   CompactionResponse,
@@ -93,15 +94,16 @@ export const hangAfter = (...events: readonly StreamEvent[]) => Stream.concat(St
 const make = (options: LayerOptions) =>
   Effect.sync(() => {
     const script = makeScript(options)
-    const stream: ClientInterface["stream"] = (request) =>
+    const stream: ClientInterface["stream"] = (request, options) =>
       Stream.unwrap(
-        script.take(request).pipe(
-          Effect.map((response) => {
-            if (response instanceof CompactionResponse || response instanceof CompactionCheckpointResponse)
-              return Stream.die("TestLLM generation requires an event response")
-            return Stream.isStream(response) ? response : Stream.fromIterable(response)
-          }),
-        ),
+        Effect.gen(function* () {
+          const response = yield* script.take(request)
+          if (options?.dispatch !== undefined && !(yield* options.dispatch.accept))
+            return yield* Effect.fail(generationSuperseded())
+          if (response instanceof CompactionResponse || response instanceof CompactionCheckpointResponse)
+            return Stream.die("TestLLM generation requires an event response")
+          return Stream.isStream(response) ? response : Stream.fromIterable(response)
+        }),
       )
     function compact(
       request: LLMRequest & Pick<CompactionRequest, "model">,
@@ -140,6 +142,9 @@ export const layer = (options: LayerOptions = {}) =>
   Layer.effectContext(
     Effect.map(make(options), (test) => Context.make(AI.Service, TestAI.make(test)).pipe(Context.add(Test, test))),
   )
+
+/** Fork-era alias for {@link layer} used by Core's runner harnesses. */
+export const testLayer = layer
 
 /** The response queue, fallback, request log, and gates behind the test controls. */
 const makeScript = (options: LayerOptions) => {

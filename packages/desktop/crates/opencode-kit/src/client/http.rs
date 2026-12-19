@@ -139,6 +139,21 @@ pub(crate) fn agent_for(base: &str) -> ureq::Agent {
     net_trust::build_agent(config.build())
 }
 
+/// One managed admission generation: a shared retirement flag minted per accepted
+/// sidecar publication. Retiring it permanently stops every server minted from it;
+/// a later accepted generation mints a fresh epoch, so recovery never reactivates them.
+#[derive(Debug, Default)]
+pub struct AdmissionEpoch {
+    retired: std::sync::atomic::AtomicBool,
+}
+
+impl AdmissionEpoch {
+    pub fn new() -> Self { Self::default() }
+    /// Permanently retire this generation (denied or superseded). Idempotent.
+    pub fn retire(&self) { self.retired.store(true, std::sync::atomic::Ordering::Release); }
+    pub fn is_retired(&self) -> bool { self.retired.load(std::sync::atomic::Ordering::Acquire) }
+}
+
 impl Server {
     /// The agent every request of this server shares, made on the first one: on a worker's
     /// thread, so an `https` server's first use reads the certificate store there, not where the
@@ -195,12 +210,34 @@ impl Server {
         self.transport.flight.bump_generation();
     }
 
+    /// This client stamped with a managed admission epoch: every request checks the
+    /// epoch before sending, and a retired epoch refuses locally (see `exchange`).
+    pub fn with_admission(mut self, epoch: std::sync::Arc<AdmissionEpoch>) -> Self {
+        self.admission = Some(epoch);
+        self
+    }
+
+    /// The managed admission epoch this client was minted under, if any (attach loops
+    /// that outlive their minting request carry it to their per-frame send guard).
+    pub fn admission_epoch(&self) -> Option<std::sync::Arc<AdmissionEpoch>> { self.admission.clone() }
+
+    /// Whether this client's managed admission generation was permanently retired.
+    pub(crate) fn admission_retired(&self) -> bool {
+        self.admission.as_ref().is_some_and(|epoch| epoch.is_retired())
+    }
+
     /// One request: `body` sent as JSON when there is one, `timeout` for the whole exchange.
     pub(crate) async fn exchange(&self, method: &'static str, path: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)]) -> Result<Answer, WireError> {
         self.exchange_with_limit(method, path, body, timeout, headers, inline_limit(path)).await
     }
 
     pub(crate) async fn exchange_with_limit(&self, method: &'static str, path: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)], limit: u64) -> Result<Answer, WireError> {
+        // Every gated send owner funnels through here: a retired admission generation
+        // never reaches the wire — no request, ticket, upgrade, hydration or queued
+        // work inherits its authority (denied generations are permanently retired).
+        if self.admission_retired() {
+            return Err(WireError::new(method, path, crate::wire_error::WireKind::AuthorityRetired));
+        }
         let url = self.endpoint_url(path);
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -666,9 +703,9 @@ impl Answer {
             200..=299 => return None,
             300..=399 => WireKind::Redirected { status: self.status, location: self.location.clone() },
             400.. => {
-                let (tag, message, is_snf) = explanation(&self.content_type, &self.body);
+                let (tag, message, is_snf, code) = explanation(&self.content_type, &self.body);
                 session_not_found = self.status == 404 && is_snf;
-                WireKind::Status { status: self.status, tag, message }
+                WireKind::Status { status: self.status, tag, message, code }
             }
             _ => WireKind::NotOpenCode { status: self.status, what: "an informational answer".into() },
         };

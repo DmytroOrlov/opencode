@@ -113,6 +113,9 @@ struct Runtime {
     aliases: FxHashMap<ServerKey, ServerKey>,
     /// What each server's `/api/info` last called its machine (`store.hostnames`).
     hostnames: FxHashMap<ServerKey, String>,
+    /// The CA trust set each server last attested on `/api/info` (`tlsCaMode`), for the
+    /// titlebar badge. Absent after any settled probe that did not attest one.
+    tls_ca_modes: FxHashMap<ServerKey, opencode_kit::servers::probe::TlsCaMode>,
     /// Each server's home folder, inferred from where it runs (`loadPathQuery`), for `~`.
     homes: FxHashMap<ServerKey, String>,
     /// Native 750 ms response deduplication cache keyed by endpoint credentials (populated only
@@ -149,6 +152,7 @@ impl Default for Runtime {
             #[cfg(target_arch = "wasm32")]
             aliases: FxHashMap::default(),
             hostnames: FxHashMap::default(),
+            tls_ca_modes: FxHashMap::default(),
             homes: FxHashMap::default(),
             #[cfg(not(target_arch = "wasm32"))]
             recent: FxHashMap::default(),
@@ -184,6 +188,12 @@ pub fn is_unauthorized(key: &ServerKey) -> bool {
 /// The hostname server `key` last reported.
 pub fn hostname(key: &ServerKey) -> Option<String> {
     HEALTH.with_borrow(|h| h.hostnames.get(h.resolve(key)).cloned())
+}
+
+/// The CA trust set server `key` last attested on `/api/info`; `None` (the badge's unknown
+/// state) until it attests one, and again after any settled probe that does not.
+pub fn tls_ca_mode(key: &ServerKey) -> Option<opencode_kit::servers::probe::TlsCaMode> {
+    HEALTH.with_borrow(|h| h.tls_ca_modes.get(h.resolve(key)).copied())
 }
 
 /// Server `key`'s home folder, as Desktop infers it from where the server runs
@@ -366,9 +376,11 @@ pub(super) fn poll_host(host: &mut dyn ServerRuntimeHost, tx: &mut Tx) -> bool {
         }
         if fresh_sidecar
             && let Some((actual, _)) = discovered
-            && super::runtime::own_server()
-                .as_ref()
-                .is_none_or(|o| o.base != actual.base || o.auth_header() != actual.auth_header())
+            && super::runtime::own_server().as_ref().is_none_or(|o| {
+                o.base != actual.base
+                    || o.auth_header() != actual.auth_header()
+                    || !super::runtime::same_admission(o, &actual)
+            })
         {
             super::runtime::set_sidecar(&actual);
             let entries = super::registry::list_host(host);
@@ -428,7 +440,7 @@ pub(super) fn poll_host(host: &mut dyn ServerRuntimeHost, tx: &mut Tx) -> bool {
     host.poll_dialog(tx) || health_changed
 }
 
-type Shown = Vec<(ServerKey, Health, Option<String>)>;
+type Shown = Vec<(ServerKey, Health, Option<String>, Option<opencode_kit::servers::probe::TlsCaMode>)>;
 
 fn dispatch(host: &dyn ServerRuntimeHost, event: Event, tx: &mut Tx) {
     let (before, fx) = HEALTH.with_borrow_mut(|h| {
@@ -451,8 +463,26 @@ fn run(host: &dyn ServerRuntimeHost, before: Shown, fx: rune::machine::Effects<E
                 }
             }
             Effect::NotifyProbe(probe) => {
-                if let ProbeResult::Healthy { hostname: Some(name), .. } = &probe.result {
-                    HEALTH.with_borrow_mut(|h| h.hostnames.insert(probe.key.clone(), name.clone()));
+                if let ProbeResult::Healthy { hostname, tls_ca_mode, .. } = &probe.result {
+                    HEALTH.with_borrow_mut(|h| {
+                        if let Some(name) = hostname {
+                            h.hostnames.insert(probe.key.clone(), name.clone());
+                        }
+                        // The attestation is per settled probe: a healthy answer without
+                        // one (or any non-healthy settle below) returns the badge to unknown.
+                        match tls_ca_mode {
+                            Some(mode) => {
+                                h.tls_ca_modes.insert(probe.key.clone(), *mode);
+                            }
+                            None => {
+                                h.tls_ca_modes.remove(&probe.key);
+                            }
+                        }
+                    });
+                } else {
+                    HEALTH.with_borrow_mut(|h| {
+                        h.tls_ca_modes.remove(&probe.key);
+                    });
                 }
                 #[cfg(target_arch = "wasm32")]
                 let mirrored: Vec<opencode_servers::health::Probe> = HEALTH.with_borrow(|h| {
@@ -520,7 +550,11 @@ fn sidecar_aliases(entries: &[super::registry::Entry]) -> FxHashMap<ServerKey, S
 
 /// What rows show of every server's health.
 fn shown(h: &Runtime) -> Shown {
-    h.state.entries.iter().map(|(k, slot)| (k.clone(), slot.health(), h.hostnames.get(k).cloned())).collect()
+    h.state
+        .entries
+        .iter()
+        .map(|(k, slot)| (k.clone(), slot.health(), h.hostnames.get(k).cloned(), h.tls_ca_modes.get(k).copied()))
+        .collect()
 }
 
 /// Health probe timeout: official 30 s on native, capped at 5 s on `wasm32` so unreachable
@@ -577,6 +611,7 @@ pub(super) fn probe_http(server: &opencode_kit::client::Server, conn: &ServerCon
                         ProbeResult::Healthy {
                             version: Some(info.version),
                             hostname: info.hostname.filter(|h| !h.is_empty()),
+                            tls_ca_mode: info.tls_ca_mode,
                         },
                         pid,
                     );
