@@ -26,6 +26,19 @@ Generated from the observed ForkSync journal, not a manually qualified new commi
 
 ## Executable native profile
 
+Each native command has its own process group and a random inherited
+ownership marker. Cleanup checks both the original group and marked
+detached descendants, on normal exit, timeout and interruption, without
+signalling other workers or sessions. TERM and bounded KILL escalation
+are followed by fresh observations; unavailable inventory or unresolved
+cleanup blocks qualification and stops further lanes. Interrupted full
+runs retain the actual child exit, command scope, log digest and cleanup
+record; the incomplete profile remains HOLD. Focused commands use the
+same cleanup, including those without a deadline. No test selectors,
+assertions or exclusions change. This is process ownership for the
+native recipe, not a security sandbox for descendants which deliberately
+discard the inherited environment.
+
 The sole project-owned recipe is [`script/n.py`](../../script/n.py). Run it from the repository root (no arguments) for the complete selected noninteractive profile of committed HEAD. It uses a disposable checkout, locked dependencies, a private environment and real tools. It emits the receipt ZIP path on stdout, command progress on stderr, and returns nonzero for incomplete or failed qualification. Commit the intended source first; uncommitted repairs are not a qualified baseline.
 
 ### Choosing the cost of a check

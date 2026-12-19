@@ -1,5 +1,6 @@
 """Focused recipe regressions. No install, browser, provider or native suite."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from zipfile import ZipFile
 from unittest.mock import patch
 
 if __package__:
@@ -98,6 +100,109 @@ time.sleep(60)
         self.assertIs(signal.getsignal(signal.SIGTERM), previous)
         self.assertEqual((status, result["interrupted"], result["cleanup_errors"]), (143, 15, []))
         self.assertFalse(result["timeout"])
+
+    def detached_program(self, mode):
+        # Model the real client fixture: independently sessioned service,
+        # inherited ownership marker, then leader exit/timeout/cancellation.
+        return """
+import os, pathlib, signal, subprocess, sys, time
+child = subprocess.Popen([sys.executable, "-c",
+    "import time; time.sleep(60)"], start_new_session=True)
+pathlib.Path("detached-pid").write_text(str(child.pid))
+""" + {
+    "success": "sys.exit(0)",
+    "interrupt": "os.kill(os.getppid(), signal.SIGINT); time.sleep(60)",
+    "timeout": "time.sleep(60)",
+}[mode]
+
+    def assert_detached_stopped(self, cwd):
+        pid = int((cwd / "detached-pid").read_text())
+        # A zombie awaiting init's reap is already dead and cannot write.
+        observation = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "state="],
+                                     capture_output=True, text=True)
+        try:
+            self.assertTrue(observation.returncode != 0 or observation.stdout.strip().startswith("Z"),
+                            f"detached process {pid} remains: {observation.stdout}")
+        finally:
+            if observation.returncode == 0 and not observation.stdout.strip().startswith("Z"):
+                os.kill(pid, signal.SIGKILL)
+
+    def test_detached_descendants_cleaned_even_after_leader_exit_and_other_scope_survives(self):
+        unrelated_env = n.command_env(self.env)
+        unrelated = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                      cwd=self.cwd, env=unrelated_env, start_new_session=True)
+        try:
+            for mode, expected in (("success", 0), ("timeout", 124), ("interrupt", 130)):
+                with self.subTest(mode=mode):
+                    status, result = self.run_python(self.detached_program(mode),
+                                                     seconds=0.5 if mode == "timeout" else 5)
+                    self.assertEqual((status, result["cleanup_errors"]), (expected, []), result)
+                    self.assert_detached_stopped(self.cwd)
+                    self.assertIsNone(unrelated.poll())
+        finally:
+            unrelated.terminate()
+            unrelated.wait(timeout=5)
+
+    def test_detached_child_ignoring_term_is_escalated(self):
+        program = """
+import pathlib, subprocess, sys, time
+child = subprocess.Popen([sys.executable, "-c",
+    "import pathlib,signal,time; signal.signal(signal.SIGTERM,signal.SIG_IGN); "
+    "pathlib.Path('ready').touch(); time.sleep(60)"], start_new_session=True)
+pathlib.Path("detached-pid").write_text(str(child.pid))
+while not pathlib.Path("ready").exists():
+    time.sleep(0.01)
+"""
+        status, result = self.run_python(program)
+        self.assertEqual((status, result["cleanup_errors"]), (0, []), result)
+        self.assert_detached_stopped(self.cwd)
+
+    def test_unbounded_focused_command_also_owns_detached_children(self):
+        status, result = self.run_python(self.detached_program("success"), seconds=None)
+        self.assertEqual((status, result["limit_seconds"], result["cleanup_errors"]), (0, None, []))
+        self.assert_detached_stopped(self.cwd)
+
+    def test_full_interrupt_retains_real_exit_final_log_and_no_next_lane(self):
+        source = {"head": "fixture-head", "tree": "fixture-tree"}
+        work = self.home / "work"
+        work.mkdir()
+        actual_popen = subprocess.Popen
+        launched = []
+
+        def dispatch(argv, **kwargs):
+            if argv[:2] == ["git", "init"]:
+                launched.append(argv)
+                return actual_popen([sys.executable, "-c", self.detached_program("interrupt")], **kwargs)
+            return actual_popen(argv, **kwargs)
+
+        output = io.StringIO()
+        mkstemp = tempfile.mkstemp
+        def local_archive(**kwargs):
+            return mkstemp(**dict(kwargs, dir=self.home))
+        with patch.object(n, "identity", return_value=source), patch.object(n, "clean_tracked", return_value=True), \
+                patch.object(n.tempfile, "mkstemp", side_effect=local_archive), \
+                patch.object(n, "cache_env", side_effect=lambda env, **kwargs: env), \
+                patch.object(n.subprocess, "Popen", side_effect=dispatch), \
+                contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
+            code = n.full(self.cwd, work, work / "bin", {})
+        self.assertEqual(code, 1)
+        archive = Path(output.getvalue().strip())
+        self.addCleanup(archive.unlink)
+        with ZipFile(archive) as z:
+            receipt = json.loads(z.read("receipt.json"))
+            records = json.loads(z.read("commands.json"))
+            self.assertEqual((receipt["status"], receipt["interrupted"], receipt["exit"]), ("HOLD", signal.SIGINT, 1))
+            self.assertTrue(receipt["pending"])
+            self.assertFalse(receipt["all_selected_commands_green"])
+            self.assertEqual(len(records), 1)
+            self.assertEqual(len(launched), 1)
+            command = records[0]
+            self.assertEqual((command["id"], command["source"], command["interrupted"]), ("git-init", source, signal.SIGINT))
+            self.assertEqual(command["exit"], -signal.SIGTERM)
+            self.assertEqual(command["cleanup_errors"], [])
+            self.assertFalse(command["ok"])
+            self.assertEqual(command["sha256"], hashlib.sha256(z.read(command["log"])).hexdigest())
+        self.assert_detached_stopped(work / "repo")
 
     def test_cleanup_failure_cannot_pass(self):
         with patch.object(n, "stop", return_value=["unresolved group"]):

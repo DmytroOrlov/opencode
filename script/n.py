@@ -30,6 +30,7 @@ The default recipe is for the reviewed OpenCode macOS profile only.
 """
 import hashlib
 import json
+from functools import lru_cache
 import os
 import platform
 import re
@@ -41,6 +42,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -678,48 +680,155 @@ def cache_env(env, install=False):
     return env
 
 
-def group_members(group):
+def group_members(group, *, live_only=False, timeout=10):
     # macOS may report EPERM after the leader has been reaped. Observe membership
     # before signalling and after cleanup instead of treating errno as test failure.
-    output = subprocess.check_output(["/bin/ps", "-axo", "pid=,pgid=,uid="],
-                                     env={"PATH": PATH, "LC_ALL": "C"}, timeout=10, text=True)
+    output = subprocess.check_output(["/bin/ps", "-axo", "pid=,pgid=,uid=,state="],
+                                     env={"PATH": PATH, "LC_ALL": "C"}, timeout=timeout, text=True)
     members = []
     for line in output.splitlines():
-        pid, pgid, uid = map(int, line.split())
-        if pgid == group:
-            members.append((pid, uid))
+        pid, pgid, uid, state = line.split()
+        if int(pgid) == group and not (live_only and state.startswith("Z")):
+            members.append((int(pid), int(uid)))
     return members
 
 
-def stop(p):
-    # Popen creates an independent session for this command. Never signal a
-    # foreign-user group or a group whose membership cannot be established.
+# This private marker follows normal inherited environments across setsid()/detached
+# spawns. Each command (including the stability server) owns a different scope.
+OWNER = "FORKSYNC_NATIVE_PROCESS_OWNER"
+
+
+def command_env(env):
+    return {OWNER: uuid.uuid4().hex, **{key: value for key, value in env.items() if key != OWNER}}
+
+
+def owned_processes(token, pid=None, *, timeout=3):
+    # Read only the current user's process environments, never save or print
+    # them. Exact random-token matching avoids touching concurrent user jobs.
+    args = ["/bin/ps", "xeww", "-U", str(os.getuid())] if pid is None else ["/bin/ps", "eww", "-p", str(pid)]
+    code = subprocess.run(args + ["-o", "pid=,uid=,state=,command="],
+                          env={"PATH": PATH, "LC_ALL": "C"}, capture_output=True, text=True, timeout=timeout)
+    if pid is not None and code.returncode == 1 and not code.stdout and not code.stderr:
+        return set()
+    require(code.returncode == 0 and not code.stderr and code.stdout.strip(), "Owned process inventory unavailable")
+    marker = re.compile(r"(?:^|\s)" + re.escape(OWNER + "=" + token) + r"(?=\s|$)")
+    owned = set()
+    for line in code.stdout.splitlines():
+        if not line.strip():
+            continue
+        fields = line.split(maxsplit=3)
+        require(len(fields) >= 3, "Malformed owned process inventory")
+        member, uid, state = fields[:3]
+        if int(uid) == os.getuid() and not state.startswith("Z") and len(fields) == 4 and marker.search(fields[3]):
+            owned.add(int(member))
+    return owned
+
+
+@lru_cache(maxsize=1)
+def check_process_inventory():
+    # A platform which hides even our own child's marker cannot certify
+    # absence of detached children. Probe once per invocation, not per lane.
+    env = command_env({"PATH": PATH})
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
+                         env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        require(p.pid in owned_processes(env[OWNER]), "Cannot observe native child ownership marker")
+    finally:
+        if p.poll() is None:
+            p.terminate()
+        try:
+            p.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            p.kill(); p.wait(timeout=2)
+
+
+def stop(p, token):
+    # Original group plus individually identified detached descendants. A
+    # descendant may fork again during TERM; resample until both are empty.
+    # Never send a signal to an unverified detached PID or foreign-user group.
     try:
         for sig in (signal.SIGTERM, signal.SIGKILL):
-            p.poll()
-            members = group_members(p.pid)
-            if not members and p.returncode is not None:
-                return []
-            if any(uid != os.getuid() for _, uid in members):
-                return [f"Process group {p.pid} contains foreign-user members: {members}"]
-            if members:
-                try:
-                    os.killpg(p.pid, sig)
-                except ProcessLookupError:
-                    pass
-                except PermissionError as exc:
-                    if p.poll() is not None and not group_members(p.pid):
-                        return []
-                    return [str(exc)]
             deadline = time.monotonic() + 5
+            signalled = set()
+            group_signalled = False
+            empty = False
             while time.monotonic() < deadline:
                 p.poll()
-                if p.returncode is not None and not group_members(p.pid):
-                    return []
+                members = group_members(p.pid, live_only=True, timeout=2)
+                owned = owned_processes(token, timeout=2)
+                if not members and not owned and p.returncode is not None:
+                    if empty:
+                        return []
+                    empty = True
+                    continue
+                empty = False
+                if any(uid != os.getuid() for _, uid in members):
+                    return [f"Process group {p.pid} contains foreign-user members"]
+                if members and not group_signalled:
+                    # If the leader has already been reaped, an untagged-only
+                    # group is ambiguous (e.g. reused PGID); do not signal it.
+                    if p.returncode is not None and not owned.intersection(pid for pid, _ in members):
+                        if not group_members(p.pid, live_only=True, timeout=2):
+                            continue
+                        return [f"Process group {p.pid} has no retained ownership marker"]
+                    try:
+                        os.killpg(p.pid, sig)
+                    except ProcessLookupError:
+                        pass
+                    group_signalled = True
+                group = {member for member, _ in members}
+                for pid in sorted(owned - group - signalled):
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    # Recheck marker and UID at dispatch, excluding zombies.
+                    if pid in owned_processes(token, pid, timeout=min(2, remaining)):
+                        try:
+                            os.kill(pid, sig)
+                        except ProcessLookupError:
+                            pass
+                    signalled.add(pid)
                 time.sleep(.1)
-        return [f"Process group {p.pid} remains: {group_members(p.pid)}; exit={p.poll()}"]
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        p.poll()
+        return [f"Native process scope cleanup not established: last group={members}, owned={sorted(owned)}, exit={p.returncode}"]
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         return [f"Process cleanup not established: {exc}"]
+
+
+class Cancellation:
+    """Defer signals around spawn, cleanup and evidence writes; interrupt wait."""
+    def __enter__(self):
+        self.signum = None
+        self.waiting = False
+        self.handlers = {sig: signal.signal(sig, self.interrupt)
+                         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+        return self
+
+    def __exit__(self, *args):
+        for sig, handler in self.handlers.items():
+            signal.signal(sig, handler)
+
+    def interrupt(self, signum, frame):
+        if self.signum is None:
+            self.signum = signum
+            if self.waiting:
+                raise InterruptedError("native command interrupted")
+
+    def check(self):
+        if self.signum is not None:
+            raise InterruptedError(f"validation interrupted by {signal.Signals(self.signum).name}")
+
+    def wait(self, p, seconds):
+        self.waiting = True
+        try:
+            if self.signum is None:
+                p.wait(timeout=seconds)
+        except InterruptedError:
+            if self.signum is None:
+                raise
+        finally:
+            self.waiting = False
 
 
 def bun_counts(text):
@@ -837,22 +946,35 @@ def test_list_line(item):
 
 
 def full(original, work, private_bin, tools):
+    with Cancellation() as cancellation:
+        return full_profile(original, work, private_bin, tools, cancellation)
+
+
+def full_profile(original, work, private_bin, tools, cancellation):
     out=work/"evidence"; out.mkdir(); (out/"logs").mkdir(); (out/"reports").mkdir()
     records=[]; pending=[lane["id"] for lane in PLAN]
     receipt={"status":"HOLD", "qualification":"NOT_ESTABLISHED", "tools":tools,"platform":platform.platform(),"recipe_sha256":sha(Path(__file__)),"exclusions":EXCLUSIONS,"pending":pending}
     def run(label, argv, cwd, env, kind="setup"):
+        cancellation.check()
+        env=command_env(env)
         rec={"id":label,"argv":argv,"cwd":str(cwd),"environment":env,"kind":kind}; records.append(rec)
         log=out/"logs"/(label+".log"); start=time.monotonic(); note("["+label+"] starting")
         with log.open("wb") as file:
             try:
                 p=subprocess.Popen(argv,cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=file,stderr=subprocess.STDOUT,start_new_session=True)
-                try: rec["exit"]=p.wait(timeout=3600)
-                except subprocess.TimeoutExpired: rec["timeout"]=True
-                finally: rec["cleanup_errors"]=stop(p); rec.setdefault("exit",p.returncode)
+                try:
+                    cancellation.wait(p,3600)
+                except subprocess.TimeoutExpired:
+                    rec["timeout"]=True
+                finally:
+                    rec["cleanup_errors"]=stop(p, env[OWNER])
+                    rec["exit"]=p.returncode
             except OSError as exc:
-                rec.update(exit=None,error=str(exc))
+                rec.setdefault("exit",None)
+                rec["error"]=str(exc)
+        rec["interrupted"]=cancellation.signum
         rec["seconds"]=round(time.monotonic()-start,3); rec["sha256"]=sha(log); rec["log"]=str(log.relative_to(out)); rec["source"]=receipt.get("source")
-        rec["test_ok"]=rec["exit"]==0 and not rec.get("timeout") and not rec.get("error")
+        rec["test_ok"]=rec["exit"]==0 and not rec.get("timeout") and not rec.get("error") and not rec["interrupted"]
         if kind=="bun":
             rec["counts"]=bun_counts(log.read_text(errors="replace")); rec["test_ok"]=rec["test_ok"] and rec["counts"].get("pass",0)>0 and rec["counts"].get("fail",0)==0
         if kind=="playwright":
@@ -865,9 +987,13 @@ def full(original, work, private_bin, tools):
         # still blocks qualification; it cannot turn an observed pass into a test failure.
         rec["ok"]=rec["test_ok"] and not rec.get("cleanup_errors")
         dump(out/"commands.json",records);note(f"[{label}] exit={rec['exit']} test_ok={rec['test_ok']} ok={rec['ok']}")
+        cancellation.check()
+        require(rec.get("cleanup_errors") == [], "Native command cleanup uncertain: "+label)
         return rec
     try:
         source=identity(original); receipt["source"]=source
+        check_process_inventory()
+        cancellation.check()
         require(clean_tracked(original),"Full mode requires a committed clean tracked candidate; use native passthrough for work in progress")
         repo=work/"repo";repo.mkdir();env=cache_env(env_for(work/"full-setup",private_bin), install=True)
         for label,argv in [("git-init",["git","init","-q"]),("git-fetch",["git","-c","protocol.file.allow=always","fetch","--depth=1","--no-tags",str(original),source["head"]]),("git-checkout",["git","-c","core.hooksPath=/dev/null","checkout","--detach","-q",source["head"]])]:
@@ -946,11 +1072,14 @@ def full(original, work, private_bin, tools):
                 e.update(PLAYWRIGHT_BUILD="1",PLAYWRIGHT_WORKERS="1",PLAYWRIGHT_PORT=str(port),PLAYWRIGHT_BASE_URL=url,PLAYWRIGHT_SERVER_HOST="127.0.0.1",PLAYWRIGHT_SERVER_PORT=str(port),VITE_OPENCODE_TEST_FIXTURES="1",VITE_OPENCODE_SERVER_HOST="127.0.0.1",VITE_OPENCODE_SERVER_PORT=str(port))
                 if not run("stability-build",["bun","run","build"],cwd,e)["ok"]: continue
                 server_log=out/"logs/stability-server.log";server_argv=["bun","e2e/utils/serve.ts","--host","127.0.0.1","--port",str(port)]
+                cancellation.check()
+                server_env=command_env(e)
                 with server_log.open("wb") as f:
-                    server=subprocess.Popen(server_argv,cwd=cwd,env=e,stdout=f,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,start_new_session=True)
+                    server=subprocess.Popen(server_argv,cwd=cwd,env=server_env,stdout=f,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,start_new_session=True)
                     try:
                         opener=urllib.request.build_opener(urllib.request.ProxyHandler({}));deadline=time.monotonic()+30
                         while True:
+                            cancellation.check()
                             require(server.poll() is None and time.monotonic()<deadline,"Owned stability server failed readiness")
                             try:
                                 with opener.open(url,timeout=1) as response: actual=response.read()
@@ -959,7 +1088,7 @@ def full(original, work, private_bin, tools):
                             except OSError: time.sleep(.1)
                         rec=run(label,argv,cwd,e,kind);require(server.poll() is None,"Owned stability server died")
                     finally:
-                        cleanup=stop(server)
+                        cleanup=stop(server, server_env[OWNER])
                         receipt["stability_server"]={"argv":server_argv,"cwd":str(cwd),"exit_after_stop":server.returncode,"cleanup_errors":cleanup,"sha256":sha(server_log)}
                         require(not cleanup,"Stability server cleanup uncertain")
             else: rec=run(label,argv,cwd,e,kind)
@@ -975,6 +1104,7 @@ def full(original, work, private_bin, tools):
                     rec["selection"] = {"error": "Missing native report"}
             pending.remove(label)
             require(identity(repo)==source and clean_tracked(repo),"Native command changed tracked source: "+label)
+        cancellation.check()
         require(identity(original)==source and clean_tracked(original),"Original candidate changed during full validation")
         receipt["status"]="NATIVE_PROFILE_RESULTS_COLLECTED";receipt["all_selected_commands_green"]=not pending and all(x["ok"] for x in records)
         if receipt["all_selected_commands_green"]:
@@ -982,6 +1112,10 @@ def full(original, work, private_bin, tools):
     except (Exception,KeyboardInterrupt) as exc:
         receipt["error"]=str(exc);note("HOLD: "+str(exc))
     finally:
+        if cancellation.signum is not None:
+            receipt.update(status="HOLD",qualification="NOT_ESTABLISHED",all_selected_commands_green=False,
+                           interrupted=cancellation.signum,
+                           error=f"validation interrupted by {signal.Signals(cancellation.signum).name}")
         receipt["pending"]=pending;receipt["exit"]=0 if receipt.get("all_selected_commands_green") else 1
         dump(out/"receipt.json",receipt);dump(out/"commands.json",records)
         fd,name=tempfile.mkstemp(prefix="opencode-native-profile-",suffix=".zip",dir="/tmp");os.close(fd)
@@ -1051,43 +1185,20 @@ def cargo_cache(cwd):
 def run_focused(argv, cwd, env, seconds):
     if focused_cargo(argv):
         env["CARGO_HOME"] = cargo_cache(cwd)
-    if seconds is None:
-        result = subprocess.run(argv, cwd=cwd, env=env)
-        return result.returncode if result.returncode >= 0 else 128 - result.returncode
-
-    # The shell can stop the wrapper while it is waiting. Reconcile its
-    # independent group even on interruption or a nominally green leader exit.
-    interrupted = None
-    waiting = False
+    env = command_env(env)
     timed_out = False
     start = time.monotonic()
-
-    def interrupt(signum, frame):
-        nonlocal interrupted
-        if interrupted is not None:
-            return
-        interrupted = signum
-        if waiting:
-            raise InterruptedError("focused command interrupted")
-
-    handlers = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
-    try:
+    with Cancellation() as cancellation:
+        check_process_inventory()
+        cancellation.check()
         p = subprocess.Popen(argv, cwd=cwd, env=env, start_new_session=True)
         try:
-            waiting = True
-            if not interrupted:
-                p.wait(timeout=seconds)
+            cancellation.wait(p, seconds)
         except subprocess.TimeoutExpired:
             timed_out = True
-        except InterruptedError:
-            if not interrupted:
-                raise
         finally:
-            waiting = False
-            errors = stop(p)
-    finally:
-        for sig, handler in handlers.items():
-            signal.signal(sig, handler)
+            errors = stop(p, env[OWNER])
+    interrupted = cancellation.signum
     note("Focused result " + json.dumps(dict(exit=p.returncode, seconds=round(time.monotonic()-start, 3),
                                              limit_seconds=seconds, timeout=timed_out,
                                              interrupted=interrupted, cleanup_errors=errors)))
