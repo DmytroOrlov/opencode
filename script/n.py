@@ -2,12 +2,16 @@
 """OpenCode native macOS validation recipe (qualification candidate).
 
     python3 n.py                       # full reviewed non-GUI profile of HEAD
+    python3 n.py --quick               # review the committed plan, no tests
+    python3 n.py --quick bun run test test/example.test.ts
+    python3 n.py --extended cargo check --locked
     python3 n.py bun run test ...      # exact native argv, current cwd
 
 Full mode tests a disposable checkout of committed HEAD; no source edits,
 no fixture rewrites, no retries, no invented suite aliases. Addressed commands
 use the actual current checkout and existing dependencies. Their native output
-and exit are preserved; the caller's native session retains the output.
+and exit are preserved on completion. A focused timeout, interruption or
+unverified cleanup fails the invocation. The caller retains the output.
 
 Environment: isolated HOME/XDG/TMPDIR, real modern Bash, pinned reviewed Bun,
 Node exactly REQUIRED_NODE_VERSION, public dependency/browser cache only.
@@ -996,18 +1000,125 @@ def full(original, work, private_bin, tools):
     return receipt["exit"]
 
 
+# Core already limits individual test cases. These bounds include the
+# package runner, test discovery, teardown and any work between cases.
+QUICK_SECONDS = 120
+PACKAGE_TEST_SECONDS = 600
+EXTENDED_SECONDS = 1800
+CARGO_COMMANDS = {"check", "test", "build", "clippy", "doc", "fetch"}
+
+
+def focused_cargo(argv):
+    return len(argv) > 1 and Path(argv[0]).name == "cargo" and argv[1] in CARGO_COMMANDS
+
+
+def focused_options(args):
+    # Only consume recipe flags before the executable. Native flags (including
+    # Bun's per-test --timeout) and arguments belong to the package.
+    if args[0] in ("--quick", "--extended"):
+        require(len(args) > 1 and not args[1].startswith("-"), "Provide a native command after " + args[0])
+        return args[1:], QUICK_SECONDS if args[0] == "--quick" else EXTENDED_SECONDS
+    require(not args[0].startswith("-"), "Unknown recipe option " + args[0])
+    if Path(args[0]).name == "bun":
+        tail = args[2:] if args[1:2] == ["run"] else args[1:]
+        if tail[:1] == ["test"]:
+            targeted = any(a.endswith((".test.ts", ".test.tsx", ".test.js", ".test.jsx")) for a in tail[1:])
+            return args, QUICK_SECONDS if targeted else PACKAGE_TEST_SECONDS
+    if focused_cargo(args):
+        return args, EXTENDED_SECONDS
+    return args, None
+
+
+def cargo_cache(cwd):
+    # Keep Cargo's source paths stable across focused calls in one checkout.
+    # Do not import the developer's ~/.cargo, or share compiled target trees.
+    root = git(cwd, "rev-parse", "--show-toplevel").decode().strip()
+    key = hashlib.sha256(os.fsencode(root)).hexdigest()[:24]
+    cache = Path.home() / "Library/Caches/ForkSync/opencode/cargo" / key
+    require(cache.resolve() == cache and not cache.is_relative_to(Path(root)),
+            "Cargo cache must be outside the checkout without symlinks")
+    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = cache.stat()
+    require(info.st_uid == os.getuid() and not info.st_mode & 0o077,
+            "Cargo cache must be private to the current user")
+    for entry in cache.iterdir():
+        require(not entry.is_symlink() and entry.name.casefold() not in
+                {"config", "config.toml", "credentials", "credentials.toml", "bin"},
+                "Unexpected configuration or redirect in the focused Cargo cache")
+    return str(cache)
+
+
+def run_focused(argv, cwd, env, seconds):
+    if focused_cargo(argv):
+        env["CARGO_HOME"] = cargo_cache(cwd)
+    if seconds is None:
+        result = subprocess.run(argv, cwd=cwd, env=env)
+        return result.returncode if result.returncode >= 0 else 128 - result.returncode
+
+    # The shell can stop the wrapper while it is waiting. Reconcile its
+    # independent group even on interruption or a nominally green leader exit.
+    interrupted = None
+    waiting = False
+    timed_out = False
+    start = time.monotonic()
+
+    def interrupt(signum, frame):
+        nonlocal interrupted
+        if interrupted is not None:
+            return
+        interrupted = signum
+        if waiting:
+            raise InterruptedError("focused command interrupted")
+
+    handlers = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        p = subprocess.Popen(argv, cwd=cwd, env=env, start_new_session=True)
+        try:
+            waiting = True
+            if not interrupted:
+                p.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+        except InterruptedError:
+            if not interrupted:
+                raise
+        finally:
+            waiting = False
+            errors = stop(p)
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+    note("Focused result " + json.dumps(dict(exit=p.returncode, seconds=round(time.monotonic()-start, 3),
+                                             limit_seconds=seconds, timeout=timed_out,
+                                             interrupted=interrupted, cleanup_errors=errors)))
+    if errors or p.returncode is None:
+        return 125
+    if interrupted:
+        return 128 + interrupted
+    if timed_out:
+        return 124
+    return p.returncode if p.returncode >= 0 else 128 - p.returncode
+
+
 def main():
     require(sys.platform=="darwin","This recipe is for native macOS")
     cwd=Path.cwd().resolve()
+    args = sys.argv[1:]
+    if args == ["--quick"]:
+        root = Path(git(cwd, "rev-parse", "--show-toplevel").decode().strip())
+        require(clean_tracked(root), "Plan preflight requires a clean tracked HEAD")
+        review_plan(root)
+        note(f"Preflight only. Reviewed plan for {identity(root)['head']} ({len(PLAN)} lanes). No tests run.")
+        return 0
     with tempfile.TemporaryDirectory(prefix="oc-native-",dir="/tmp") as temp:
         work=Path(temp);private_bin,tools=prepare_tools(work)
-        if sys.argv[1:]:
-            env=cache_env(env_for(work/"native",private_bin), install=sys.argv[1:3] == ["bun", "install"])
+        if args and args != ["--full"]:
+            argv, seconds = focused_options(args)
+            env=cache_env(env_for(work/"native",private_bin), install=argv[:2] == ["bun", "install"])
             env.update(PLAYWRIGHT_PORT=str(free_port()), PLAYWRIGHT_LAB_PORT=str(free_port()), PLAYWRIGHT_WORKERS="2", PLAYWRIGHT_BUILD="1")
             # Exact argv and cwd; no shell reparsing or hidden test rewriting.
             note("Native environment: "+json.dumps({name:info["version"] for name,info in tools.items()}))
-            result=subprocess.run(sys.argv[1:],cwd=cwd,env=env)
-            return result.returncode if result.returncode>=0 else 128-result.returncode
+            return run_focused(argv, cwd, env, seconds)
         root=Path(git(cwd,"rev-parse","--show-toplevel").decode().strip())
         return full(root,work,private_bin,tools)
 

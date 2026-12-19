@@ -28,18 +28,72 @@ Generated from the observed ForkSync journal, not a manually qualified new commi
 
 The sole project-owned recipe is [`script/n.py`](../../script/n.py). Run it from the repository root (no arguments) for the complete selected noninteractive profile of committed HEAD. It uses a disposable checkout, locked dependencies, a private environment and real tools. It emits the receipt ZIP path on stdout, command progress on stderr, and returns nonzero for incomplete or failed qualification. Commit the intended source first; uncommitted repairs are not a qualified baseline.
 
-For focused engineering, use ordinary native argv in the current package directory, for example:
+### Choosing the cost of a check
+
+Use the narrowest native command that answers the current question. Increase
+scope when a change crosses package boundaries, the fast check cannot resolve
+a material uncertainty or the affected suite is required. A timeout needs
+diagnosis before any repeat. Keep the original failure as evidence.
+
+| Mode | Example from the repository root | What it establishes |
+|---|---|---|
+| Quick | `python3 script/n.py --quick` | Checks reviewed entrypoints and inventory on clean tracked HEAD. No tests run. |
+| Quick, targeted | `(cd packages/core && python3 ../../script/n.py --quick bun run test test/session-step.test.ts)` | Focused check in the current package, 120 s command limit. |
+| Extended | `(cd packages/core && python3 ../../script/n.py --extended bun run test)` | Explicitly selected expensive command, 1,800 s limit. |
+| Full | `python3 script/n.py` or `python3 script/n.py --full` | Complete reviewed profile of committed HEAD and its evidence ZIP. |
+
+During directed maintenance the controller alone owns both forms of full
+execution. The controller still requires the complete profile and independent
+final ACCEPT. Neither focused mode changes the reviewed inventory or grants
+a waiver. Quick and extended commands take the native executable and its exact
+arguments, without shell parsing, automatic retries or automatic escalation.
+For legacy invocations, `bun test` and `bun run test` use 120 s when a
+`.test.ts`, `.test.tsx`, `.test.js` or `.test.jsx` file is named and 600 s
+otherwise. Individual package timeouts still apply. Separate a narrow test
+from slow integration work so a stalled test does not consume the larger budget.
+
+A bounded command logs its direct exit, elapsed seconds, deadline, interruption
+and process-group cleanup on stderr. The deadline covers the command after
+launch. Tool setup and cleanup can take additional time. Timeout returns 124,
+uncertain cleanup returns 125 and interruption returns 128 plus the signal.
+An ordinary native exit is preserved. Inspect the logged fields to distinguish
+a native exit of the same number. Keep the native output and exit together.
+A surrounding pipeline or a later successful command can hide failure.
+
+### Focused Cargo checks
+
+Direct `cargo check`, `test`, `build`, `clippy`, `doc` and `fetch` calls default
+to the extended budget. Pass Cargo directly to the recipe from the package
+directory. The recipe gives Cargo a private dependency cache for the checkout
+under `~/Library/Caches/ForkSync/opencode/cargo/`. HOME, XDG and temporary
+directories remain fresh. The user's Cargo configuration and credentials
+are not imported. An unexpected top-level symlink, configuration, credential
+file, private bin directory or unsafe owner/mode blocks reuse. The cache
+retains downloads and sources and consumes disk. Cargo still owns the normal
+workspace build cache. The recipe leaves target directories and compiler
+flags alone. The full profile does not consume this focused cache.
+
+For an expensive check, request Cargo's own timing report on the already
+needed command. For example, from the repository root on a machine with
+the project Rust toolchain available, run
 
 ```sh
-cd packages/core
-python3 ../../script/n.py bun run test test/session-runner.test.ts
+(cd packages/cli-rs && python3 ../../script/n.py --extended cargo check --locked -p opencode-api-types --timings)
 ```
 
-The focused command keeps argv/cwd and native exit unchanged; it does not apply the full-run exclusions or known-flaky quarantine, or rewrite tests. Do not select real Electron/VS Code or headed/UI/debug operations. This is environment hygiene, not an OS sandbox. Full runs use the same normalizer. ForkSync resolves `validation.recipe` (default `script/n.py`) from an exact approved Git commit, freezes that self-contained script in existing batch inputs, and returns the same executable argv and shell command to the controller and the agent. Optional `validation.environment` supplies public tool/cache overrides. During a directed batch, no arguments is reserved for the controller’s full run. Both model roles append unchanged native argv for focused foreground checks in the package directory. The qualified pre-feature infrastructure commit supplies the recipe during initial onboarding; subsequent batches use the approved accepted recipe.
+Keep the dated report under the Cargo target directory with the wrapper
+timing. Compare fresh versus rebuilt units and elapsed time only with the
+same toolchain, target, features, lockfile and source. Changed inputs can
+require new compilation. Never reuse a prior verdict solely because a build
+was fast. Focused Rust diagnostics do not extend the qualified profile.
+
+### Execution environment
+
+The focused command preserves argv, working directory and completed native outcomes as described above. It does not apply the full-run exclusions or known-flaky quarantine, or rewrite tests. Do not select real Electron/VS Code or headed/UI/debug operations. This is environment hygiene, not an OS sandbox. Full runs use the same normalizer. ForkSync resolves `validation.recipe` (default `script/n.py`) from an exact approved Git commit, freezes that self-contained script in existing batch inputs, and returns the same executable argv and shell command to the controller and the agent. Optional `validation.environment` supplies public tool/cache overrides. Both model roles append unchanged native argv for focused foreground checks in the package directory. The qualified pre-feature infrastructure commit supplies the recipe during initial onboarding; subsequent batches use the approved accepted recipe.
 
 Bash >=5, Bun 1.4.4 and Node exactly `v26.4.0` (`REQUIRED_NODE_VERSION` in `script/n.py`, the maintained project's pin in `packages/cli/script/build-node.ts`) are required. Node is selected via explicit `NODE_BIN` or the durable cache `~/Library/Caches/ForkSync/opencode/node-v26.4.0-darwin-<arch>/bin/node` outside the checkout, then PATH; an incompatible or missing Node fails before expensive execution with no fallback to another version and no checkout-local cache. Explicit `BASH_BIN`, `BUN_BIN`, `NODE_BIN` override discovery and are checked, not silently ignored. Optional `BUN_CACHE_DIR`, `PLAYWRIGHT_CACHE_DIR`, and `FORKSYNC_VALIDATION_RESULTS_DIR` select public caches and local receipt storage. ForkSync can provide these same public settings through its project validation configuration. No global installs, Docker, or separate suite namespace. Update `REQUIRED_NODE_VERSION` deliberately only when the maintained project's actual runtime requirement changes.
 
-`PLAN`, `EXCLUSIONS`, `BASELINE_EXCLUSIONS` and the separately evidence-bound known-flaky quarantine in the recipe are the maintained command inventory and scoped exclusions. Do not maintain a second command list here. Full profile includes 47 reviewed directions, with noninteractive Electron exclusions, VS Code, unqualified Rust toolchain, recording and release lanes explicitly out of scope. Changed entrypoint manifests/configs or GUI test inventory require review before a full run. New or changed excluded test blobs are not silently suppressed. Playwright uses native exact test-list exclusions and checks actual selection against its inventory; TUI excludes one exact test title. Excluded results are not PASS and changed relevant behavior may require additional evidence. Reconsider exclusions when owner, harness, platform or other material premises change.
+`PLAN`, `EXCLUSIONS`, `BASELINE_EXCLUSIONS` and the separately evidence-bound known-flaky quarantine in the recipe are the maintained command inventory and scoped exclusions. Do not maintain a second command list here. The full profile follows the reviewed inventory, with noninteractive Electron exclusions, VS Code, unqualified Rust toolchain, recording and release lanes explicitly out of scope. Changed entrypoint manifests/configs or GUI test inventory require review before a full run. New or changed excluded test blobs are not silently suppressed. Playwright uses native exact test-list exclusions and checks actual selection against its inventory; TUI excludes one exact test title. Excluded results are not PASS and changed relevant behavior may require additional evidence. Reconsider exclusions when owner, harness, platform or other material premises change.
 
 Do not repair unrelated upstream tests merely to make a local profile green. Normalize environment first; repair failures introduced by fork changes; defer documented preexisting native failures outside required fork behavior. No new failure is automatically added to the blacklist. Never exclude a required fork witness merely because it fails.
 
