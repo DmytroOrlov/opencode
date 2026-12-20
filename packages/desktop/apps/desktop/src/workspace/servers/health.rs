@@ -295,6 +295,9 @@ fn sync_entries(
     let prev = shown(h);
     #[cfg(target_arch = "wasm32")]
     { h.aliases = aliases; }
+    h.tls_ca_modes.retain(|key, _| {
+        inputs.iter().any(|input| matches!(input, Input::Endpoint { key: k, .. } if k == key) && h.inputs.contains(input))
+    });
     h.conns = entries.into_iter().map(|e| (e.key(), e.conn)).collect();
     h.inputs.clone_from(&inputs);
     if h.inputs.capacity() > 64 && h.inputs.len() < 16 {
@@ -368,14 +371,16 @@ pub(super) fn poll_host(host: &mut dyn ServerRuntimeHost, tx: &mut Tx) -> bool {
             let _ = sidecar_gen;
             true
         };
+        if !fresh_sidecar || discovered.as_ref().is_some_and(|(server, _)| server.admission_retired()) {
+            dispatch(host, Event::ProbeSettled { key, attempt, result: ProbeResult::Unreachable }, tx);
+            continue;
+        }
         if key.is_sidecar()
-            && fresh_sidecar
             && let ProbeResult::Healthy { version: Some(version), .. } = &result
         {
             host.observe_sidecar_healthy(pid, version, notice_gen);
         }
-        if fresh_sidecar
-            && let Some((actual, _)) = discovered
+        if let Some((actual, _)) = discovered
             && super::runtime::own_server().as_ref().is_none_or(|o| {
                 o.base != actual.base
                     || o.auth_header() != actual.auth_header()

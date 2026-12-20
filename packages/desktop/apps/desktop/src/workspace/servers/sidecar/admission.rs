@@ -64,7 +64,7 @@ pub(crate) fn deny_current(server: &Server, denial: Denial) {
             _ => return,
         }
     };
-    dispatch(m, Event::VerifyDenied { attempt, denial });
+    dispatch_with(m, Event::VerifyDenied { attempt, denial }, DispatchMeta::Refused(epoch));
 }
 
 /// Stamp a client minted from the published endpoint with the admission epoch live at

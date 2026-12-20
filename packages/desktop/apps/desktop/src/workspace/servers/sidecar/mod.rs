@@ -58,6 +58,7 @@ struct ConnectedService {
 enum DispatchMeta {
     None,
     Connected(ConnectedService),
+    Refused(Arc<opencode_kit::client::AdmissionEpoch>),
     RestartFailed(version_notice::RestartError),
 }
 
@@ -497,6 +498,10 @@ fn dispatch_with(m: &Manager, event: Event, meta: DispatchMeta) {
 
     let (cancel, resolved_tokens) = {
         let mut inner = m.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A reconnect may have published between observing a denial and dispatch.
+        // Its ready state reuses the reconnect attempt number, so check the grant too.
+        if let DispatchMeta::Refused(epoch) = &meta
+            && !Arc::ptr_eq(epoch, &inner.admission.current_epoch()) { return; }
         let mut published_now = false;
         let event = match (&meta, &event) {
             (DispatchMeta::Connected(c), Event::ConnectSucceeded { attempt, .. })
@@ -508,7 +513,13 @@ fn dispatch_with(m: &Manager, event: Event, meta: DispatchMeta) {
         let fx = machine::step(&mut inner.state, event);
         for effect in fx {
             match effect {
-                Effect::Connect { attempt, mode } => connects.push((attempt, mode)),
+                Effect::Connect { attempt, mode } => {
+                    // Once a replacement check starts, old clients cannot race the
+                    // stop or issue work against a new owner at the same address.
+                    inner.admission.retire();
+                    inner.published = None;
+                    connects.push((attempt, mode));
+                }
                 Effect::Publish(data) => {
                     let DispatchMeta::Connected(c) = &meta else { unreachable!() };
                     inner.admission.accept(c.owner.clone());
@@ -562,7 +573,7 @@ fn dispatch_with(m: &Manager, event: Event, meta: DispatchMeta) {
                 notice_gen = Some(service_gen);
                 None
             }
-            DispatchMeta::None => None,
+            DispatchMeta::None | DispatchMeta::Refused(_) => None,
         };
         if published_now {
             let (changed, service_gen) = version_notice::on_published(observed);

@@ -48,7 +48,49 @@ use crate::types::MouseInput;
 mod step;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+pub(crate) type Socket = WebSocket<MaybeTlsStream<AttachmentStream>>;
+
+// Cover the upgrade after TLS negotiation, partial frames, buffered retries and
+// automatic pong/close writes that do not pass through the worker's send arm.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+pub(crate) struct AttachmentStream {
+    tcp: TcpStream,
+    epoch: Option<Arc<opencode_kit::client::AdmissionEpoch>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl AttachmentStream {
+    fn check(&self) -> std::io::Result<()> {
+        if self.epoch.as_ref().is_some_and(|epoch| epoch.is_retired()) {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::io::Read for AttachmentStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.check()?;
+        let n = self.tcp.read(buf)?;
+        self.check()?;
+        Ok(n)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::io::Write for AttachmentStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.check()?;
+        self.tcp.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.check()?;
+        self.tcp.flush()
+    }
+}
 
 // A page's attachment: its own WebSocket, on a task of the page's event loop.
 #[cfg(target_arch = "wasm32")]
@@ -267,6 +309,7 @@ fn connect(url: &str, server: &Server) -> tungstenite::Result<Socket> {
     tcp_stream.set_read_timeout(Some(handshake_remaining))?;
     tcp_stream.set_write_timeout(Some(handshake_remaining))?;
     if server.admission_retired() { return Err(tungstenite::Error::ConnectionClosed) }
+    let tcp_stream = AttachmentStream { tcp: tcp_stream, epoch: server.admission_epoch() };
     let socket = match tungstenite::client_tls_with_config(request, tcp_stream, None, tls.then(net_trust::rustls_client_config).flatten().map(tungstenite::Connector::Rustls)) {
         Ok((socket, _)) => socket,
         Err(tungstenite::HandshakeError::Failure(e)) => return Err(e),
@@ -521,8 +564,8 @@ impl<'a> Worker<'a> {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn tcp(ws: &Socket) -> &TcpStream {
     match ws.get_ref() {
-        MaybeTlsStream::Plain(tcp) => tcp,
-        MaybeTlsStream::Rustls(tls) => tls.get_ref(),
+        MaybeTlsStream::Plain(stream) => &stream.tcp,
+        MaybeTlsStream::Rustls(tls) => &tls.get_ref().tcp,
         _ => unreachable!("tungstenite connects plain or rustls streams"),
     }
 }

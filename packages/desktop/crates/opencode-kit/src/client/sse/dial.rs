@@ -111,7 +111,7 @@ pub(in crate::client) fn dial_sse(server: &Server) -> Result<ConnectedSse, WireE
     }
     req.push_str("\r\n");
     if server.admission_retired() { return Err(down(WireKind::AuthorityRetired)) }
-    write_all_deadline(&mut transport, req.as_bytes(), deadline)?;
+    write_all_deadline(&mut transport, req.as_bytes(), deadline, Some(server))?;
 
     let (head, leftover) = read_final_response_head(&mut transport, deadline)?;
     if server.admission_retired() { return Err(down(WireKind::AuthorityRetired)) }
@@ -227,7 +227,7 @@ fn connect_via_proxy(
             req.push_str("\r\n");
 
             let mut plain = SseTransport::Plain(tcp);
-            write_all_deadline(&mut plain, req.as_bytes(), deadline)?;
+            write_all_deadline(&mut plain, req.as_bytes(), deadline, None)?;
             let (head, leftover) = read_final_response_head(&mut plain, deadline)?;
             if !(200..=299).contains(&head.status) {
                 let answer = http::Answer {
@@ -394,10 +394,11 @@ fn map_tls_err(err: net_trust::TlsConnectError) -> WireError {
     }
 }
 
-fn write_all_deadline(transport: &mut SseTransport, mut data: &[u8], deadline: Instant) -> Result<(), WireError> {
+fn write_all_deadline(transport: &mut SseTransport, mut data: &[u8], deadline: Instant, server: Option<&Server>) -> Result<(), WireError> {
     while !data.is_empty() {
         let rem = remaining(deadline)?;
         transport.tcp().set_write_timeout(Some(rem)).ok();
+        if server.is_some_and(Server::admission_retired) { return Err(down(WireKind::AuthorityRetired)) }
         match transport.write(data) {
             Ok(0) => return Err(down(WireKind::Dropped("connection closed while sending request".into()))),
             Ok(n) => data = &data[n..],
@@ -408,6 +409,7 @@ fn write_all_deadline(transport: &mut SseTransport, mut data: &[u8], deadline: I
     loop {
         let rem = remaining(deadline)?;
         transport.tcp().set_write_timeout(Some(rem)).ok();
+        if server.is_some_and(Server::admission_retired) { return Err(down(WireKind::AuthorityRetired)) }
         match transport.flush() {
             Ok(()) => return Ok(()),
             Err(err) if err.kind() == ErrorKind::Interrupted => continue,

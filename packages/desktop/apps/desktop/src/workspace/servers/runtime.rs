@@ -335,7 +335,10 @@ fn sync(host: &dyn ServerRuntimeHost) {
         if r.sidecar_gen == reg_stamp.2 && super::local_server_version() == reg_stamp.3 {
             r.registry_stamp = Some(reg_stamp);
         }
-        if r.inputs == inputs { return; }
+        let admission_changed = own.as_ref().is_some_and(|own| {
+            r.listed.iter().any(|l| l.key.is_sidecar() && !same_admission(&l.server, own))
+        });
+        if r.inputs == inputs && !admission_changed { return; }
         r.inputs = inputs.clone();
         r.version += 1;
         let conns = inputs.iter().map(|(c, _)| c.clone()).collect();
@@ -347,7 +350,7 @@ fn sync(host: &dyn ServerRuntimeHost) {
             let key = conn.key();
             let Some(l) = r.listed.iter_mut().find(|l| l.key == key) else { continue };
             let server = server_for(conn, own.as_ref());
-            if !same_endpoint(&server, &l.server) {
+            if !same_endpoint(&server, &l.server) || !same_admission(&server, &l.server) {
                 r.peers.remove(&key);
             }
             l.server = server;
@@ -408,7 +411,7 @@ pub fn reported(probe: &opencode_servers::health::Probe) {
 fn server_for(conn: &ServerConn, own: Option<&Server>) -> Server {
     let key = conn.key();
     let Some(http) = conn.http().filter(|_| !conn.builtin()) else {
-        return own.cloned().unwrap_or_else(|| Server::new(opencode_kit::client::DEFAULT_SERVER)).with_scope(key.as_str());
+        return own.cloned().unwrap_or_else(|| Server::anonymous(opencode_kit::client::DEFAULT_SERVER).pending_admission()).with_scope(key.as_str());
     };
     // Added and plugin servers have the same passive page readers as the initial server.
     let server = http.apply_auth(Server::anonymous(&http.url)).with_scope(key.as_str());
@@ -587,9 +590,10 @@ fn new_half(host: &mut dyn ServerRuntimeHost, key: &ServerKey, adopt: bool) -> (
     if !with_runtime_listed(|l, _| l.iter().any(|e| e.key == *key)) { sync(host); }
     let allow_send = host.allow_send_untracked();
     // A server that refused our credentials gets no connection until it takes them again.
+    let sidecar_stamp = if key.is_sidecar() { sidecar_stamp() } else { 0 };
     let (meta, server, is_listed) = with_runtime_listed(|l, own| match l.iter().find(|e| e.key == *key && !e.signed_out) {
-        Some(l) => (Meta { listing: Listing::Listed(l.attempt), base: l.server.base.clone(), auth: l.server.auth_header().map(str::to_owned) }, l.server.clone().with_scope(key.as_str()), true),
-        None if key.is_sidecar() => (Meta::default(), own.cloned().unwrap_or_else(|| Server::new(opencode_kit::client::DEFAULT_SERVER)).with_scope(key.as_str()), false),
+        Some(l) => (Meta { sidecar_stamp, listing: Listing::Listed(l.attempt), base: l.server.base.clone(), auth: l.server.auth_header().map(str::to_owned) }, l.server.clone().with_scope(key.as_str()), true),
+        None if key.is_sidecar() => (Meta::default(), own.cloned().unwrap_or_else(|| Server::anonymous(opencode_kit::client::DEFAULT_SERVER).pending_admission()).with_scope(key.as_str()), false),
         None => (Meta::default(), Server::new(&format!("http://{}.invalid", key.as_str().replace([':', '/'], "-"))).with_remote_files().with_scope(key.as_str()), false),
     });
     let adopted = peer_host(key).filter(|_| adopt);
