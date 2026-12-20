@@ -2,10 +2,10 @@
 //! context window. The Context plugin draws it (the header's ring and the Context tab), reading
 //! it through the plugin host; the cost is the server's (`App::session_cost`).
 
-use opencode_kit::model::{Assistant, CompactionStatus, Message, Tokens, Transcript};
+use opencode_kit::model::{Assistant, Message, Tokens, Transcript};
 
 /// Desktop's `lastAssistantWithUsage` (`client/src/solid/usage.ts:8-21`) over the messages Desktop
-/// holds (`held`): the last step that reported its tokens, after the last finished compaction and
+/// holds (`held`): the last step that reported its tokens, after the last published compaction and
 /// before a staged revert at `boundary`. A boundary Desktop doesn't hold finds nothing, as there.
 pub fn last_with_usage<'a>(t: &'a Transcript, boundary: Option<&str>, held: impl Fn(&str) -> bool) -> Option<(&'a Assistant, Tokens)> {
     at(t, last_with_usage_at(t, boundary, held)?)
@@ -25,11 +25,11 @@ pub fn last_with_usage_at(t: &Transcript, boundary: Option<&str>, held: impl Fn(
         Some(b) => t.messages.iter().position(|m| m.id() == b && held(b))?,
         None => t.messages.len(),
     };
-    // One pass back from the end: the first step with usage, unless a finished compaction comes
+    // One pass back from the end: the first step with usage, unless a published compaction comes
     // first. A long session's newest steps carry usage, so it reads a few messages.
     for (i, m) in t.messages[..end].iter().enumerate().rev() {
         match m {
-            Message::Compaction(c) if c.status == CompactionStatus::Completed && held(&c.id) => return None,
+            Message::Compaction(c) if c.authoritative() && held(&c.id) => return None,
             // A step without usage is passed over before asking whether it's held: the host's
             // answer costs a lookup, and a long session's steps mostly carry none.
             Message::Assistant(a) if a.has_tokens() && held(&a.id) => return Some(i),

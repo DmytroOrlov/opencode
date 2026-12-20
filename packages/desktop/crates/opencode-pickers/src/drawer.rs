@@ -31,7 +31,7 @@ pub const SHEET: &str = "picker-drawer";
 /// The open picker's drawer, in a window `win_h` tall.
 pub fn layer<S: PickerHost>(s: &S, p: &Pal, win_h: f32) -> Vec<El> {
     let Some(kind) = s.pickers().open() else { return Vec::new() };
-    let content = if kind == Kind::Model { models(s, p) } else { menu(s, p, kind) };
+    let content = if kind.is_model() { models(s, p) } else { menu(s, p, kind) };
     opencode_ui::sheet::sheet(p, SHEET, false, win_h, win_h, content, |s: &mut S, tx: &mut Tx| {
         tx.instant();
         s.close_picker(true);
@@ -57,7 +57,7 @@ fn models<S: PickerHost>(s: &S, p: &Pal) -> El {
         .elevate(p.raised)
         .child(field);
     let searching = !s.pickers().search.text.trim().is_empty();
-    let selected = s.picker_current(Kind::Model);
+    let selected = s.picker_current(s.pickers().open().unwrap_or(Kind::Model));
     let items: Vec<Item> = s.picker_items().into_iter().filter(|i| i.group != FAVORITES && i.group != RECENT).collect();
     let mut groups = col().key("picker-drawer-groups").w_full().gap(12.0).pt(4.0).pb(16.0);
     let mut at = 0;
@@ -101,6 +101,8 @@ mod provider_ops {
         fn provider_mark(&self, p: &Pal, provider: &str) -> Option<El>;
         fn wire_toggle(&self, header: El, fold: String) -> El;
         fn wire_pick(&self, opt: El, pick: String) -> El;
+        fn model_effort(&self, key: &str) -> Option<String>;
+        fn wire_step_effort(&self, el: El, key: String) -> El;
     }
 
     const _: Option<&dyn ProviderOps> = None;
@@ -116,6 +118,13 @@ mod provider_ops {
         }
         fn wire_pick(&self, opt: El, pick: String) -> El {
             opt.on_press(move |s: &mut S, tx: &mut Tx| s.choose_picker_tx(&pick, tx))
+        }
+        fn model_effort(&self, key: &str) -> Option<String> { <S as PickerHost>::model_effort(self, key) }
+        fn wire_step_effort(&self, el: El, key: String) -> El {
+            el.on_press(move |s: &mut S, tx: &mut Tx| {
+                s.step_effort(&key, 1);
+                tx.instant();
+            })
         }
     }
 }
@@ -199,6 +208,12 @@ fn provider_inner(s: &dyn provider_ops::ProviderOps, p: &Pal, items: &[Item], se
                         // The drawer leaves Favorites out, so every favorite shows its star here.
                         .children(starred.then(|| super::dialog::favorite_star(p))))
                     .children((item.key == selected).then(|| icon(&ic::CHECK, 14.0).color(p.icon)));
+                if let Some(level) = s.model_effort(&item.key) {
+                    let name = opencode_kit::model::effort_label(&level);
+                    opt = opt.child(s.wire_step_effort(el().key("variant").role("button").label(Kind::Effort.choose_label())
+                        .h(40.0).center().px(6.0)
+                        .child(text(name).font(ROW).color(p.muted).truncate()), item.key.clone()));
+                }
                 if starred {
                     opt = opt.description_static(opencode_i18n::t!("rune.model.favorited"));
                 }

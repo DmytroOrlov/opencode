@@ -119,6 +119,7 @@ impl Server {
         cache: Option<(&RequestKey, Option<&str>)>,
     ) -> Result<Answer, WireError> {
         let fail = |kind| WireError::new(method, path, kind);
+        if self.admission_retired() { return Err(fail(WireKind::AuthorityRetired)) }
         let a = self.agent();
         let sent = match (method, body) {
             ("GET", _) => call_idempotent(timeout, || {
@@ -208,6 +209,7 @@ impl Server {
             // bound the decoded reader on native so gzip responses cannot exceed `limit`.
             net_trust::read_body_bytes_limited(resp.body_mut(), limit).map_err(|e| match e {
                 net_trust::BodyReadError::TooLarge(limit) => fail(WireKind::TooLarge { limit, length: None }),
+                net_trust::BodyReadError::Io(_) if path == "/api/info" && self.admission.is_some() => fail(WireKind::Dropped("Incomplete managed health response".into())),
                 net_trust::BodyReadError::Io(err) => fail(read_failure(err)),
             })?
         };

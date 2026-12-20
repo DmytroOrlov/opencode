@@ -116,7 +116,7 @@ rune_register::register!(crate::scenes::SCENE_LIST: crate::scenes::Scene = [
     ("outbox-offline", offline),
     ("outbox-waiting", waiting),
     ("outbox-waiting-busy", |s| { waiting(s); if let Route::Session { id, .. } = &*s.route { s.running.insert(id.clone()); } }),
-    ("outbox-rejected", |s| { offline(s); s.send_failed(FIRST, &opencode_kit::wire_error::WireError::new("POST", "/prompt", opencode_kit::wire_error::WireKind::Status { status: 403, tag: None, message: None })); }),
+    ("outbox-rejected", |s| { offline(s); s.send_failed(FIRST, &opencode_kit::wire_error::WireError::new("POST", "/prompt", opencode_kit::wire_error::WireKind::Status { status: 403, tag: None, message: None, code: None })); }),
     ("send-failed", |s| { setup(s); confirmed(s); }),
     ("send-queued-long", queued_long),
 ]);

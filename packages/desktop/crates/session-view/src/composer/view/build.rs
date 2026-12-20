@@ -39,6 +39,7 @@ pub(super) trait ComposerOps: 'static {
     fn composer_face_transition(&self) -> Transition;
     fn composer_toolbar_trailing(&self, p: &Pal, scope: &str) -> Vec<El>;
     fn composer_toolbar_items(&self, p: &Pal, scope: &str, busy: bool) -> Vec<El>;
+    fn composer_telemetry(&self, p: &Pal) -> Option<El>;
     fn composer_secret_editor(&self, p: &Pal) -> Option<El>;
     fn attachment_chips(&self, p: &Pal) -> Option<El>;
     fn composer_before_editor(&self, p: &Pal) -> Option<El>;
@@ -87,6 +88,7 @@ impl<S: ComposerHost> ComposerOps for S {
         <S as ComposerHost>::composer_toolbar_items(self, p, scope, busy && ready(self))
     }
     fn composer_secret_editor(&self, p: &Pal) -> Option<El> { <S as ComposerHost>::composer_secret_editor(self, p) }
+    fn composer_telemetry(&self, p: &Pal) -> Option<El> { <S as ComposerHost>::composer_telemetry(self, p) }
     fn attachment_chips(&self, p: &Pal) -> Option<El> { attachments::chips(self, p) }
     fn composer_before_editor(&self, p: &Pal) -> Option<El> { <S as ComposerHost>::composer_before_editor(self, p) }
     fn attach_box_press(&self, el: El) -> El { el.on_press(on_box_press::<S>) }
@@ -269,7 +271,10 @@ pub(super) fn composer_build_inner(
                 let trailing_items = s.composer_toolbar_trailing(p, scope);
                 let items = s.composer_toolbar_items(p, scope, busy);
                 let submit = if !docked { Some(make_submit(p, scope, shell)) } else { None };
-                Some(toolbar_frame(face_tr, flight.as_deref(), items, trailing_items, submit))
+                // One live telemetry slot in normal (non-shell) mode, inline before the
+                // submit button; absent without reserved space when nothing is live.
+                let telemetry = (!shell).then(|| s.composer_telemetry(p)).flatten();
+                Some(toolbar_frame(face_tr, flight.as_deref(), items, trailing_items, telemetry, submit))
             } else {
                 None
             };

@@ -119,6 +119,9 @@ export interface HttpOptions<Time = Duration.Input> {
   readonly encoding?: RequestEncoding
   /** Client certificate presented to HTTPS endpoints that request one (mutual TLS). */
   readonly tls?: ClientTls
+  /** Explicit opt-in to per-response adaptive SSE timing for a verified loopback origin. */
+  readonly splashAdaptiveSseTimeout?: boolean
+  readonly splashAdaptiveEndpoint?: string
 }
 
 /** The HTTP option types with their time limits as `Time`, for an API to narrow from one definition. */
@@ -271,6 +274,8 @@ export const mergeTransport = <Time extends Duration.Input = Duration.Input>(
       body: mergeJsonRecords(...http.map((item) => item?.body)),
       encoding: last(http.map((item) => item?.encoding)),
       tls: last(http.map((item) => item?.tls)),
+      splashAdaptiveSseTimeout: last(http.map((item) => item?.splashAdaptiveSseTimeout)),
+      splashAdaptiveEndpoint: last(http.map((item) => item?.splashAdaptiveEndpoint)),
     }),
   }
 }

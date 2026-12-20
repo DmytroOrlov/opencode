@@ -8,6 +8,7 @@ import { RequestExecutor } from "./executor.js"
 import { Protocol } from "./protocol.js"
 import type { HttpMiddleware, TransportRuntime, WebSocketChannelExecutor } from "./transport/index.js"
 import { WebSocketPool } from "./transport/websocket-pool.js"
+import type { GenerationDispatch } from "./generation.js"
 import { applyCachePolicy, requestTTL } from "../cache-policy.js"
 import { costFacts, estimateCost } from "../cost.js"
 import { applyAsyncTools } from "../async-tools.js"
@@ -53,24 +54,33 @@ export interface TextOperations {
 export interface StreamOptions {
   readonly http?: HttpMiddleware
   readonly webSocket?: WebSocketPool.Options
+  /** Internal physical-generation claim supplied by the owning Step at the actual selected send. */
+  readonly dispatch?: GenerationDispatch
 }
 
 /** `StreamOptions` with `webSocket` resolved to the executor that carries the call. */
 export interface ExecuteOptions {
   readonly http?: HttpMiddleware
   readonly webSocket?: WebSocketChannelExecutor
+  /** Internal physical-generation claim supplied by the owning Step at the actual selected send. */
+  readonly dispatch?: GenerationDispatch
 }
 
 const executeOptions = (options: StreamOptions | undefined): Effect.Effect<ExecuteOptions, AIError> => {
   const webSocket = options?.webSocket
-  if (webSocket === undefined) return Effect.succeed({ http: options?.http })
+  if (webSocket === undefined)
+    return Effect.succeed({ http: options?.http, dispatch: options?.dispatch })
   return Effect.serviceOption(WebSocketPool.Service).pipe(
     Effect.flatMap((source) =>
       Option.isNone(source)
         ? ProviderShared.invalidRequest(
             "webSocket: { session } needs a WebSocket pool: AI.make({ webSocket: true }), or WebSocket.layer() in Effect",
           )
-        : Effect.succeed({ http: options?.http, webSocket: WebSocketPool.executor(source.value, webSocket) }),
+        : Effect.succeed({
+            http: options?.http,
+            webSocket: WebSocketPool.executor(source.value, webSocket),
+            dispatch: options?.dispatch,
+          }),
     ),
   )
 }
