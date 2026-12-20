@@ -163,7 +163,9 @@ pub(super) fn registered(file: &Path, info: &Info) -> bool {
 /// Reads and parses `service.json`.
 pub(super) fn read_info(file: &Path) -> Option<Info> {
     let text = std::fs::read_to_string(file).ok()?;
-    serde_json::from_str::<Info>(&text).ok()
+    // Unix signal APIs interpret negative process IDs as process groups.
+    let info = serde_json::from_str::<Info>(&text).ok()?;
+    (info.pid != 0 && (!cfg!(unix) || i32::try_from(info.pid).is_ok())).then_some(info)
 }
 
 fn build_probe_agent(origin: &str, timeout: Duration) -> ureq::Agent {

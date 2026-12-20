@@ -421,8 +421,6 @@ impl ContenderPool {
     fn in_cooldown(&self) -> bool {
         matches!(self.clock, SpawnClock::Cooldown(_))
     }
-
-
 }
 
 impl Drop for ContenderPool {
@@ -482,8 +480,7 @@ enum RetryReport {
 }
 
 /// Exponential poll sleep backoff while waiting on `SpawnClock::Cooldown` (`25ms -> 250ms`),
-/// resetting to `base` when leaving cooldown, spawning/replacing/terminating a service, or
-/// leaving `ProbeStreak::Rejected`.
+/// resetting to `base` when leaving cooldown or replacing a service.
 struct PollBackoff {
     base: Duration,
     max: Duration,

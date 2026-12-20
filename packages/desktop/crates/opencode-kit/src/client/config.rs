@@ -105,11 +105,13 @@ const COMMITTED_CODES: [&str; 2] = ["CONFIG_COMMITTED_BUT_UNPUBLISHED", "CONFIG_
 /// tripped errors carry no `code`, so a committed 500 read back from text classifies
 /// `Ambiguous` — the safe direction: it forces reconciliation, never a false rollback.
 pub fn classify_config_failure(error: &WireError) -> ConfigOutcome {
-    if error.code().is_some_and(|code| COMMITTED_CODES.contains(&code)) {
-        return ConfigOutcome::Committed;
-    }
-    match error.status() {
-        Some(400 | 401 | 403 | 404) => ConfigOutcome::Precommit,
+    let crate::wire_error::WireKind::Status { status, tag: Some(tag), .. } = &error.kind else {
+        return ConfigOutcome::Ambiguous;
+    };
+    match (*status, tag.as_str()) {
+        (500, "UnknownError") if error.code().is_some_and(|code| COMMITTED_CODES.contains(&code)) => ConfigOutcome::Committed,
+        (400, "InvalidRequestError") | (401, "UnauthorizedError") | (403, "ForbiddenError")
+        | (404, "LocationNotFoundError") => ConfigOutcome::Precommit,
         _ => ConfigOutcome::Ambiguous,
     }
 }

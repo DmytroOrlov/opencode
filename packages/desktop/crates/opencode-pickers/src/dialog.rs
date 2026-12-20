@@ -277,7 +277,7 @@ fn memo_model_row<S: PickerHost>(
 ) -> El {
     let starred = item.group != FAVORITES && s.pickers().prefs.is_favorite(&item.key);
     let budget = s.model_budget(&item.key);
-    let effort = lit.then(|| {
+    let effort = (lit && item.key != "none").then(|| {
         let raw = s.model_effort(&item.key).unwrap_or_default();
         if is_default_effort(&raw) { opencode_i18n::t!("common.default").to_owned() } else { effort_label(&raw) }
     });

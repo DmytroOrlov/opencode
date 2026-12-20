@@ -21,10 +21,7 @@
 #![forbid(unsafe_code)]
 
 #[cfg(not(target_arch = "wasm32"))]
-mod guarded;
-#[cfg(not(target_arch = "wasm32"))]
-pub use guarded::guarded_agent;
-
+pub mod guarded;
 mod body;
 pub use body::{
     BodyReadError, DEFAULT_BODY_LIMIT, read_body_bytes_limited, read_body_string_limited,

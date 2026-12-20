@@ -475,7 +475,7 @@ pub trait PickerHost: Sized + 'static {
     /// when it has no efforts to choose.
     fn model_effort(&self, key: &str) -> Option<String> {
         let pk = self.pickers();
-        let m = pk.catalog.models.iter().find(|m| m.key.as_ref() == key).filter(|m| !m.variants.is_empty())?;
+        pk.catalog.models.iter().find(|m| m.key.as_ref() == key).filter(|m| !m.variants.is_empty())?;
         let s = self.selection();
         let effort = pk.staged.get(key).cloned().unwrap_or_else(|| {
             if pk.open() == Some(Kind::Fallback) {
@@ -484,7 +484,7 @@ pub trait PickerHost: Sized + 'static {
             }
             if let opencode_kit::client::ConfigFallback::Model(other) = pk.fallback_displayed()
                 && crate::model_key_eq(&other, key) { return other.variant }
-            if crate::model_key_eq(&s.model, key) { s.model.variant.clone() } else { pk.inherited_effort(&s.agent, &m.key) }
+            if crate::model_key_eq(&s.model, key) { s.model.variant.clone() } else { String::new() }
         });
         // A session can say "default" for no choice, as the effort trigger reads it.
         Some(if effort == "default" { String::new() } else { effort })

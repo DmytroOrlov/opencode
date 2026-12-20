@@ -84,14 +84,22 @@ async fn checkpoint_reports_one_stream() {
         .unwrap();
     let summaries = Arc::new(AtomicUsize::new(0));
     let seen = summaries.clone();
-    let options = RunOptions::default().sse_summary(Arc::new(move |_| {
-        seen.fetch_add(1, Ordering::SeqCst);
-    }));
+    let claims = Arc::new(AtomicUsize::new(0));
+    let calls = claims.clone();
+    let options = RunOptions::default()
+        .dispatch(Arc::new(move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { true })
+        }))
+        .sse_summary(Arc::new(move |_| {
+            seen.fetch_add(1, Ordering::SeqCst);
+        }));
     let response = client
         .compact_checkpoint(request())
         .run_options(options)
         .await
         .unwrap();
     assert!(!response.response_id.is_empty());
+    assert_eq!(claims.load(Ordering::SeqCst), 1);
     assert_eq!(summaries.load(Ordering::SeqCst), 1);
 }

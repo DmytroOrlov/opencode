@@ -34,7 +34,11 @@ impl Checkpoint {
             return Self::Legacy;
         }
         if id.is_empty() || m["candidateID"] != id { return Self::Unproven; }
-        if m.get("summaryID").is_none() && m.get("published").is_none() {
+        // Started carries only candidateID. The running row returned on reload
+        // also carries published=false, before a summary identity exists.
+        if m.get("summaryID").is_none()
+            && (m.get("published").is_none() || m["published"] == false)
+        {
             return Self::Candidate;
         }
         let Some(summary) = m["summaryID"].as_str().filter(|s| !s.is_empty() && *s != id) else {

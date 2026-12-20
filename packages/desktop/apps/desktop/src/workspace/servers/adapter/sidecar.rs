@@ -76,7 +76,8 @@ pub(crate) fn init_sidecar() {
         official_dirs: crate::dirs::official,
         #[cfg(unix)]
         rooted: crate::dirs::rooted,
-        managed_allowed: || !crate::headless() && has_local_server_slot(),
+        managed_allowed: has_local_server_slot,
+        read_only: crate::headless,
         local_server_disabled,
     });
 }

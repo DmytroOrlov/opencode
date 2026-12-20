@@ -350,6 +350,11 @@ async fn events_inner(
         let chunk = with_idle(read_promise, read_timeout, guard.abort())
             .await
             .map_err(|e| down(e.unwrap_or_else(WireKind::Dropped)))?;
+        // An already-resolved read can resume after the lifecycle owner
+        // aborted this stream. Do not deliver its buffered frames on resync.
+        if is_closed(control) || guard.abort().signal().aborted() {
+            return Err(down(WireKind::Dropped("stream aborted".into())));
+        }
         if js_sys::Reflect::get(&chunk, &"done".into()).ok().and_then(|d| d.as_bool()).unwrap_or(true) {
             return Err(down(WireKind::Dropped("the stream ended".into())));
         }

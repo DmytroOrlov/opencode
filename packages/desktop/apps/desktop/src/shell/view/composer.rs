@@ -605,6 +605,9 @@ impl ComposerHost for App {
         }
         toolbar::items(self, p, scope, queues)
     }
+    fn composer_compact_fallback(&self, p: &Pal, scope: &str) -> Option<El> {
+        if toolbar::compact_pair(self, scope) { opencode_pickers::view::fallback_trigger(self, p) } else { None }
+    }
     fn composer_toolbar_trailing(&self, p: &Pal, scope: &str) -> Vec<El> {
         if scope.is_empty() && self.composer_docked_actions() {
             return Vec::new();

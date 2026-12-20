@@ -518,7 +518,6 @@ pub fn triggers<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
     }
     if s.picker_model_presets() {
         out.push(super::presets::view::trigger(s, p, true).shrink().min_w(0.0));
-        push_fallback_trigger(&mut out, s, p);
     } else {
         let name = s.pickers().model_name(&model);
         let provider = s.pickers().provider_label(&model);
@@ -540,16 +539,15 @@ pub fn triggers<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
             out.push(effort_trigger(s, p, &model.variant, true));
         }
         if let Some(sp) = speed_trigger(s, p, true) { out.push(sp); }
-        push_fallback_trigger(&mut out, s, p);
     }
     out
 }
 
 /// The fallback trigger beside the model controls, when the host owns the config slot.
-pub fn push_fallback_trigger<S: PickerHost>(out: &mut Vec<El>, s: &S, p: &Pal) {
-    if s.picker_fallback_supported() {
-        out.push(trigger(s, p, Kind::Fallback, &s.pickers().fallback_label(&s.selection().model), p.muted, true).shrink().min_w(0.0));
-    }
+pub fn fallback_trigger<S: PickerHost>(s: &S, p: &Pal) -> Option<El> {
+    s.picker_fallback_supported().then(|| {
+        trigger(s, p, Kind::Fallback, &s.pickers().fallback_label(&s.selection().model), p.muted, true).shrink().min_w(0.0)
+    })
 }
 
 /// The speed's button when the preset menu is off and a non-standard speed is active

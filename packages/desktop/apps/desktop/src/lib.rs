@@ -617,15 +617,12 @@ pub fn run_native() {
         tab_profile::run();
         return;
     }
-    // Start/discover the local OpenCode background service (`servers::sidecar`, official
-    // `BackgroundService`) and ask for the first reads now (`launch::head_start`), unless the
-    // local server is disabled via CLI/env override or the synchronized boot marker. Runs before
-    // `effective_launch_renderer()` so sidecar startup never waits on `Opening::boot()`.
+    // Begin checked acquisition in parallel with renderer setup. The first
+    // project and session reads join the manager through the launch probe.
     if !headless() && !drive && !servers::local_server_disabled() {
         servers::sidecar::start();
-        launch::head_start();
     }
-    // macOS: start Metal device + metallib prewarm right after sidecar/head-start launch so GPU
+    // macOS: start Metal device + metallib prewarm right after sidecar launch so GPU
     // init overlaps hooks, theme warm, and platform setup. Skipped under `Renderer::Cpu`.
     #[cfg(target_os = "macos")]
     if !headless() && !drive && appearance::effective_launch_renderer() != settings::Renderer::Cpu {

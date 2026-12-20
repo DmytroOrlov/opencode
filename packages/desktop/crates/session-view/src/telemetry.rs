@@ -186,7 +186,7 @@ impl TelemetryEvent {
             _ => return None,
         };
         let generation = match data.get("generationState") {
-            None | Some(Value::Null) => None,
+            None => None,
             Some(value) => Some(match value.as_str()? {
                 "awaiting-output" => GenerationState::AwaitingOutput,
                 "output-started" => GenerationState::OutputStarted,

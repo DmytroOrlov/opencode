@@ -12,4 +12,3 @@ impl AdmissionEpoch {
     pub fn retire(&self) { self.retired.store(true, std::sync::atomic::Ordering::Release); }
     pub fn is_retired(&self) -> bool { self.retired.load(std::sync::atomic::Ordering::Acquire) }
 }
-

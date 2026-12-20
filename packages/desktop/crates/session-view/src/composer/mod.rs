@@ -468,6 +468,7 @@ pub trait ComposerHost: TimelineHost {
     }
     /// The composer's one live telemetry slot (contract 43): present only while the
     /// foreground session's accepted attempt has a live measurement.
+    fn composer_compact_fallback(&self, _p: &Pal, _scope: &str) -> Option<El> { None }
     fn composer_telemetry(&self, p: &Pal) -> Option<El> {
         crate::telemetry::live_slot(self, p)
     }

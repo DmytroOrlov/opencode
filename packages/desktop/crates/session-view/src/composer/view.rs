@@ -757,7 +757,14 @@ fn composer_build<S: ComposerHost>(
                 // One live telemetry slot in normal (non-shell) mode, inline before the
                 // submit button; absent without reserved space when nothing is live.
                 let telemetry = (!shell).then(|| s.composer_telemetry(p)).flatten();
-                toolbar_frame(face_tr, flight.as_deref(), items, trailing_items, telemetry, submit)
+                if let Some(fallback) = (!shell).then(|| s.composer_compact_fallback(p, scope)).flatten() {
+                    let main = toolbar_frame(face_tr, flight.as_deref(), items, trailing_items, None, submit);
+                    let extra = row().key("fallback-row").w_full().h(32.0).px(8.0).center_y()
+                        .child(fallback).child(el().grow(1.0)).children(telemetry);
+                    col().w_full().child(main).child(extra)
+                } else {
+                    toolbar_frame(face_tr, flight.as_deref(), items, trailing_items, telemetry, submit)
+                }
             });
             let secret = (!shell).then(|| s.composer_secret_editor(p)).flatten();
             let chips = (!shell).then(|| attachments::chips(s, p)).flatten();

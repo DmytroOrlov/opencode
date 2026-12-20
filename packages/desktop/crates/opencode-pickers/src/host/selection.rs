@@ -274,17 +274,14 @@ fn restore_primary(host: &mut dyn ops::HostOps, entry: &PairEntry, visible: bool
     selected.model.id = entry.model.model.to_string();
     selected.model.provider = entry.model.provider.to_string();
     selected.model.variant = entry.variant.as_deref().unwrap_or("").to_owned();
-    selected.effort = if entry.variant.is_some() { Effort::Chosen } else { Effort::Inherited };
+    selected.effort = Effort::Chosen;
     if !visible {
         let key = selected.model.key();
         host.pickers_mut().prefs.set_visibility([key.as_str()], false);
     }
-    if entry.variant.is_some() {
-        let key = selected.model.key();
-        let variant = selected.model.variant.clone();
-        host.pickers_mut().prefs.set_variant(&key, &variant);
-    }
+    host.pickers_mut().catalog.pair.exchange_commit = true;
     host.commit_selection(selected, Kind::Model);
+    host.pickers_mut().catalog.pair.exchange_commit = false;
 }
 
 /// Feed the displayed pair through the accounting watch: absorb each slot's revert at
@@ -449,8 +446,7 @@ fn exchange_ops(
         host,
         ExchangeEvent::Claimed { attempt, half, restore: restore.clone(), visible },
     );
-    // Primary half: the swapped-in model lands with the variant the swap carried it, or
-    // inherits its own recorded effort when the swap carried none.
+    // An empty carried variant is an explicit model-only choice.
     if let Some(primary) = &swapped.primary {
         selected.model.id = primary.model.model.to_string();
         selected.model.provider = primary.model.provider.to_string();
@@ -533,7 +529,10 @@ fn apply_model(host: &mut dyn ops::HostOps, key: &str) -> bool {
             named_variant = Some(staged.into());
         }
         None if same => {}
-        None => selected.effort = Effort::Inherited,
+        None => {
+            selected.model.variant.clear();
+            selected.effort = Effort::Chosen;
+        }
     }
     host.commit_selection(selected, Kind::Model);
     let named = named_variant.is_some();
@@ -613,6 +612,15 @@ pub(super) fn complete_fallback_write(
     let exact = current && pk.catalog.pair.pending.len() == 1
         && crate::pair::exchange_holds_attempt(&pk.catalog.pair.phase, write.attempt)
         && crate::pair::exchange_wrote_exactly(&pk.catalog.pair.phase, &pk.displayed_pair(&selected.model));
+    // With back-to-back exchanges the displaced fallback may have been
+    // optimistic itself. Never restore a primary against a different owner value.
+    let confirmed_restore = match &pk.catalog.pair.phase {
+        ExchangePhase::Exchanging(held) => match readback.as_ref().unwrap_or(&pk.catalog.fallback) {
+            ConfigFallback::Model(model) => held.restore.fallback.as_ref() == Some(&PairEntry::of(model)),
+            _ => false,
+        },
+        ExchangePhase::Idle => false,
+    };
     let cat = &mut *host.pickers_mut().catalog;
     cat.pair.pending.pop_front();
     let next = cat.pair.pending.front().cloned();
@@ -621,13 +629,15 @@ pub(super) fn complete_fallback_write(
     if current {
         if let Some(value) = result.as_ref().ok().cloned().or(readback) {
             cat.fallback = value;
-        } else if result.as_ref().is_err_and(|e| e.outcome() == ConfigOutcome::Committed) {
+        } else if result.as_ref().is_err_and(|e| e.outcome() != ConfigOutcome::Precommit) {
+            // No read proved what is on disk. Keep showing the last intent until
+            // the owner's refresh lands. Never write compensation on this basis.
             cat.fallback = write.target.map_or(ConfigFallback::Disabled, ConfigFallback::Model);
         }
     }
     if let Err(error) = result {
         let outcome = error.outcome();
-        if exact {
+        if exact && confirmed_restore {
             let visible = match &host.pickers().catalog.pair.phase {
                 ExchangePhase::Exchanging(held) => held.visible.primary,
                 ExchangePhase::Idle => true,

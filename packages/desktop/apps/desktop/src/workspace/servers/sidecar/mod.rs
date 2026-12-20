@@ -93,13 +93,16 @@ fn wake_all() {
     }
 }
 
-/// Whether this process manages its own local OpenCode background service (windowed runs with no
-/// explicit --server, OPENCODE_SERVER_URL, --no-local-server / disabled local server, --fixture,
-/// or --demo).
-pub fn managed() -> bool { host::managed_allowed() && !host::local_server_disabled() }
+/// A headless launch may discover a registered service, but must never spawn or stop it.
+/// Keep unregistered standalone CLI configurations on their independent discovery path.
+pub fn managed() -> bool {
+    if !host::managed_allowed() || host::local_server_disabled() { return false }
+    if !host::read_only() || MANAGER.get().is_some() { return true }
+    let (reuse, isolated) = server_flags();
+    registration_file(reuse, isolated, None).is_some_and(|f| !matches!(f.try_exists(), Ok(false)))
+}
 
-/// Starts (or restarts after [`disable`]) the background service machine, matching
-/// startSidecarProbe + BackgroundServiceMachine.make in official Desktop.
+/// Starts (or restarts after [`disable`]) the background service machine.
 pub fn start() {
     if !managed() {
         return;
@@ -163,7 +166,7 @@ pub fn disable() {
     }
     let (reuse, isolated) = server_flags();
     // Never stop a reused development server (`background-service.ts:123`).
-    if reuse {
+    if reuse || host::read_only() {
         return;
     }
     let env = shell_env::cached_service_env(isolated);
@@ -236,16 +239,22 @@ pub fn login_env() -> Option<BTreeMap<String, String>> {
 pub(crate) fn is_starting() -> bool {
     let Some(m) = MANAGER.get() else { return false };
     let inner = m.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    inner.active && matches!(inner.state, machine::State::Connecting { .. } | machine::State::Reconnecting { .. })
+    inner.active && matches!(inner.state, machine::State::Connecting { .. })
 }
 
-/// Latest published local background service, if any (non-blocking).
+/// Return a published client only while the same registration still owns it.
 pub fn current() -> Option<Server> {
     let m = MANAGER.get()?;
     let inner = m.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if inner.admission.current_epoch().is_retired() { return None }
     let http = inner.published.clone()?;
-    Some(admission::stamped_server(&inner, &http))
+    let server = admission::stamped_server(&inner, &http);
+    let owner = inner.admission.owner.clone();
+    drop(inner);
+    if !owner.is_some_and(|(file, info)| probe::registered(&file, &info)) {
+        admission::deny_current(&server, machine::Denial::new(required_mode(), None));
+    }
+    (!server.admission_retired()).then_some(server)
 }
 
 pub(super) fn matches_owner(server: &Server, pid: Option<u32>) -> bool {
@@ -377,8 +386,7 @@ fn restart_bundled() {
     }
 }
 
-/// Registers a window waker so background Publish events (e.g. Verify replacing an older
-/// service, or re-enabling the local server at runtime) wake the window promptly.
+/// Wake every window promptly on publication or denial.
 pub fn register_wake(wake: rune::Waker) {
     let mut wakers = WAKERS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if wakers.len() >= 16 {
@@ -410,7 +418,7 @@ pub fn shutdown_on_quit(stop_service: bool) {
         (!inner.admission.current_epoch().is_retired()).then(|| inner.admission.owner.clone()).flatten()
     });
     dispose();
-    if !stop_service || !managed() {
+    if !stop_service || host::read_only() || !managed() {
         return;
     }
     let (reuse, _) = server_flags();
@@ -638,6 +646,11 @@ fn registration_file(reuse: bool, isolated: bool, env: Option<&BTreeMap<String, 
 /// BackgroundService.ensure (packages/desktop/src/main/service/background-service.ts:52-156).
 fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBool) -> Result<ConnectedService, probe::EnsureError> {
     let (reuse, isolated) = server_flags();
+    if host::read_only() {
+        let file = registration_file(reuse, isolated, None)
+            .ok_or_else(|| "Could not resolve service registration path".to_owned())?;
+        return admission::attach(file);
+    }
     let mut env = shell_env::service_env(isolated);
     let resolved = cli::resolve(&env, isolated)?;
     let file =

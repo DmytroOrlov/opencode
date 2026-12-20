@@ -297,7 +297,7 @@ fn items_inner(
     let dictating = crate::dictation::is_active(s) || crate::dictation::has_error(s);
     let shell_w = shell_exit_w(s);
     let fold_with = |effort_w: Option<f32>| {
-        folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, effort_w, has_mic, dictating)
+        folds(scope, compact_pair(s, scope), shell_w, m.agent_w, m.model_w, m.badge_w, effort_w, has_mic, dictating)
     };
     let fold = fold_with(m.effort_w.filter(|_| !m.default_effort));
     let effort_shows =
@@ -334,7 +334,7 @@ fn items_inner(
         }
     }
     if !s.kernel.slots.get(&crate::add_menu::ADD_MENU).shell() {
-        opencode_pickers::view::push_fallback_trigger(&mut out, s, p);
+        if !compact_pair(s, scope) { out.extend(opencode_pickers::view::fallback_trigger(s, p)); }
     }
     let actions = (!s.kernel.slots.get(&crate::add_menu::ADD_MENU).shell())
         .then(|| {
@@ -380,7 +380,11 @@ fn fold_for_mic(s: &App, scope: &str, dictating: bool, meta: &ToolbarModelMeta) 
     let m = meta.measured(s);
     let shell_w = shell_exit_w(s);
     let eff = m.effort_w.filter(|_| !m.default_effort);
-    folds(scope, shell_w, m.agent_w, m.model_w, m.badge_w, eff, true, dictating)
+    folds(scope, compact_pair(s, scope), shell_w, m.agent_w, m.model_w, m.badge_w, eff, true, dictating)
+}
+
+pub(super) fn compact_pair(s: &App, scope: &str) -> bool {
+    !s.layout.narrow.sm() || (scope.is_empty() && super::ComposerHost::composer_docked_actions(s))
 }
 
 fn shell_exit_w(s: &App) -> Option<f32> {
@@ -395,6 +399,7 @@ fn shell_exit_w(s: &App) -> Option<f32> {
 #[allow(clippy::too_many_arguments)]
 fn folds(
     scope: &str,
+    compact_pair: bool,
     shell_w: Option<f32>,
     agent_w: Option<f32>,
     // The model's label's `[no_chevron, chevron]` widths (`model_label_w`).
@@ -427,7 +432,7 @@ fn folds(
             (Some(_), Agent::Icon) => push(28.0),
             _ => {}
         }
-        if shell_w.is_none() { push(narrow::MODEL_FLOOR); }
+        if shell_w.is_none() && !compact_pair { push(narrow::MODEL_FLOOR); }
         let whole = chip(model_w[usize::from(picker_chev)], picker_chev);
         push(if t.model_whole { whole } else { whole.min(narrow::MODEL_FLOOR) });
         if let Some(w) = effort_w.filter(|_| t.effort) {

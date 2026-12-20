@@ -113,9 +113,6 @@ struct Runtime {
     aliases: FxHashMap<ServerKey, ServerKey>,
     /// What each server's `/api/info` last called its machine (`store.hostnames`).
     hostnames: FxHashMap<ServerKey, String>,
-    /// The CA trust set each server last attested on `/api/info` (`tlsCaMode`), for the
-    /// titlebar badge. Absent after any settled probe that did not attest one.
-    tls_ca_modes: FxHashMap<ServerKey, opencode_kit::servers::probe::TlsCaMode>,
     /// Each server's home folder, inferred from where it runs (`loadPathQuery`), for `~`.
     homes: FxHashMap<ServerKey, String>,
     /// Native 750 ms response deduplication cache keyed by endpoint credentials (populated only
@@ -152,7 +149,6 @@ impl Default for Runtime {
             #[cfg(target_arch = "wasm32")]
             aliases: FxHashMap::default(),
             hostnames: FxHashMap::default(),
-            tls_ca_modes: FxHashMap::default(),
             homes: FxHashMap::default(),
             #[cfg(not(target_arch = "wasm32"))]
             recent: FxHashMap::default(),
@@ -193,7 +189,10 @@ pub fn hostname(key: &ServerKey) -> Option<String> {
 /// The CA trust set server `key` last attested on `/api/info`; `None` (the badge's unknown
 /// state) until it attests one, and again after any settled probe that does not.
 pub fn tls_ca_mode(key: &ServerKey) -> Option<opencode_kit::servers::probe::TlsCaMode> {
-    HEALTH.with_borrow(|h| h.tls_ca_modes.get(h.resolve(key)).copied())
+    match get(key)? {
+        Health::Probe(ProbeResult::Healthy { tls_ca_mode, .. }) => tls_ca_mode,
+        _ => None,
+    }
 }
 
 /// Server `key`'s home folder, as Desktop infers it from where the server runs
@@ -295,9 +294,6 @@ fn sync_entries(
     let prev = shown(h);
     #[cfg(target_arch = "wasm32")]
     { h.aliases = aliases; }
-    h.tls_ca_modes.retain(|key, _| {
-        inputs.iter().any(|input| matches!(input, Input::Endpoint { key: k, .. } if k == key) && h.inputs.contains(input))
-    });
     h.conns = entries.into_iter().map(|e| (e.key(), e.conn)).collect();
     h.inputs.clone_from(&inputs);
     if h.inputs.capacity() > 64 && h.inputs.len() < 16 {
@@ -445,7 +441,7 @@ pub(super) fn poll_host(host: &mut dyn ServerRuntimeHost, tx: &mut Tx) -> bool {
     host.poll_dialog(tx) || health_changed
 }
 
-type Shown = Vec<(ServerKey, Health, Option<String>, Option<opencode_kit::servers::probe::TlsCaMode>)>;
+type Shown = Vec<(ServerKey, Health, Option<String>)>;
 
 fn dispatch(host: &dyn ServerRuntimeHost, event: Event, tx: &mut Tx) {
     let (before, fx) = HEALTH.with_borrow_mut(|h| {
@@ -468,25 +464,9 @@ fn run(host: &dyn ServerRuntimeHost, before: Shown, fx: rune::machine::Effects<E
                 }
             }
             Effect::NotifyProbe(probe) => {
-                if let ProbeResult::Healthy { hostname, tls_ca_mode, .. } = &probe.result {
+                if let ProbeResult::Healthy { hostname: Some(name), .. } = &probe.result {
                     HEALTH.with_borrow_mut(|h| {
-                        if let Some(name) = hostname {
-                            h.hostnames.insert(probe.key.clone(), name.clone());
-                        }
-                        // The attestation is per settled probe: a healthy answer without
-                        // one (or any non-healthy settle below) returns the badge to unknown.
-                        match tls_ca_mode {
-                            Some(mode) => {
-                                h.tls_ca_modes.insert(probe.key.clone(), *mode);
-                            }
-                            None => {
-                                h.tls_ca_modes.remove(&probe.key);
-                            }
-                        }
-                    });
-                } else {
-                    HEALTH.with_borrow_mut(|h| {
-                        h.tls_ca_modes.remove(&probe.key);
+                        h.hostnames.insert(probe.key.clone(), name.clone());
                     });
                 }
                 #[cfg(target_arch = "wasm32")]
@@ -558,7 +538,7 @@ fn shown(h: &Runtime) -> Shown {
     h.state
         .entries
         .iter()
-        .map(|(k, slot)| (k.clone(), slot.health(), h.hostnames.get(k).cloned(), h.tls_ca_modes.get(k).copied()))
+        .map(|(k, slot)| (k.clone(), slot.health(), h.hostnames.get(k).cloned()))
         .collect()
 }
 
@@ -624,7 +604,7 @@ pub(super) fn probe_http(server: &opencode_kit::client::Server, conn: &ServerCon
                 None => return (ProbeResult::Unreachable, None),
             },
             Err(e) if matches!(e.status(), Some(401 | 403)) => return (ProbeResult::Unauthorized, None),
-            Err(e) if count < opencode_kit::servers::probe::PROBE_RETRIES
+            Err(e) if server.admission_epoch().is_none() && count < opencode_kit::servers::probe::PROBE_RETRIES
                 && matches!(e.kind, opencode_kit::wire_error::WireKind::Unreachable(_) | opencode_kit::wire_error::WireKind::Dropped(_) | opencode_kit::wire_error::WireKind::Tls(_)) =>
             {
                 count += 1;

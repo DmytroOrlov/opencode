@@ -22,7 +22,7 @@ use rune::machine::Attempt;
 use super::probe;
 use super::{DispatchMeta, Inner, MANAGER, STOP_LOCK, VersionPolicy, dispatch, dispatch_with, ensure_service};
 
-/// The manager's admission state: the live epoch plus the active denial, if any.
+/// The current generation and the exact registration it admitted.
 #[derive(Default)]
 pub(super) struct Admission {
     epoch: Arc<AdmissionEpoch>,
@@ -42,13 +42,11 @@ impl Admission {
         self.owner = Some(owner);
     }
 
-    /// A classified refusal revokes the accepted generation synchronously and records
-    /// the denial until a newer accepted publication replaces it.
+    /// A classified refusal revokes the accepted generation synchronously.
     pub(super) fn retire(&mut self) {
         self.epoch.retire();
         self.owner = None;
     }
-
 }
 
 /// A late health reply can revoke only its own publication.
@@ -60,7 +58,7 @@ pub(crate) fn deny_current(server: &Server, denial: Denial) {
         if !Arc::ptr_eq(&epoch, &inner.admission.epoch) { return }
         epoch.retire();
         match inner.state {
-            machine::State::Ready { attempt, .. } | machine::State::Reconnecting { attempt, .. } => attempt,
+            machine::State::Ready { attempt, .. } => attempt,
             _ => return,
         }
     };
@@ -110,4 +108,26 @@ pub(super) fn spawn_connect(attempt: Attempt, mode: ConnectMode, policy: Version
             }
         }
     }).ok();
+}
+
+/// Headless live reads share the manager's publication and retirement checks. No CLI
+/// resolution, process lifecycle effects, or terminal handoff are allowed here.
+pub(super) fn attach(file: std::path::PathBuf) -> Result<super::ConnectedService, probe::EnsureError> {
+    let required = super::required_mode();
+    let refused = || probe::EnsureError::Denied { required, observed: None };
+    let info = probe::read_info(&file).ok_or_else(refused)?;
+    let mut agent = probe::ProbeAgent::new(super::service::DEFAULT_TIMING.request_timeout);
+    let probe::ProbeOutcome::Service(svc) = probe::probe_result(&info, &mut agent) else {
+        return Err(refused());
+    };
+    if !matches!(probe::decide(&svc, None, required), probe::Decision::Reuse) {
+        return Err(probe::EnsureError::Denied { required, observed: svc.tls_ca_mode });
+    }
+    let password = svc.endpoint.password.ok_or_else(refused)?;
+    Ok(super::ConnectedService {
+        owner: (file, info),
+        http: HttpBase::new(svc.endpoint.url).with_password(password),
+        adopted: None,
+        bundled_version: None,
+    })
 }

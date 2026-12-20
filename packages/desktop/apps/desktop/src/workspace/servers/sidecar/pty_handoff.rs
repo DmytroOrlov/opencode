@@ -89,7 +89,7 @@ fn post_pty(file: &Path, info: &Info, path: &str, timeout: Duration) -> Result<V
             .proxy(None)
             .build();
     let connector = net_trust::connector_for(&config);
-    let agent = net_trust::guarded_agent(config, connector, move || registered(&path_check, &owner));
+    let agent = net_trust::guarded::guarded_agent(config, connector, move || registered(&path_check, &owner));
     let mut url = base;
     url.push_str(path);
     let mut req = agent.post(url).header("Content-Type", "application/json");

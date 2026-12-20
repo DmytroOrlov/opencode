@@ -140,7 +140,7 @@ fn agent_for(base: &str, _server: &Server) -> ureq::Agent {
     if let Some(epoch) = _server.admission_epoch() {
         let config = config.build();
         let connector = net_trust::connector_for(&config);
-        return net_trust::guarded_agent(config, connector, move || !epoch.is_retired());
+        return net_trust::guarded::guarded_agent(config, connector, move || !epoch.is_retired());
     }
     net_trust::build_agent(config.build())
 }

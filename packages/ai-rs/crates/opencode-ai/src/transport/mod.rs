@@ -171,9 +171,7 @@ fn loopback_host(hostname: &str) -> bool {
 }
 
 /// Adaptive calibration applies only when the actual request URL shares the configured endpoint's
-/// loopback origin (scheme + host + port, both loopback) — the TS `sameLoopbackOrigin`. The Rust
-/// transport has a single sender seam, so origin equality is the provenance available here; a
-/// middleware that replaced the body under the same URL is not distinguishable (documented divergence).
+/// loopback origin (scheme + host + port, both loopback).
 pub fn same_loopback_origin(configured: Option<&str>, actual: &str) -> bool {
     let Some(configured) = configured else {
         return false;
@@ -362,6 +360,16 @@ pub trait Transport: Send + Sync {
         &self,
         request: HttpRequest,
     ) -> BoxFuture<'_, std::result::Result<HttpResponse, TransportError>>;
+
+    /// Send and identify the final response URL for origin-scoped timing.
+    /// Transports that follow redirects must override this method.
+    fn send_with_url(
+        &self,
+        request: HttpRequest,
+    ) -> BoxFuture<'_, std::result::Result<(HttpResponse, String), TransportError>> {
+        let url = request.url.clone();
+        Box::pin(async move { self.send(request).await.map(|response| (response, url)) })
+    }
 }
 
 /// Composable HTTP middleware applied around every provider request.
@@ -388,6 +396,9 @@ fn body_id(body: &BodyStream) -> usize {
 }
 
 fn is_sse(response: &HttpResponse) -> bool {
+    if matches!(response.status, 101 | 204 | 205 | 304) {
+        return false;
+    }
     response.header("content-type").is_some_and(|value| {
         value
             .split(';')
@@ -435,9 +446,12 @@ impl Next {
                 let Some(sent) = self.sent else {
                     return transport.send(request).await;
                 };
-                let url = request.url.clone();
-                let mut response = transport.send(request).await?;
-                if response.status < 400 && is_sse(&response) {
+                let request_url = request.url.clone();
+                let (mut response, url) = transport.send_with_url(request).await?;
+                if response.status < 400
+                    && is_sse(&response)
+                    && same_loopback_origin(Some(&request_url), &url)
+                {
                     let token = Arc::new(());
                     let alive = Arc::downgrade(&token);
                     response.body = Box::pin(response.body.map(move |item| {
@@ -1502,16 +1516,19 @@ mod tests {
 
     #[tokio::test]
     async fn adaptive_requires_sender_origin_and_original_sse_body() {
-        for (port, substitute, json, expected) in [
-            (8888, false, false, Some(true)),
-            (8889, false, false, Some(false)),
-            (8888, true, false, Some(false)),
-            (8888, false, true, None),
+        for (host, substitute, json, status, expected) in [
+            ("127.0.0.1:8888", false, false, 200, Some(true)),
+            ("127.0.0.1:8889", false, false, 200, Some(false)),
+            ("remote.invalid:8888", false, false, 200, Some(false)),
+            ("127.0.0.1:8888", true, false, 200, Some(false)),
+            ("127.0.0.1:8888", false, true, 200, None),
+            ("127.0.0.1:8888", false, false, 204, None),
         ] {
             let (seen, sink) = summary_recorder();
             let middleware = middleware_fn(move |mut request, next| async move {
-                request.url = format!("http://127.0.0.1:{port}/v1");
+                request.url = format!("http://{host}/v1");
                 let mut response = next.run(request).await?;
+                response.status = status;
                 if substitute {
                     response.body = Box::pin(futures_util::stream::empty());
                 }
@@ -1548,6 +1565,49 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[tokio::test]
+    async fn failed_sse_read_reports_once_even_if_the_sink_panics() {
+        let (seen, record) = summary_recorder();
+        let broken = middleware_fn(|request, next| async move {
+            let mut response = next.run(request).await?;
+            response.body = Box::pin(futures_util::stream::once(async {
+                Err(TransportError::new("stream interrupted"))
+            }));
+            Ok(response)
+        });
+        let exec = RequestExecutor::new(one_chunk_transport(), vec![broken]).with_adaptive(Some(
+            AdaptiveSsePolicy {
+                adaptive: true,
+                endpoint: Some("http://127.0.0.1:8888".into()),
+                summary: Some(Arc::new(move |summary| {
+                    record(summary);
+                    panic!("observer failed");
+                })),
+            },
+        ));
+        let mut response = exec
+            .execute(
+                HttpRequest::new("POST", "http://127.0.0.1:8888/v1"),
+                TimeoutConfig {
+                    chunk: Some(crate::schema::options::Timeout::Disabled),
+                    ..TimeoutConfig::default()
+                },
+                &[],
+            )
+            .await
+            .unwrap();
+        assert!(response.body.next().await.unwrap().is_err());
+        assert!(response.body.next().await.is_none());
+        drop(response);
+        let reports = seen.lock().unwrap();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].terminal_outcome, TerminalOutcome::OtherError);
+        assert_eq!(
+            reports[0].read_deadline_source,
+            Some(ReadDeadlineSource::Disabled)
+        );
     }
 
     fn summary_recorder() -> (
