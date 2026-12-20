@@ -1,10 +1,10 @@
 # Where fork behavior runs
 
-Use the [contract](contract.md#product-priorities) for scope and [keepers](keepers.md) for failure cases. In ForkSync search `fork-contract.md` and `fork-keepers.md` by clause or ID. These are starting points at fork `a94a293422cd7d71cb9a6a1b6ccb8ba8b122afb7` over upstream `ac31884e0c86bb879844f2832257c6fa8d503314`. Recheck callers on the target revision. The map describes source paths and makes no claim that a path passes.
+Use the [contract](contract.md#product-priorities) for scope and [keepers](keepers.md) for failure cases. During directed implementation and acceptance search `fork-contract.md` and `fork-keepers.md` by clause or ID. For endpoint advice use `evidence/contract.md` and `evidence/keepers.md`. These are starting points at fork `a94a293422cd7d71cb9a6a1b6ccb8ba8b122afb7` over upstream `ac31884e0c86bb879844f2832257c6fa8d503314`. Recheck callers on the target revision. The map describes source paths and makes no claim that a path passes.
 
 ## Web or native Desktop?
 
-[Web's Cargo manifest](../../packages/desktop/apps/web/Cargo.toml) depends on the shared `opencode-desktop` library for `wasm32`. [Web startup](../../packages/desktop/apps/web/src/web.rs) imports its app. A directory named `desktop` therefore tells you very little about scope.
+[Web's Cargo manifest](../../packages/desktop/apps/web/Cargo.toml) depends on the shared `opencode-desktop` library for `wasm32`. [Web startup](../../packages/desktop/apps/web/src/web.rs) imports its app. Classify behavior by callers, build target and runtime conditions.
 
 | Path under `packages/desktop/` | Reachability | What matters |
 | --- | --- | --- |
@@ -15,46 +15,103 @@ Use the [contract](contract.md#product-priorities) for scope and [keepers](keepe
 
 Follow the target configuration, runtime condition and actual caller. For CLI-served Web, check which assets `packages/cli/src/app-assets.ts` selects before attributing an observation to the local build.
 
-## S2 TLS CA and managed service
+## Migration from dev-v2.5.0 to dev-v2.6.4
 
-**Clauses 1–8 · K-TLS · F04.** Start with the first protected action. Identify the evidence that makes it safe and what happens if that evidence changes.
+The old series starts at `2a8604cc`. The migration used `61ff932d` as F0. The later tip `2e84afa9` has the same `packages/` tree and two additional validation commits. The new series starts at `ac31884e` and ends at `a94a2934`. Compare each fork with its own base. Use `git show 2e84afa9:<path>` to read an old implementation or assertion when that history is available.
 
-- **CLI and clients** (under `packages/`). `util/src/tls-ca.ts` and `cli/src/bootstrap.ts` establish effective trust. Follow `cli/src/services/server-connection.ts` into `client/src/service-probe.ts`, `client/src/promise/service.ts` and `client/src/effect/service.ts`. Check packaging and child launches separately.
-- **Native startup** (under `packages/desktop/apps/desktop/src/`). Trace `lib.rs` and `workspace/lifecycle/launch/boot.rs` (`head_start` and normal startup) to the first read. Compare with `workspace/servers/sidecar/` (`mod.rs`, `probe.rs`, `admission.rs`, `service.rs`, `pty_handoff.rs`) and `workspace/servers/adapter/sidecar.rs`. Check that registration still identifies the same owner after the last await before a side effect. The TypeScript clients and Rust service can make different decisions.
-- **Readiness and use** (under `packages/desktop/crates/`). Follow `opencode-servers/src/sidecar.rs`, `opencode-kit/src/local_service.rs`, `opencode-kit/src/client.rs` and `terminal/src/persistent_pty.rs` or `terminal/src/persistent_pty_web.rs`. Check queued work, ticket, upgrade and frames after denial and recovery.
-- **Badge** (under `packages/desktop/apps/desktop/src/`). Compare the displayed connection with `workspace/servers/health.rs`, `workspace/servers/runtime.rs` and `shell/view/titlebar.rs`. Keep visibility and identity separate from admission.
+| Before, under `packages/` | Where to look now | Observable behavior to compare |
+| --- | --- | --- |
+| `desktop/src/main/service/background-service.ts`, `desktop/src/main/windows/security.ts`, `client/src/solid/pty.ts` | S2 Rune startup, client send and PTY | No early authority, no renewal of a denied attachment |
+| `app/src/composer/selection.ts`, `app/src/providers/models/fallback-update.ts`, `app/e2e/regression/composer.spec.ts` | S6 and S3 | Target slot, variants, write ordering and effective configuration |
+| `app/src/session/telemetry.ts`, `session-ui/src/timeline/generation-telemetry.ts` | S5 and S6 | Attempt attribution in the live slot and completed hover |
+| `client/src/solid/data.ts` | S4 and the current consumers | Only published compaction establishes a checkpoint |
+| `core/src/session/runner/publish-stream-event.ts`, `core/src/session/model-transport.ts` | S5 publisher and S1 transport | Durable tool results, selected send and ambiguous delivery |
+
+Rust AI parity work also belongs to the new series. Its API can fail independently of TypeScript. Check the consumer before attributing an API result to the running product.
+
+## Current owners
+
+Paths in the second column are relative to `packages/`. ForkSync's optional `directed recommend` reads exact, backticked files from that column under `###` headings. Keep the full relative path for each file. The map supplies hints, so follow indirect dependencies too.
+
+### S2 TLS CA and managed service
+
+**Clauses 1–8 · K-TLS · F04.** Trace the first protected action and the last check before a side effect.
+
+| Boundary | Owner files | Check |
+| --- | --- | --- |
+| Effective CA set | `util/src/tls-ca.ts`, `cli/src/bootstrap.ts`, `cli/src/main.ts`, `cli/script/build.ts`, `cli/src/node/target.ts`, `cli/src/util/process.ts` | Check initial trust, child launch and packaging separately. |
+| Managed clients | `cli/src/services/server-connection.ts`, `client/src/service-probe.ts`, `client/src/promise/service.ts`, `client/src/effect/service.ts` | Distinguish policy refusal from transport absence. |
+| Native startup | `desktop/apps/desktop/src/lib.rs`, `desktop/apps/desktop/src/workspace/lifecycle/launch/boot.rs`, `desktop/crates/opencode-kit/src/local_service.rs` | Compare first reads from `head_start` and normal startup with checked admission. |
+| Acquisition | `desktop/apps/desktop/src/workspace/servers/sidecar/mod.rs`, `desktop/apps/desktop/src/workspace/servers/sidecar/admission.rs`, `desktop/apps/desktop/src/workspace/servers/sidecar/probe.rs`, `desktop/apps/desktop/src/workspace/servers/sidecar/service.rs`, `desktop/apps/desktop/src/workspace/servers/sidecar/pty_handoff.rs` | Check registration including credentials after awaits, before PTY effects and termination. |
+| Publishing readiness | `desktop/apps/desktop/src/workspace/servers/adapter/sidecar.rs`, `desktop/crates/opencode-servers/src/sidecar.rs`, `desktop/crates/opencode-kit/src/servers/probe.rs` | A lookup alone grants no credentials, readiness or protected reads. |
+| Actual use | `desktop/crates/opencode-kit/src/client.rs`, `desktop/crates/opencode-kit/src/client/http.rs`, `desktop/crates/opencode-kit/src/client/media.rs`, `desktop/crates/opencode-kit/src/client/sse/dial.rs`, `desktop/crates/opencode-kit/src/client/web.rs` | Inspect the applicable sender, including queued work and direct media. |
+| PTY | `client/src/solid/pty.ts`, `desktop/crates/terminal/src/persistent_pty.rs`, `desktop/crates/terminal/src/persistent_pty_web.rs` | Check ticket, upgrade, frame and retirement boundaries. |
+| Badge | `desktop/apps/desktop/src/workspace/servers/health.rs`, `desktop/apps/desktop/src/workspace/servers/runtime.rs`, `desktop/apps/desktop/src/shell/view/titlebar.rs` | Verify displayed server identity and visibility separately from admission. |
 
 Distinguish browser trust, native client trust and the managed service's CA policy. Check each applicable HTTP, WSS, custom SDK/mTLS, MCP, npm, Bun and Node SEA boundary. For a replaced shell, map the old request and credential checks to the actual calls in the new shell. The [packaged release gate](contract.md#original-acceptance-and-open-release-gate) remains open.
 
-## S6 Web composer, model pair and timeline
+### S6 Web composer, model pair and timeline
 
-**Clauses 42–52 · K-MP, K-TEL.** Paths relative to `packages/desktop/`.
+**Clauses 42–52 · K-MP, K-TEL.** Start with the mounted browser branch. See S3 for configuration and S5 for production.
 
-- **Selection.** From the mounted composer branch above, follow `crates/opencode-pickers/src/` through `view.rs`, `menu.rs`, `host.rs`, `host/selection.rs` and `pair.rs`. Check which slot is targeted before and after converting menu state. Follow `apps/desktop/src/session/composer/pickers/mod.rs` and `crates/opencode-kit/src/client/config.rs` through acknowledgment and reload. See S3 for the effective fallback.
-- **Telemetry.** Trace `apps/desktop/src/session/events/mod.rs` and `session/events/telemetry.rs` through `workspace/servers/adapter/checkout.rs` and `shell/view/session/host.rs` under the same source root. Follow the rendered output in `crates/session-view/src/telemetry.rs` and `crates/session-view/src/usage.rs`. Distinguish connection, session and physical attempt. See S5 for production.
+| Boundary | Owner files | Check |
+| --- | --- | --- |
+| Web entry | `cli/src/app-assets.ts`, `desktop/apps/web/Cargo.toml`, `desktop/apps/web/src/web.rs` | Identify the actual served build and target. |
+| Composer | `desktop/apps/desktop/src/shell/view/composer.rs`, `desktop/apps/desktop/src/shell/view/composer/toolbar.rs`, `desktop/apps/desktop/src/shell/view/composer/touch.rs` | Check non-touch and touch actions separately. |
+| Selection | `desktop/crates/opencode-pickers/src/view.rs`, `desktop/crates/opencode-pickers/src/menu.rs`, `desktop/crates/opencode-pickers/src/host.rs`, `desktop/crates/opencode-pickers/src/host/selection.rs`, `desktop/crates/opencode-pickers/src/pair.rs`, `desktop/crates/opencode-pickers/src/lib.rs` | Follow the intended slot through menu, variant and commit. |
+| Persistence | `desktop/apps/desktop/src/session/composer/pickers/mod.rs`, `desktop/crates/opencode-kit/src/client/config.rs` | Match each response and readback to its originating write and server. |
+| Events | `desktop/apps/desktop/src/app.rs`, `desktop/apps/desktop/src/session/events/mod.rs`, `desktop/apps/desktop/src/session/events/telemetry.rs`, `desktop/apps/desktop/src/workspace/servers/adapter/checkout.rs`, `desktop/apps/desktop/src/shell/view/session/host.rs` | Distinguish server, connection epoch, session and attempt. |
+| Presentation | `desktop/crates/session-view/src/telemetry.rs`, `desktop/crates/session-view/src/composer/mod.rs`, `desktop/crates/session-view/src/composer/view.rs`, `desktop/crates/session-view/src/timeline/parts_ui.rs` | Follow the live slot and completed hover to the rendered values. |
 
-## S3 Configuration and accepted prompts
+### S3 Configuration and accepted prompts
 
-**Clauses 9–14 · K-CFG.** Under `packages/core/src/`, follow `config.ts`, `config/fallback-runtime-intent.ts`, `config/fallback.ts` (`observeRuntime`), `effect/resource-coordination.ts` and `session/generation-admission.ts`. Distinguish staged intent, commit, publication and recovery eligibility. Trace `packages/server/src/handlers/session.ts` to `session/session.ts` and `session/inbox.ts` in Core for work surviving request closure. Check host identity and read-only profiles when the service wiring changes.
+**Clauses 9–14 · K-CFG.**
 
-## S5 Recovery, dispatch and attempt telemetry
+| Boundary | Owner files | Check |
+| --- | --- | --- |
+| Effective fallback | `core/src/config.ts`, `core/src/config/fallback-runtime-intent.ts`, `core/src/config/fallback.ts` | Compare staged intent, commit, publication and recovery eligibility. |
+| Host identity | `sdk/src/internal/host.ts`, `sdk/src/internal/instances.ts`, `server/src/routes.ts`, `server/src/workerd.ts`, `core/src/location-services.ts` | Preserve shared resources and read-only profiles. |
+| Resource ownership | `core/src/effect/resource-coordination.ts`, `core/src/session/generation-admission.ts` | Trace leases through cancellation and replacement. |
+| Prompt lifetime | `server/src/handlers/session.ts`, `core/src/session/session.ts`, `core/src/session/inbox.ts` | Follow accepted input beyond request closure. |
 
-**Clauses 15–20 and 35–41 · K-REC, K-TEL.** In `packages/core/src/session/runner/` start at `index.ts`, `llm.ts`, `step.ts`, `publish-stream-event.ts` and `telemetry.ts`. Compare `allCalledToolsHaveResults` with settlement. Follow actual send and provider observations into S1, then the attempt into S6. A replacement attempt must not inherit stale measurements.
+### S5 Recovery, dispatch and attempt telemetry
 
-## S1 Transport and provider observations
+**Clauses 15–20 and 35–41 · K-REC, K-TEL.**
 
-**Clauses 17–18, 21–25 and 35–41 · K-REC, K-TRN, K-TEL.** Paths relative to `packages/`.
+| Boundary | Owner files | Check |
+| --- | --- | --- |
+| Recovery | `core/src/session/runner/index.ts`, `core/src/session/runner/llm.ts`, `core/src/session/runner/step.ts`, `core/src/session/runner/publish-stream-event.ts` | Distinguish settlement from durable results via `allCalledToolsHaveResults`. |
+| Generation | `core/src/session/runner/telemetry.ts`, `core/src/session/runner/step.ts` | Follow the physical attempt from dispatch in S1 to the visible result in S6. |
+| Senders | `core/src/session/model-transport.ts`, `core/src/aisdk.ts`, `core/src/effect/app-node-platform.ts`, `util/src/effect/app-node-platform.ts` | Inspect selected send, retry safety and custom SDK coverage. |
 
-- TypeScript uses `ai/src/route/executor.ts`, `ai/src/route/transport/http.ts`, `ai/src/route/transport/websocket.ts`, `ai/src/route/transport/websocket-pool.ts`, `core/src/aisdk.ts` and `ai/src/telemetry/{mlx,splash}.ts`. Check the selected sender, including injected fetch, and the response consumer.
-- For Rust AI follow `ai-rs/crates/opencode-ai/src/client.rs` into `ai-rs/crates/opencode-ai/src/transport/mod.rs`. Compare `generate`, `compact_checkpoint` and `compact`. Check the destination after middleware, dispatch veto and terminal SSE reporting on the paths that use them.
+### S1 Transport and provider observations
 
-## S4 Compaction and history
+**Clauses 17–18, 21–25 and 35–41 · K-REC, K-TRN, K-TEL.**
 
-**Clauses 26–34 · K-CMP.** Under `packages/core/src/` follow `bus.ts` and `session/{compaction,projector,compaction-identity,history}.ts`. Compare durable publication, replay, deletion and fork with `packages/schema/src/session-event.ts`. Check `packages/desktop/crates/opencode-kit/src/model/{compaction,transcript}.rs` for what a client actually receives and displays between `Ended` and `Published`.
+| Boundary | Owner files | Check |
+| --- | --- | --- |
+| Request policy | `ai/src/schema/options.ts`, `core/src/provider.ts`, `core/src/aisdk.ts`, `ai/src/route/client.ts`, `ai/src/route/executor.ts` | Check actual defaults, overrides, injected fetch and response consumption. |
+| Transport | `ai/src/route/transport/http.ts`, `ai/src/route/transport/websocket.ts`, `ai/src/route/transport/websocket-pool.ts` | Distinguish not-sent from ambiguous delivery. |
+| Measurements | `ai/src/telemetry/mlx.ts`, `ai/src/telemetry/splash.ts`, `core/src/session/runner/step.ts` | Keep attribution local to the attempt and avoid delaying generation. |
+| Rust AI | `ai-rs/crates/opencode-ai/src/client.rs`, `ai-rs/crates/opencode-ai/src/transport/mod.rs`, `ai-rs/crates/opencode-ai/src/transport/websocket.rs`, `ai-rs/crates/opencode-ai/src/schema/options.rs`, `ai-rs/crates/opencode-ai/src/protocols/compaction.rs` | Compare `generate`, `compact_checkpoint` and `compact` for dispatch veto, final destination after middleware and applicable SSE summaries. |
 
-## Permissions
+### S4 Compaction and history
 
-**Clause 53 · K-PERM.** Start with `packages/schema/src/agent.ts`. In `packages/core/src/` compare `agent.ts`, `plugin/agent.ts`, `plugin/plan.ts`, `permission.ts` and `permission/policy.ts` with the actual operation in `file-access.ts`, `file-write.ts` or `shell/permissions.ts`. Check denial and legitimate grants.
+**Clauses 26–34 · K-CMP.**
+
+| Boundary | Owner files | Check |
+| --- | --- | --- |
+| Publication | `core/src/bus.ts`, `schema/src/session-event.ts`, `core/src/session/compaction.ts`, `core/src/session/projector.ts`, `core/src/session/compaction-identity.ts`, `core/src/session/history.ts` | Check durable publication, replay, deletion and fork. |
+| Consumers | `client/src/solid/data.ts`, `desktop/crates/opencode-kit/src/model/compaction.rs`, `desktop/crates/opencode-kit/src/model/transcript.rs`, `desktop/crates/session-view/src/usage.rs`, `desktop/crates/opencode-runtime/src/transcript_edits/classify.rs` | Compare each consumer between `Ended` and `Published`, including reload and old records. |
+
+### Permissions
+
+**Clause 53 · K-PERM.**
+
+| Boundary | Owner files | Check |
+| --- | --- | --- |
+| Defaults | `schema/src/agent.ts`, `core/src/agent.ts`, `core/src/plugin/agent.ts`, `core/src/plugin/plan.ts` | Preserve explicit grants and agent-specific exceptions. |
+| Enforcement | `core/src/permission.ts`, `core/src/permission/policy.ts`, `core/src/file-access.ts`, `core/src/file-write.ts`, `core/src/shell/permissions.ts` | Check actual operations during denial and after valid approval. |
 
 ## Review triggers
 

@@ -27,13 +27,13 @@ Use the rows that apply. The contract defines outcomes. Choose the implementatio
 | [Compaction and history](#compaction-authority-and-history) | 26–34 | [S4](seams.md#s4-compaction-and-history) | [K-CMP](keepers.md#5-compaction) |
 | [External-directory approval](#external-directory-approval) | 53 | [Permissions](seams.md#permissions) | [K-PERM](keepers.md#9-external-directory-approval) |
 
-For evidence and release limits see [validation](validation.md) and [K-GOV](keepers.md#8-evidence-and-governance). In ForkSync the matching files are `fork-contract.md` (this document), `fork-seams.md`, `fork-keepers.md` and `validation-authority.md`. Search by heading or ID in the frozen copies.
+For evidence and release limits see [validation](validation.md) and [K-GOV](keepers.md#8-evidence-and-governance). During directed implementation and acceptance the matching files are `fork-contract.md` (this document), `fork-seams.md`, `fork-keepers.md` and `validation-authority.md`. For endpoint advice, use the original short names under `evidence/`. Follow headings and IDs in either view. Repository links may resolve only in the checkout.
 
 ## 1. Hard invariants
 
 ### Trust and managed authority
 
-When a runtime changes, trace the corresponding enforcement points in the replacement. For example, if Electron is absent, account for denial both before a request starts and before credentials or data leave. Record any unverified boundary. Earlier artifact results apply only to the artifacts tested.
+Clauses 6 and 8 name the Electron hooks used on the old branch. On Rune, preserve both decisions at the corresponding request and credential or data send boundaries. Trace the actual senders and account for a denial between the two checks. The historical F04 wording still records what must be demonstrated on the release artifact. Record unresolved equivalence explicitly. Earlier artifact results apply only to the artifacts tested.
 
 1. Ordinary selector-free invocation establishes verified bundled trust before protected initialization and controlled managed work, or fails closed. Explicit system mode keeps its intentional semantics.
 2. Requested configuration, environment markers, public HTTPS probes, process health, versions and badges are not effective or authenticated incumbent evidence.
@@ -93,6 +93,8 @@ When a runtime changes, trace the corresponding enforcement points in the replac
 41. Telemetry is observational: collection, parsing, publication, subscription or cleanup failure never fails, cancels or materially delays generation, and never adds inference/retry/polling.
 
 ### Presentation
+
+The two timeline implementations in the old branch are historical references. Trace each supported timeline on the target, including distinct layouts, to the same observations. If a surface disappeared, account for its behavior and evidence before claiming parity. The only native UI exception is [the one above](#product-priorities).
 
 42. One normalized session-scoped owner feeds the composer, both timelines and final metadata. It is browser-memory-only, resets on session identity/connection epoch change, and rejects stale callbacks.
 43. The composer has one compact live slot for the foreground session. Prefill and decode share it; it survives reasoning/text/tool-input transitions; it does not depend on Working, disclosure, scroll or timeline choice; it disappears at stream end without reserved space.
