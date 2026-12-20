@@ -1,6 +1,6 @@
 # Where fork behavior runs
 
-Use the [contract](contract.md#product-priorities) for scope and [keepers](keepers.md) for failure cases. During directed implementation and acceptance search `fork-contract.md` and `fork-keepers.md` by clause or ID. For endpoint advice use `evidence/contract.md` and `evidence/keepers.md`. These are starting points at fork `a94a293422cd7d71cb9a6a1b6ccb8ba8b122afb7` over upstream `ac31884e0c86bb879844f2832257c6fa8d503314`. Recheck callers on the target revision. The map describes source paths and makes no claim that a path passes.
+Use the [contract](contract.md#product-priorities) for scope and [keepers](keepers.md) for failure cases. During directed implementation and acceptance search `fork-contract.md` and `fork-keepers.md` by clause or ID. For endpoint advice use `evidence/contract.md` and `evidence/keepers.md`. The map follows repair `f23f318262af051aaf3c6e011accf586b575241e` over upstream `ac31884e0c86bb879844f2832257c6fa8d503314`. Recheck callers on the target revision. The map describes source paths and makes no claim that a path passes.
 
 ## Web or native Desktop?
 
@@ -17,7 +17,7 @@ Follow the target configuration, runtime condition and actual caller. For CLI-se
 
 ## Migration from dev-v2.5.0 to dev-v2.6.4
 
-The old series starts at `2a8604cc`. The migration used `61ff932d` as F0. The later tip `2e84afa9` has the same `packages/` tree and two additional validation commits. The new series starts at `ac31884e` and ends at `a94a2934`. Compare each fork with its own base. Use `git show 2e84afa9:<path>` to read an old implementation or assertion when that history is available.
+The old series starts at `2a8604cc`. The migration used `61ff932d` as F0. The later tip `2e84afa9` has the same `packages/` tree and two additional validation commits. The published series spans `ac31884e..a94a2934`. The accepted draft `f1c5c1e8` and documentation tip `7d7ed092` share its packages tree. The later repair `7d7ed092..f23f3182` has separate evidence. Compare each fork with its own base. Use `git show 2e84afa9:<path>` to read an old implementation or assertion when that history is available.
 
 | Before, under `packages/` | Where to look now | Observable behavior to compare |
 | --- | --- | --- |
@@ -41,12 +41,12 @@ Paths in the second column are relative to `packages/`. ForkSync's optional `dir
 | --- | --- | --- |
 | Effective CA set | `util/src/tls-ca.ts`, `cli/src/bootstrap.ts`, `cli/src/main.ts`, `cli/script/build.ts`, `cli/src/node/target.ts`, `cli/src/util/process.ts` | Check initial trust, child launch and packaging separately. |
 | Managed clients | `cli/src/services/server-connection.ts`, `client/src/service-probe.ts`, `client/src/promise/service.ts`, `client/src/effect/service.ts` | Distinguish policy refusal from transport absence. |
-| Native startup | `desktop/apps/desktop/src/lib.rs`, `desktop/apps/desktop/src/workspace/lifecycle/launch/boot.rs`, `desktop/crates/opencode-kit/src/local_service.rs` | Compare first reads from `head_start` and normal startup with checked admission. |
+| Native startup | `desktop/apps/desktop/src/lib.rs`, `desktop/apps/desktop/src/workspace/lifecycle/launch/boot.rs`, `desktop/apps/desktop/src/session/pages/early.rs`, `desktop/apps/desktop/src/session/pages/shown.rs`, `desktop/crates/opencode-kit/src/local_service.rs` | Trace `initial_server` through headless `First::fetch_sync` or deferred `spawn_probe`. Check implicit discovery and retained pages separately. |
 | Acquisition | `desktop/apps/desktop/src/workspace/servers/sidecar/mod.rs`, `desktop/apps/desktop/src/workspace/servers/sidecar/admission.rs`, `desktop/apps/desktop/src/workspace/servers/sidecar/probe.rs`, `desktop/apps/desktop/src/workspace/servers/sidecar/service.rs`, `desktop/apps/desktop/src/workspace/servers/sidecar/pty_handoff.rs` | Check registration including credentials after awaits, before PTY effects and termination. |
-| Publishing readiness | `desktop/apps/desktop/src/workspace/servers/adapter/sidecar.rs`, `desktop/crates/opencode-servers/src/sidecar.rs`, `desktop/crates/opencode-kit/src/servers/probe.rs` | A lookup alone grants no credentials, readiness or protected reads. |
-| Actual use | `desktop/crates/opencode-kit/src/client.rs`, `desktop/crates/opencode-kit/src/client/http.rs`, `desktop/crates/opencode-kit/src/client/media.rs`, `desktop/crates/opencode-kit/src/client/sse/dial.rs`, `desktop/crates/opencode-kit/src/client/web.rs` | Inspect the applicable sender, including queued work and direct media. |
-| PTY | `client/src/solid/pty.ts`, `desktop/crates/terminal/src/persistent_pty.rs`, `desktop/crates/terminal/src/persistent_pty_web.rs` | Check ticket, upgrade, frame and retirement boundaries. |
-| Badge | `desktop/apps/desktop/src/workspace/servers/health.rs`, `desktop/apps/desktop/src/workspace/servers/runtime.rs`, `desktop/apps/desktop/src/shell/view/titlebar.rs` | Verify displayed server identity and visibility separately from admission. |
+| Publishing readiness | `desktop/apps/desktop/src/workspace/servers/adapter/sidecar.rs`, `desktop/crates/opencode-servers/src/health.rs`, `desktop/apps/desktop/src/workspace/servers/runtime/refit.rs`, `desktop/crates/opencode-servers/src/sidecar.rs`, `desktop/crates/opencode-kit/src/servers/probe.rs` | Follow grant replacement through registry sync, health settlement and waiters, including unchanged credentials. |
+| Actual use | `desktop/crates/opencode-kit/src/client.rs`, `desktop/crates/opencode-kit/src/client/http.rs`, `desktop/crates/opencode-kit/src/client/admission.rs`, `desktop/crates/net-trust/src/guarded.rs`, `desktop/crates/opencode-kit/src/client/media.rs`, `desktop/crates/opencode-kit/src/client/streams.rs`, `desktop/crates/opencode-kit/src/client/sse/dial.rs`, `desktop/crates/opencode-kit/src/client/web.rs` | Inspect the applicable sender, including queued work and direct media. |
+| PTY | `client/src/solid/pty.ts`, `desktop/crates/terminal/src/persistent_pty.rs`, `desktop/crates/terminal/src/persistent_pty/step.rs`, `desktop/crates/terminal/src/persistent_pty_web.rs` | Check ticket, upgrade, frame and retirement boundaries. |
+| Badge | `desktop/apps/desktop/src/workspace/servers/health.rs`, `desktop/apps/desktop/src/workspace/servers/runtime.rs`, `desktop/apps/desktop/src/shell/view/titlebar.rs`, `desktop/apps/desktop/src/shell/view/titlebar/band.rs` | Verify displayed server identity and visibility separately from admission. |
 
 Distinguish browser trust, native client trust and the managed service's CA policy. Check each applicable HTTP, WSS, custom SDK/mTLS, MCP, npm, Bun and Node SEA boundary. For a replaced shell, map the old request and credential checks to the actual calls in the new shell. The [packaged release gate](contract.md#original-acceptance-and-open-release-gate) remains open.
 
@@ -58,8 +58,8 @@ Distinguish browser trust, native client trust and the managed service's CA poli
 | --- | --- | --- |
 | Web entry | `cli/src/app-assets.ts`, `desktop/apps/web/Cargo.toml`, `desktop/apps/web/src/web.rs` | Identify the actual served build and target. |
 | Composer | `desktop/apps/desktop/src/shell/view/composer.rs`, `desktop/apps/desktop/src/shell/view/composer/toolbar.rs`, `desktop/apps/desktop/src/shell/view/composer/touch.rs` | Check non-touch and touch actions separately. |
-| Selection | `desktop/crates/opencode-pickers/src/view.rs`, `desktop/crates/opencode-pickers/src/menu.rs`, `desktop/crates/opencode-pickers/src/host.rs`, `desktop/crates/opencode-pickers/src/host/selection.rs`, `desktop/crates/opencode-pickers/src/pair.rs`, `desktop/crates/opencode-pickers/src/lib.rs` | Follow the intended slot through menu, variant and commit. |
-| Persistence | `desktop/apps/desktop/src/session/composer/pickers/mod.rs`, `desktop/crates/opencode-kit/src/client/config.rs` | Match each response and readback to its originating write and server. |
+| Selection | `desktop/crates/opencode-pickers/src/view.rs`, `desktop/crates/opencode-pickers/src/menu.rs`, `desktop/crates/opencode-pickers/src/host.rs`, `desktop/crates/opencode-pickers/src/host/models.rs`, `desktop/crates/opencode-pickers/src/host/keys.rs`, `desktop/crates/opencode-pickers/src/drawer.rs`, `desktop/crates/opencode-pickers/src/host/selection.rs`, `desktop/crates/opencode-pickers/src/pair.rs`, `desktop/crates/opencode-pickers/src/lib.rs` | Compare the ordinary list, presets and drawer. Follow the intended slot through preview, destination checks and commit. |
+| Persistence | `desktop/apps/desktop/src/session/composer/pickers/mod.rs`, `desktop/crates/opencode-kit/src/client/config.rs`, `desktop/features/connect/src/picker_reads/wire/catalogs.rs`, `desktop/features/connect/src/list_intern.rs` | Match each response and readback to its originating write and server. |
 | Events | `desktop/apps/desktop/src/app.rs`, `desktop/apps/desktop/src/session/events/mod.rs`, `desktop/apps/desktop/src/session/events/telemetry.rs`, `desktop/apps/desktop/src/workspace/servers/adapter/checkout.rs`, `desktop/apps/desktop/src/shell/view/session/host.rs` | Distinguish server, connection epoch, session and attempt. |
 | Presentation | `desktop/crates/session-view/src/telemetry.rs`, `desktop/crates/session-view/src/composer/mod.rs`, `desktop/crates/session-view/src/composer/view.rs`, `desktop/crates/session-view/src/timeline/parts_ui.rs` | Follow the live slot and completed hover to the rendered values. |
 
@@ -93,7 +93,7 @@ Distinguish browser trust, native client trust and the managed service's CA poli
 | Request policy | `ai/src/schema/options.ts`, `core/src/provider.ts`, `core/src/aisdk.ts`, `ai/src/route/client.ts`, `ai/src/route/executor.ts` | Check actual defaults, overrides, injected fetch and response consumption. |
 | Transport | `ai/src/route/transport/http.ts`, `ai/src/route/transport/websocket.ts`, `ai/src/route/transport/websocket-pool.ts` | Distinguish not-sent from ambiguous delivery. |
 | Measurements | `ai/src/telemetry/mlx.ts`, `ai/src/telemetry/splash.ts`, `core/src/session/runner/step.ts` | Keep attribution local to the attempt and avoid delaying generation. |
-| Rust AI | `ai-rs/crates/opencode-ai/src/client.rs`, `ai-rs/crates/opencode-ai/src/transport/mod.rs`, `ai-rs/crates/opencode-ai/src/transport/websocket.rs`, `ai-rs/crates/opencode-ai/src/schema/options.rs`, `ai-rs/crates/opencode-ai/src/protocols/compaction.rs` | Compare `generate`, `compact_checkpoint` and `compact` for dispatch veto, final destination after middleware and applicable SSE summaries. |
+| Rust AI | `ai-rs/crates/opencode-ai/src/client.rs`, `ai-rs/crates/opencode-ai/src/transport/mod.rs`, `ai-rs/crates/opencode-ai/src/transport/reqwest_transport.rs`, `ai-rs/crates/opencode-ai/src/transport/websocket.rs`, `ai-rs/crates/opencode-ai/src/schema/options.rs`, `ai-rs/crates/opencode-ai/src/protocols/compaction.rs` | Compare `generate`, `compact_checkpoint` and `compact` for dispatch veto, applicable SSE summaries and actual final URL after middleware and transport redirects. |
 
 ### S4 Compaction and history
 
@@ -102,7 +102,7 @@ Distinguish browser trust, native client trust and the managed service's CA poli
 | Boundary | Owner files | Check |
 | --- | --- | --- |
 | Publication | `core/src/bus.ts`, `schema/src/session-event.ts`, `core/src/session/compaction.ts`, `core/src/session/projector.ts`, `core/src/session/compaction-identity.ts`, `core/src/session/history.ts` | Check durable publication, replay, deletion and fork. |
-| Consumers | `client/src/solid/data.ts`, `desktop/crates/opencode-kit/src/model/compaction.rs`, `desktop/crates/opencode-kit/src/model/transcript.rs`, `desktop/crates/session-view/src/usage.rs`, `desktop/crates/opencode-runtime/src/transcript_edits/classify.rs` | Compare each consumer between `Ended` and `Published`, including reload and old records. |
+| Consumers | `client/src/solid/data.ts`, `desktop/crates/opencode-kit/src/model/compaction.rs`, `desktop/crates/opencode-kit/src/model/parse/wire/envelope.rs`, `desktop/crates/opencode-kit/src/model/cold_chunks/codec.rs`, `desktop/crates/opencode-kit/src/model/preview.rs`, `desktop/crates/opencode-kit/src/model/transcript.rs`, `desktop/crates/session-view/src/usage.rs`, `desktop/crates/opencode-runtime/src/transcript_edits/classify.rs` | Compare each consumer between `Ended` and `Published`, including reload and old records. |
 
 ### Permissions
 

@@ -10,9 +10,17 @@ Start with the [product priorities](contract.md#product-priorities). Match the c
 | Does Web expose the behavior? | Follow an actual browser action through the mounted branch to its observable result, such as the persisted fallback or an attempt's displayed rate (K-MP, K-TEL). | Touch coverage leaves ordinary pointer and keyboard paths open. An isolated function cannot establish UI wiring. |
 | Did the check cover this target? | Inspect the actual command, selected targets, assertions and exit. | Native examples, an unrelated target or an old browser suite cannot establish current Web behavior. |
 
-At fork `a94a2934`, [the recipe](../../script/n.py) selects Desktop guardrails and a Cargo check with `--examples`. Verify which targets Cargo selected. The plan does not exercise the Web UI. [The Desktop workspace](../../packages/desktop/AGENTS.md) documents `pwsh scripts/web.ps1 -Check` from `packages/desktop` for the Web build and clock check. A successful build alone says nothing about a user action. Respect the workspace's restriction on automated tests there.
+At the published port and repair `f23f3182`, [the recipe](../../script/n.py) selects Desktop guardrails and a Cargo check with `--examples`. Verify which targets Cargo selected. The plan does not exercise the Web UI. [The Desktop workspace](../../packages/desktop/AGENTS.md) documents `pwsh scripts/web.ps1 -Check` from `packages/desktop` for the Web build and clock check. A successful build alone says nothing about a user action. Respect the workspace's restriction on automated tests there.
 
 Choose evidence that can distinguish the expected behavior from the failure. Reuse it when the relevant assumptions hold. If a required path remains unverified, say which one. A native-only UI omission within [the approved scope](contract.md#product-priorities) requires only a brief description of the gap. It does not justify skipping a required check.
+
+## Evidence after a runtime change
+
+Use the earlier case to recover the observable distinction. The target may provide a different way to establish it. Check which artifact ran, including the served browser build when a cache or service worker can retain a previous one. An unchanged test in a surviving runtime says little about a parallel sender. Keep a missing observation visible even when its old command has gone.
+
+**2.6.4 evidence boundary.** ForkSync accepted draft `f1c5c1e8` after an authorized inherited-failure review. Its final complete receipt remained red on `packages-tui`. The published port changed the recipe. Neither that receipt nor the exception transfers to the later repair. [The engineering observations](history/repair-v264.md) describe the work captured at `f23f3182`. They include headless native reads, served Web interactions and package diagnostics. The browser observation preceded the final native page guard. The notes describe the author's session, including the then-current HEAD.
+
+Windowed replacement and termination, concurrent waiters, queued sends and live PTY revocation still need runtime evidence. Check identity changes during saves, concurrent servers and reconnects, MLX attribution and the live interval between completion and publication. See K-TLS-02/03, K-MP-04, K-TEL-01, K-TRN-01 and K-CMP-05. No independent acceptance or full-profile result is recorded for this repair. F04 remains open. Extra native-only picker and telemetry polish was omitted under the approved scope.
 
 ## Execution and evidence policy
 

@@ -17,6 +17,8 @@ Each case explains how a plausible design fails and what observation would catch
 
 ### K-TLS-02 — Adopt the early probe as ready authority
 
+**Discovery after an empty lookup.** A registration can appear between an empty lookup and a later discovery. Trace the identity actually adopted. A managed registration still needs checked admission before the first project read. Keep a deliberate independent attachment as a success control. Silence before headers follows transport recovery. An observed refusal or unusable response cannot authorize automatic replacement.
+
 **Managed startup example.** Hold the checked acquisition while a same-version service answers the fast probe. Expect zero project or session reads and no ready client. Under the default policy, refuse admission on system mode, missing proof or malformed evidence. A 401 or invalid body after headers is an observed response. Treating it as absence could start a second service.
 
 **Replacement example.** Change registration A to B after checking A but before handoff or stop. Try changing only the credentials at the same address. No PTY effect, termination or replacement may follow from A's check. Count effects on the actual fast and slow paths.
@@ -30,6 +32,8 @@ Each case explains how a plausible design fails and what observation would catch
 - **017 ownership update (Opp 3, implemented)**: `interpretCompletedProbe` in `client/src/service-probe.ts` is the single synchronous interpretation of completed-probe evidence against a fresh reread (`sameObservedRegistration` incl. password via `sameOwner`, then observed-only `policyRefusal`); both Promise and Effect `discover`/`ensure` consume it. `discover` absence shortcuts, four-attempt churn, runtime-specific ensure timeout reset/delay, later PTY/replacement/recovery/termination rereads, Effect `incumbent` expected-address logic and administrative `stopChecked` stay at their existing owners. Timeout accumulation stays runtime-local, counts only the same full authenticated owner, and refusal precedes counting; an observed-but-unusable or timed-out body is never reclassified as genuine absence. Sensitivity: accepting stale completed observations fails the both-client discover rotation/replacement witnesses; restoring the check passes them.
 
 ### K-TLS-03 — Bitmap or endpoint equality for generation authority
+
+**Recovery at identical credentials.** Hold work from A, retire it and accept B at the same address with the same credentials. Release the old reply and work. A must send nothing new. B must settle health and release waiters without a manual retry, then perform the intended operation. Repeat with rotated credentials. An unchanged address can hide a changed grant.
 
 - **Reasonable alternative**: Compare the current endpoint URL or a boolean admission flag instead of a generation-qualified SDK/attachment identity.
 - **Failure mechanism**: The same address can serve a new generation; a boolean can be re-enabled by a later accept. Queued work and retained PTY attachments can borrow current authority.
@@ -123,7 +127,7 @@ Each case explains how a plausible design fails and what observation would catch
 
 ### K-TRN-01 — One request-wide watchdog or stacked timers
 
-**Endpoint example.** Let middleware change an eligible local Splash destination to a different port or a remote host. Determine adaptive eligibility from the final destination. For each applicable SSE response, including a streaming checkpoint, observe one terminal summary attempt.
+**Alternate senders.** With dispatch vetoed, generation and both compaction APIs must reach their selected send checks and make zero sends. A successful checkpoint SSE must report one summary. Compare direct opt-in timing with a middleware port change, a transport redirect to a different port and a replaced body. Only the attributable original local stream gets adaptive timing. Check the selected deadline and preserve explicit overrides.
 
 - **Reasonable alternative**: Wrap the whole generation in one elapsed timeout, or add an SSE-only watchdog above the executor's body timer.
 - **Failure mechanism**: A healthy long stream is killed even though each read progresses; stacked timers race and corrupt terminal classification/diagnostics; a slow stream can inherit another stream's calibration.
@@ -173,6 +177,8 @@ Each case explains how a plausible design fails and what observation would catch
 
 ### K-CMP-05 — Trust any absent marker as legacy; show `Ended` as final
 
+**Replacement reader.** Deliver an old completion while a different candidate is running. Only the named row may change. Observe usage after matching `Ended` and before `Published`, then after the exact publication. Compare the live projection with reload, preview and cold history. A successful reload alone misses a premature live reset.
+
 - **Reasonable alternative**: A completed row with missing IDs is legacy; a client can show completion on `Ended`.
 - **Failure mechanism**: Missing IDs can be malformed or `published:false`; `published:true` can lack a complete pair. `Ended` may be delivered before `Published` even when both committed together.
 - **Minimal scenario**: Stored row with both IDs absent and `published:false`; `published:true` without pair; live `Ended` first.
@@ -193,7 +199,7 @@ Each case explains how a plausible design fails and what observation would catch
 
 ### K-TEL-01 — Message-scoped telemetry / last event wins
 
-**Connection example.** Where concurrent servers are supported, reconnect B while A streams in the foreground. A's live slot must survive. In every supported Web configuration, reconnect A and deliver a late event from its old connection. The stale event must have no effect. Following a retry, check that the live slot clears at stream end and the completed hover attributes any rate to the latest successful attempt. Check the visible row, including the approximation marker when applicable.
+**Parallel servers.** Where concurrent servers are supported, give A and B the same session and assistant message IDs. While A shows live decode, reconnect B and release a late B callback. A keeps its rate, B resets and accepts a fresh start even with a lower sequence. A retry on A must never inherit the previous rate. Check the active composer and the completed hover separately. In every Web configuration, reconnect A, release a callback from its previous connection and check for no change. The live slot clears at stream end. The completed hover identifies the latest successful attempt and marks an estimate where applicable.
 
 - **Reasonable alternative**: Attach telemetry to the AssistantMessage or choose the newest/last event value.
 - **Failure mechanism**: A message spans retries; a stale attempt can publish into a replacement. Last-value-wins can select an unrelated attempt or invalid measurement.
@@ -254,6 +260,12 @@ Each case explains how a plausible design fails and what observation would catch
 - **Decisive assertion**: D-M control: coalesced primary save failure does not trigger cross-owner restore; primary-owner reconciliation only; one report; resulting valid pair may need manual correction.
 - **Safe alternative**: Retire only this trigger; retain direct rollback, proven fallback-precommit compensation, reconciliation, collisions, newer-intent protection, C/B.
 
+### K-MP-04 — Offer and validate both sides of an exchange
+
+With primary A and configured fallback B, disconnect B's provider. Picking A in Fallback must leave both owners untouched, with no global write. Reconnect B and hide it. The Primary picker must still offer B for exchange without unhiding it globally. Check each direction through the actual list, including a touch drawer where the opposite model is a favorite or recent item. Reload to verify the stored pair. With fallback already off, choosing `None` again sends no PATCH.
+
+A valid clicked row alone says nothing about the model moving the other way. A model can disappear between listing and commit. The old guards were in `packages/app/src/composer/selection.ts` and `packages/app/src/providers/models/selection.tsx` at `61ff932d`.
+
 ## 8. Evidence and governance
 
 ### K-GOV-01 — Green aggregate or renamed suite as preservation proof
@@ -274,6 +286,10 @@ Each case explains how a plausible design fails and what observation would catch
 - **Decisive assertion**: Branch-level evidence class, exact source identity, decisive keeper, and explicit unverified equivalence.
 - **Safe alternative**: Keep structural coverage as navigation; require targeted closure for changed decisions and affected assertions.
 
+
+### K-GOV-03 — Mistake a candidate explanation for an approved exception
+
+A parallel implementation can introduce a limitation and document it in the same change. Compare the claim with the frozen contract, upstream and the actual earlier fork. Inspect the old behavior even if its file or validation command disappeared. A new explanation can identify a gap. Only authorized scope decisions change the obligation.
 
 ## 9. External-directory approval
 

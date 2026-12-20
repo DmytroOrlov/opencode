@@ -12,6 +12,8 @@
 
 This scope decision (2026-12-20) supersedes older requirements only for the two native-only UI cases above. All other obligations remain in force.
 
+**When upstream replaces or adds a runtime**, carry the observable outcome to each applicable consumer. Use [Seams](seams.md) to find the route, [Keepers](keepers.md) to distinguish failure from success and [Validation](validation.md) to check what was observed. A limitation recorded during a migration does not amend approved scope.
+
 ## Topic index
 
 Use the rows that apply. The contract defines outcomes. Choose the implementation and the most direct evidence for the affected paths. Reuse evidence while its assumptions hold. Expand the review when a boundary moves or a result is uncertain.
@@ -103,6 +105,8 @@ The two timeline implementations in the old branch are historical references. Tr
 46. Both timelines, keyboard/focus, compact desktop/phone, touch and RTL/LTR behavior remain usable without control loss, overlap or clipping.
 
 ### Model pair
+
+[The original interaction rules](../../specs/010-dual-model-composer-ux/spec.md) distinguish hidden models from unavailable ones. Offer a hidden, available opposite model in either picker without changing its ordinary visibility. Reject an exchange if either destination cannot accept its model. Choosing `None` again when already off performs no write.
 
 47. The existing per-session primary and global fallback owners remain the only authoritative sources. Identity is provider+model, ignoring variant. After one user selection the same identity never occupies both slots.
 48. Exchange is symmetric from either picker; no separate swap/clear control. A model in neither slot changes only that slot. Variants remain model-associated; named variant wins; model-only selection writes no variant; preview agrees.
