@@ -40,11 +40,19 @@ pub(super) fn probe_native(
             },
         }
     } else if discover_sidecar {
-        opencode_kit::local_service::discover_local_server(&server)
+        opencode_kit::local_service::discover_standalone(&server).0
     } else {
         server
     };
-    let (mut result, pid) = health::probe_http(&server, conn);
+    let (mut result, pid) = if managed {
+        let Some(answer) = health::probe_builtin(&server) else {
+            sidecar::admission::timed_out(&server);
+            return NativeProbeOutcome {
+                server, result: ProbeResult::Unreachable, pid: None, sidecar_gen, notice_gen, discovered: None,
+            };
+        };
+        answer
+    } else { health::probe_http(&server, conn) };
     if managed {
         let observed = match &result {
             ProbeResult::Healthy { tls_ca_mode, .. } => *tls_ca_mode,
@@ -58,7 +66,7 @@ pub(super) fn probe_native(
         }
     }
     let discovered = (discover_sidecar && (!managed || matches!(result, ProbeResult::Healthy { .. })))
-        .then(|| (server.clone(), false));
+        .then(|| (server.clone(), !managed));
     NativeProbeOutcome {
         server,
         result,

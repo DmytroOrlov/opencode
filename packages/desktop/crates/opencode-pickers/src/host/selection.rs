@@ -22,6 +22,20 @@ fn apply_ops(host: &mut dyn ops::HostOps, kind: Kind, key: &str) -> bool {
     match kind {
         Kind::Model => return apply_model(host, key),
         Kind::Fallback => return apply_fallback(host, key),
+        Kind::FallbackEffort => {
+            let pk = host.pickers();
+            let ConfigFallback::Model(mut model) = pk.fallback_displayed() else { return false };
+            if !host.picker_fallback_supported() || !pk.is_model_available(&model) { return false }
+            let variant = if key == "default" { "" } else { key };
+            if !variant.is_empty() && !variants_of(host, &PairIdentity::of(&model)).iter().any(|v| v == variant) {
+                return false;
+            }
+            if crate::normalized_variant(&model.variant) == crate::normalized_variant(variant) { return true }
+            model.variant = variant.to_owned();
+            supersede_exchange(host);
+            let session = host.picker_scope();
+            return issue_fallback_write(host, &session, 0, Some(model));
+        }
         _ => {}
     }
     let mut selected = host.selection();
@@ -35,7 +49,7 @@ fn apply_ops(host: &mut dyn ops::HostOps, kind: Kind, key: &str) -> bool {
     let fallback = (kind == Kind::Agent).then(|| host.picker_fallback_model()).flatten();
     let pk = host.pickers_mut();
     match kind {
-        Kind::Model | Kind::Fallback => unreachable!("dispatched to the pair driver above"),
+        Kind::Model | Kind::Fallback | Kind::FallbackEffort => unreachable!("dispatched to the pair driver above"),
         Kind::Agent => {
             // Picking the agent already shown changes nothing (`selection-machine.ts`
             // `editSelection`).
@@ -397,8 +411,9 @@ fn exchange_ops(
         let pk = host.pickers();
         let primary_entry = displayed_entry(&selected.model.clone());
         let fallback_entry = match pk.fallback_displayed() {
-            ConfigFallback::Model(model) => Some(PairEntry::of(&model)),
-            _ => None,
+            ConfigFallback::Model(model) if pk.is_model_available(&model) && pk.is_model_available(&selected.model) =>
+                Some(PairEntry::of(&model)),
+            _ => return true,
         };
         // Each model's own offered variants, so the swap keeps a named variant exactly
         // when the model carrying it into its new slot offers it (F0 swapModelPair).
@@ -557,11 +572,17 @@ fn apply_fallback(host: &mut dyn ops::HostOps, key: &str) -> bool {
     let selected = host.selection();
     let session = host.picker_scope();
     let draft = host.picker_draft();
-    let _ = draft;
     if key == "none" {
+        if host.pickers().fallback_displayed() == ConfigFallback::Disabled { return true }
         // The dedicated off control: a direct fallback-slot write, never an exchange.
         supersede_exchange(host);
         return issue_fallback_write(host, &session, 0, None);
+    }
+    if let ConfigFallback::Model(saved) = host.pickers().fallback_displayed()
+        && crate::model_key_eq(&saved, key)
+        && host.pickers().staged.get(key).is_none_or(|v| crate::normalized_variant(v) == crate::normalized_variant(&saved.variant))
+    {
+        return true;
     }
     let Some((id, provider, _std_key)) = resolve_clicked(host, key) else { return false };
     let clicked = identity_of(&id, &provider);
@@ -635,7 +656,8 @@ pub(super) fn complete_fallback_write(
             cat.fallback = write.target.map_or(ConfigFallback::Disabled, ConfigFallback::Model);
         }
     }
-    if let Err(error) = result {
+    // A queued fallback supersedes this notification. Primary changes alone do not.
+    if let Err(error) = result && next.is_none() {
         let outcome = error.outcome();
         if exact && confirmed_restore {
             let visible = match &host.pickers().catalog.pair.phase {

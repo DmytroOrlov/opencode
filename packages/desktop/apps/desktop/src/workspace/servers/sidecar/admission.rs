@@ -51,6 +51,14 @@ impl Admission {
 
 /// A late health reply can revoke only its own publication.
 pub(crate) fn deny_current(server: &Server, denial: Denial) {
+    revoke(server, |attempt| Event::VerifyDenied { attempt, denial });
+}
+
+pub(crate) fn timed_out(server: &Server) {
+    revoke(server, |attempt| Event::ConnectFailed { attempt, error: super::service::ERR_TIMED_OUT.into() });
+}
+
+fn revoke(server: &Server, event: impl FnOnce(Attempt) -> Event) {
     let Some(m) = MANAGER.get() else { return };
     let Some(epoch) = server.admission_epoch() else { return };
     let attempt = {
@@ -62,7 +70,7 @@ pub(crate) fn deny_current(server: &Server, denial: Denial) {
             _ => return,
         }
     };
-    dispatch_with(m, Event::VerifyDenied { attempt, denial }, DispatchMeta::Refused(epoch));
+    dispatch_with(m, event(attempt), DispatchMeta::Refused(epoch));
 }
 
 /// Stamp a client minted from the published endpoint with the admission epoch live at
@@ -117,8 +125,16 @@ pub(super) fn attach(file: std::path::PathBuf) -> Result<super::ConnectedService
     let refused = || probe::EnsureError::Denied { required, observed: None };
     let info = probe::read_info(&file).ok_or_else(refused)?;
     let mut agent = probe::ProbeAgent::new(super::service::DEFAULT_TIMING.request_timeout);
-    let probe::ProbeOutcome::Service(svc) = probe::probe_result(&info, &mut agent) else {
-        return Err(refused());
+    let mut retries = opencode_kit::servers::probe::PROBE_RETRIES;
+    let svc = loop {
+        if !probe::registered(&file, &info) { return Err(refused()) }
+        match probe::probe_result(&info, &mut agent) {
+            probe::ProbeOutcome::Service(svc) => break svc,
+            probe::ProbeOutcome::TimedOut if retries > 0 => retries -= 1,
+            probe::ProbeOutcome::TimedOut => return Err(super::service::ERR_TIMED_OUT.to_owned().into()),
+            probe::ProbeOutcome::Unavailable => return Err("Background service unavailable".to_owned().into()),
+            probe::ProbeOutcome::Refused => return Err(refused()),
+        }
     };
     if !matches!(probe::decide(&svc, None, required), probe::Decision::Reuse) {
         return Err(probe::EnsureError::Denied { required, observed: svc.tls_ca_mode });

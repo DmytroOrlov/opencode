@@ -298,7 +298,7 @@ map_fields!('de, WireConfigEntry, |map, out| {
 
 fn decode_config_seq<'de, A: SeqAccess<'de>>(seq: &mut A) -> Result<(Option<ModelRef>, ConfigFallback), A::Error> {
     let mut last = None;
-    let mut fallback = ConfigFallback::Unset;
+    let mut fallback = ConfigFallback::inherited();
     while let Some(e) = seq.next_element::<WireConfigEntry>()? {
         if !e.is_document {
             continue;

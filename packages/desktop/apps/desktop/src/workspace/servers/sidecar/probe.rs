@@ -202,6 +202,7 @@ pub(super) enum ProbeOutcome {
     Service(Box<LocalService>),
     Refused,
     Unavailable,
+    TimedOut,
 }
 
 /// probeResult() (`packages/client/src/service-probe.ts:48-87`).
@@ -217,6 +218,8 @@ pub(super) fn probe_result(info: &Info, agent: &mut ProbeAgent) -> ProbeOutcome 
     req = req.header("Authorization", auth);
     let mut resp = match req.call() {
         Ok(r) => r,
+        Err(ureq::Error::Timeout(_)) => return ProbeOutcome::TimedOut,
+        Err(ureq::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => return ProbeOutcome::TimedOut,
         Err(ureq::Error::Io(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => return ProbeOutcome::Unavailable,
         Err(_) => return ProbeOutcome::Refused,
     };

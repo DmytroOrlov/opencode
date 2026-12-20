@@ -264,6 +264,8 @@ Each case explains how a plausible design fails and what observation would catch
 
 With primary A and configured fallback B, disconnect B's provider. Picking A in Fallback must leave both owners untouched, with no global write. Reconnect B and hide it. The Primary picker must still offer B for exchange without unhiding it globally. Check each direction through the actual list, including a touch drawer where the opposite model is a favorite or recent item. Reload to verify the stored pair. With fallback already off, choosing `None` again sends no PATCH.
 
+Also open the wide paid-provider preset menu with A#slow and B#fast. Give B no recent effort or a conflicting remembered effort. A plain account row must preview Fast and promote B#fast. Repeat with a model-only fallback whose provider offers a starting effort. The exchange must keep the model-only selection. Check an explicitly edited row separately.
+
 A valid clicked row alone says nothing about the model moving the other way. A model can disappear between listing and commit. The old guards were in `packages/app/src/composer/selection.ts` and `packages/app/src/providers/models/selection.tsx` at `61ff932d`.
 
 ### K-MP-05 — Treat missing configuration as off or reselect a saved variant

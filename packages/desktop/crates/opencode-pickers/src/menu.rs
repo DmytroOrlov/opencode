@@ -45,6 +45,7 @@ pub enum Gesture {
 pub enum MenuKind {
     Agent,
     Effort,
+    FallbackEffort,
     Speed,
     Project,
 }
@@ -53,6 +54,7 @@ impl MenuKind {
     pub fn kind(self) -> Kind {
         match self {
             Self::Agent => Kind::Agent,
+            Self::FallbackEffort => Kind::FallbackEffort,
             Self::Effort => Kind::Effort,
             Self::Speed => Kind::Speed,
             Self::Project => Kind::Project,
@@ -62,6 +64,7 @@ impl MenuKind {
     pub fn from_kind(kind: Kind) -> Option<Self> {
         match kind {
             Kind::Agent => Some(Self::Agent),
+            Kind::FallbackEffort => Some(Self::FallbackEffort),
             Kind::Effort => Some(Self::Effort),
             Kind::Speed => Some(Self::Speed),
             Kind::Project => Some(Self::Project),

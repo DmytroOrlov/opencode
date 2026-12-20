@@ -235,13 +235,6 @@ pub fn login_env() -> Option<BTreeMap<String, String>> {
     shell_env::login_env()
 }
 
-/// Whether a managed sidecar connect or reconnect attempt is currently in flight.
-pub(crate) fn is_starting() -> bool {
-    let Some(m) = MANAGER.get() else { return false };
-    let inner = m.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    inner.active && matches!(inner.state, machine::State::Connecting { .. })
-}
-
 /// Return a published client only while the same registration still owns it.
 pub fn current() -> Option<Server> {
     let m = MANAGER.get()?;
@@ -510,6 +503,13 @@ fn dispatch_with(m: &Manager, event: Event, meta: DispatchMeta) {
         // Its ready state reuses the reconnect attempt number, so check the grant too.
         if let DispatchMeta::Refused(epoch) = &meta
             && !Arc::ptr_eq(epoch, &inner.admission.current_epoch()) { return; }
+        if matches!((&meta, &event), (DispatchMeta::Refused(_), Event::ConnectFailed { .. })) {
+            inner.admission.retire();
+            inner.published = None;
+            inner.published_version = inner.published_version.wrapping_add(1);
+            m.published_version.store(inner.published_version, Ordering::Release);
+            should_wake = true;
+        }
         let mut published_now = false;
         let event = match (&meta, &event) {
             (DispatchMeta::Connected(c), Event::ConnectSucceeded { attempt, .. })

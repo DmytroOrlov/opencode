@@ -199,6 +199,17 @@ pub fn initial_server() -> Server {
         };
         return checked.unwrap_or_else(|| Server::anonymous(&base).pending_admission());
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if !crate::servers::has_explicit_server() {
+        let server = Server::anonymous(&base);
+        if crate::servers::local_server_disabled() || deferred() { return server; }
+        let candidate = opencode_kit::local_service::discover_standalone(&server).0;
+        // A registration that arrived during standalone discovery must acquire
+        // its own grant before the synchronous first reads.
+        return if crate::servers::sidecar::managed() {
+            crate::servers::sidecar::connection().unwrap_or_else(|_| server.pending_admission())
+        } else { candidate };
+    }
     let server = Server::new(&base);
     if !crate::servers::has_explicit_server() && !crate::servers::local_server_disabled() && !deferred() {
         opencode_kit::local_service::discover_local_server(&server)
@@ -379,16 +390,16 @@ pub const FIRST_PATIENCE: Duration = Duration::from_millis(1500);
 /// check settles on its first answer.
 pub const GRACE: Duration = Duration::from_secs(5);
 
-/// The server `server` stands for (`service.json` when `discover`), probed until it answers or
+/// The server `server` stands for from standalone configuration, probed until it answers or
 /// `grace` runs out; true when it answered.
 #[cfg(not(target_arch = "wasm32"))]
-fn probe(server: &Server, discover: bool, grace: Duration) -> (Server, bool) {
+fn probe(server: &Server, grace: Duration) -> (Server, bool) {
     let start = Instant::now();
     let mut pause = Duration::from_millis(250);
     loop {
         let tried = Instant::now();
         // Finding the server tried its address: it isn't tried again here.
-        let (actual, up) = if discover { opencode_kit::local_service::discover_local_reach(server, None) } else { (server.clone(), None) };
+        let (actual, up) = opencode_kit::local_service::discover_standalone(server);
         if up.unwrap_or_else(|| actual.reachable()) { return (actual, true); }
         let left = grace.saturating_sub(start.elapsed());
         if left.is_zero() { return (actual, false); }
@@ -484,18 +495,23 @@ pub(super) fn spawn_probe_waking(s: &App, beta_tabs: bool, fallback_fixture: boo
         };
         let work = move || {
             let notify = || { if let Some(w) = &wake { w(); } };
-            let sidecar_result = if discover_local && crate::servers::sidecar::managed() {
-                Some(if retry { crate::servers::sidecar::reconnect() } else { crate::servers::sidecar::connection() })
-            } else {
+            // The registration can appear during the no-server grace period.
+            // Check managed ownership again before adopting a standalone result.
+            let standalone = if !discover_local {
+                Some((server.clone(), true))
+            } else if crate::servers::sidecar::managed() {
                 None
+            } else {
+                let found = probe(&server, grace);
+                (!crate::servers::sidecar::managed()).then_some(found)
             };
-            let (actual, reached, start_err) = match sidecar_result {
-                Some(Ok(actual)) => (actual, true, None),
-                Some(Err(err)) => (server.clone().pending_admission(), false, Some(err)),
-                None if !discover_local => (server.clone(), true, None),
-                None => {
-                    let (actual, reached) = probe(&server, discover_local, grace);
-                    (actual, reached, None)
+            let (actual, reached, start_err) = if let Some((actual, reached)) = standalone {
+                (actual, reached, None)
+            } else {
+                let checked = if retry { crate::servers::sidecar::reconnect() } else { crate::servers::sidecar::connection() };
+                match checked {
+                    Ok(actual) => (actual, true, None),
+                    Err(err) => (server.clone().pending_admission(), false, Some(err)),
                 }
             };
             let ready = if !reached {

@@ -362,13 +362,17 @@ pub trait Transport: Send + Sync {
     ) -> BoxFuture<'_, std::result::Result<HttpResponse, TransportError>>;
 
     /// Send and identify the final response URL for origin-scoped timing.
-    /// Transports that follow redirects must override this method.
+    /// Override to attest the final URL, forwarding it through wrappers.
+    /// An empty URL means unknown and retains ordinary timeout policy.
     fn send_with_url(
         &self,
         request: HttpRequest,
     ) -> BoxFuture<'_, std::result::Result<(HttpResponse, String), TransportError>> {
-        let url = request.url.clone();
-        Box::pin(async move { self.send(request).await.map(|response| (response, url)) })
+        Box::pin(async move {
+            self.send(request)
+                .await
+                .map(|response| (response, String::new()))
+        })
     }
 }
 
@@ -1493,6 +1497,15 @@ mod tests {
     fn one_chunk_transport() -> Arc<dyn Transport> {
         struct OneChunk;
         impl Transport for OneChunk {
+            fn send_with_url(
+                &self,
+                request: HttpRequest,
+            ) -> BoxFuture<'_, std::result::Result<(HttpResponse, String), TransportError>>
+            {
+                let url = request.url.clone();
+                Box::pin(async move { self.send(request).await.map(|response| (response, url)) })
+            }
+
             fn send(
                 &self,
                 _request: HttpRequest,
@@ -1516,15 +1529,35 @@ mod tests {
 
     #[tokio::test]
     async fn adaptive_requires_sender_origin_and_original_sse_body() {
+        struct SendOnly(Arc<dyn Transport>);
+        impl Transport for SendOnly {
+            fn send(
+                &self,
+                request: HttpRequest,
+            ) -> BoxFuture<'_, std::result::Result<HttpResponse, TransportError>> {
+                self.0.send(request)
+            }
+        }
         for (host, substitute, json, status, expected) in [
             ("127.0.0.1:8888", false, false, 200, Some(true)),
             ("127.0.0.1:8889", false, false, 200, Some(false)),
             ("remote.invalid:8888", false, false, 200, Some(false)),
+            ("wrapper", false, false, 200, Some(false)),
             ("127.0.0.1:8888", true, false, 200, Some(false)),
             ("127.0.0.1:8888", false, true, 200, None),
             ("127.0.0.1:8888", false, false, 204, None),
         ] {
             let (seen, sink) = summary_recorder();
+            let transport: Arc<dyn Transport> = if host == "wrapper" {
+                Arc::new(SendOnly(one_chunk_transport()))
+            } else {
+                one_chunk_transport()
+            };
+            let host = if host == "wrapper" {
+                "127.0.0.1:8888"
+            } else {
+                host
+            };
             let middleware = middleware_fn(move |mut request, next| async move {
                 request.url = format!("http://{host}/v1");
                 let mut response = next.run(request).await?;
@@ -1539,13 +1572,13 @@ mod tests {
                 }
                 Ok(response)
             });
-            let exec = RequestExecutor::new(one_chunk_transport(), vec![middleware]).with_adaptive(
-                Some(AdaptiveSsePolicy {
+            let exec = RequestExecutor::new(transport, vec![middleware]).with_adaptive(Some(
+                AdaptiveSsePolicy {
                     adaptive: true,
                     endpoint: Some("http://127.0.0.1:8888".into()),
                     summary: Some(sink),
-                }),
-            );
+                },
+            ));
             exec.execute(
                 HttpRequest::new("POST", "http://127.0.0.1:8888/v1"),
                 TimeoutConfig::default(),

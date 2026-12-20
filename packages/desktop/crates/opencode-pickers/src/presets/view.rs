@@ -105,7 +105,7 @@ pub fn trigger<S: PickerHost>(s: &S, p: &Pal, chevron: bool) -> El {
     let mut current = name.trim().to_owned();
     let mut words = row().key("preset-trigger-words").shrink().min_w(0.0).gap(6.0).center_y();
     words = words.child(text(name).key("model-name").font(BUTTON).color(p.text).shrink().truncate_fade());
-    if let Some(variant) = cur.as_ref().and_then(|c| c.variant.as_deref()) {
+    if !s.picker_fallback_supported() && let Some(variant) = cur.as_ref().and_then(|c| c.variant.as_deref()) {
         let label = effort_label(variant);
         crate::view::push_label_part(&mut current, &label);
         words = words.child(text(label).key("preset-variant").font(BUTTON).color(effort_ink(p)));

@@ -383,13 +383,18 @@ pub(super) fn poll_host(host: &mut dyn ServerRuntimeHost, tx: &mut Tx) -> bool {
                     || !super::runtime::same_admission(o, &actual)
             })
         {
+            let same_endpoint = super::runtime::own_server().is_some_and(|o| {
+                o.base == actual.base && o.auth_header() == actual.auth_header()
+            });
             super::runtime::set_sidecar(&actual);
             let entries = super::registry::list_host(host);
             let stamp = registry_stamp(host);
             if let Some((prev, fx)) = HEALTH.with_borrow_mut(|h| sync_entries(h, entries, stamp, false)) {
                 run(host, prev, fx, tx);
             }
-            continue;
+            if !same_endpoint { continue }
+            // Equal credentials preserve the checking slot. Settle it below.
+            // A changed endpoint gets a new attempt and rejects this old reply.
         }
         // Record native 750 ms cache timestamp ONLY on genuine network probe answers (never on
         // cached replays through `NotifyProbe`) so repeated nudges cannot infinitely extend TTL.
@@ -579,6 +584,14 @@ pub(super) fn probe_http(server: &opencode_kit::client::Server, conn: &ServerCon
             None,
         );
     }
+    probe_builtin(server).unwrap_or((ProbeResult::Unreachable, None))
+}
+
+/// None means no response before the deadline. Once headers arrive, even an
+/// incomplete body is evidence of a responder and cannot take the retry path.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn probe_builtin(server: &opencode_kit::client::Server) -> Option<(ProbeResult, Option<u32>)> {
+    let managed = server.admission_epoch().is_some();
     // Sidecar carries its resolved Basic auth header on `server`, so probe with the same
     // 2-retry / 100 ms linear backoff policy on transport errors as `checkServerHealth`.
     let deadline = rune::time::Instant::now() + HEALTH_PROBE_TIMEOUT;
@@ -586,35 +599,40 @@ pub(super) fn probe_http(server: &opencode_kit::client::Server, conn: &ServerCon
     loop {
         let remaining = deadline.saturating_duration_since(rune::time::Instant::now());
         if remaining.is_zero() {
-            return (ProbeResult::Unreachable, None);
+            return None;
         }
-        match opencode_kit::async_task::block_on_fast(server.get_within("/api/info", remaining)) {
+        match opencode_kit::async_task::block_on_fast(server.get_within("/api/info", if managed { remaining.min(std::time::Duration::from_secs(2)) } else { remaining })) {
             Ok(v) => match opencode_kit::servers::probe::ServerInfo::from_json(&v) {
                 Some(info) => {
                     let pid = info.pid.and_then(|p| u32::try_from(p).ok());
-                    return (
+                    return Some((
                         ProbeResult::Healthy {
                             version: Some(info.version),
                             hostname: info.hostname.filter(|h| !h.is_empty()),
                             tls_ca_mode: info.tls_ca_mode,
                         },
                         pid,
-                    );
+                    ));
                 }
-                None => return (ProbeResult::Unreachable, None),
+                None => return Some((ProbeResult::Unreachable, None)),
             },
-            Err(e) if matches!(e.status(), Some(401 | 403)) => return (ProbeResult::Unauthorized, None),
-            Err(e) if server.admission_epoch().is_none() && count < opencode_kit::servers::probe::PROBE_RETRIES
+            Err(e) if matches!(e.status(), Some(401 | 403)) => return Some((ProbeResult::Unauthorized, None)),
+            Err(e) if managed && matches!(e.kind, opencode_kit::wire_error::WireKind::TimedOut) => {
+                if count >= opencode_kit::servers::probe::PROBE_RETRIES { return None }
+                count += 1;
+                rune::task::sleep(opencode_kit::servers::probe::PROBE_RETRY_DELAY * count);
+            }
+            Err(e) if !managed && count < opencode_kit::servers::probe::PROBE_RETRIES
                 && matches!(e.kind, opencode_kit::wire_error::WireKind::Unreachable(_) | opencode_kit::wire_error::WireKind::Dropped(_) | opencode_kit::wire_error::WireKind::Tls(_)) =>
             {
                 count += 1;
                 let wait = opencode_kit::servers::probe::PROBE_RETRY_DELAY * count;
                 if rune::time::Instant::now() + wait >= deadline {
-                    return (ProbeResult::Unreachable, None);
+                    return None;
                 }
                 rune::task::sleep(wait);
             }
-            Err(_) => return (ProbeResult::Unreachable, None),
+            Err(_) => return Some((ProbeResult::Unreachable, None)),
         }
     }
 }

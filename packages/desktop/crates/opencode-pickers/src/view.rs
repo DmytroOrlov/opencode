@@ -1,7 +1,7 @@
 //! The pickers on screen: the toolbar's triggers, the open menu, and the layer a host mounts
 //! over its window ([`layer`]). The model picker is a dialog of its own ([`super::dialog`]).
 
-use opencode_kit::model::{ModelRef, capitalize, effort_label, is_default_effort};
+use opencode_kit::model::{ModelRef, effort_label, is_default_effort};
 use opencode_ui::focus::FocusExt;
 use opencode_ui::palette::Pal;
 use opencode_ui::popover::{self as pop, MENU, Opt};
@@ -406,7 +406,7 @@ fn wrap_button_face(
             Kind::Agent => Some(opencode_ui::keymap::Bind::Agent),
             Kind::Model => Some(opencode_ui::keymap::Bind::Model),
             Kind::Effort => Some(opencode_ui::keymap::Bind::Variant),
-            Kind::Speed | Kind::Project | Kind::Fallback => None,
+            Kind::Speed | Kind::Project | Kind::Fallback | Kind::FallbackEffort => None,
         } {
             button = button.help_keys(bind.keycaps());
         }
@@ -500,55 +500,8 @@ fn open<S: PickerHost>(s: &mut S, kind: Kind, tx: &mut Tx) {
     }
 }
 
-/// The agent, model and effort triggers for a toolbar with room for all of them: the
-/// agent's only when the host shows it, the effort's only for a model that has efforts.
-pub fn triggers<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
-    let selected = s.selection();
-    let model = selected.model;
-    let mut out = Vec::new();
-    if s.picker_show_agent() {
-        out.push(trigger(
-            s,
-            p,
-            Kind::Agent,
-            &capitalize(&selected.agent),
-            p.muted,
-            true,
-        ));
-    }
-    if s.picker_model_presets() {
-        out.push(super::presets::view::trigger(s, p, true).shrink().min_w(0.0));
-    } else {
-        let name = s.pickers().model_name(&model);
-        let provider = s.pickers().provider_label(&model);
-        let badge = model_trigger_badge(s, &model.key());
-        out.push(
-            model_trigger(
-                s,
-                p,
-                &model,
-                provider.as_deref(),
-                &name,
-                badge.as_ref().map(|(l, d)| (l.as_str(), *d)),
-                true,
-            )
-            .shrink()
-            .min_w(0.0),
-        );
-        if s.has_effort() {
-            out.push(effort_trigger(s, p, &model.variant, true));
-        }
-        if let Some(sp) = speed_trigger(s, p, true) { out.push(sp); }
-    }
-    out
-}
-
-/// The fallback trigger beside the model controls, when the host owns the config slot.
-pub fn fallback_trigger<S: PickerHost>(s: &S, p: &Pal) -> Option<El> {
-    s.picker_fallback_supported().then(|| {
-        trigger(s, p, Kind::Fallback, &s.pickers().fallback_label(&s.selection().model), p.muted, true).shrink().min_w(0.0)
-    })
-}
+mod toolbar;
+pub use toolbar::{pair_triggers, triggers};
 
 /// The speed's button when the preset menu is off and a non-standard speed is active
 /// (`packages/app/src/composer/editor/editor.tsx:613-625`, `opencode#69456`).
@@ -651,7 +604,7 @@ fn picker_menu_width(kind: Kind, items: &[Item]) -> f32 {
         // agent menu is as wide as its longest option, with 24 pt before the check.
         Kind::Agent => hug(24.0),
         // `min-width: 160px` (`packages/ui/src/navigation/menu/menu.css`), wider for a longer option.
-        Kind::Effort | Kind::Speed | Kind::Model | Kind::Fallback => hug(MENU.gap).max(160.0),
+        Kind::Effort | Kind::Speed | Kind::Model | Kind::Fallback | Kind::FallbackEffort => hug(MENU.gap).max(160.0),
     };
     CACHE.set(Some((key, width)));
     width

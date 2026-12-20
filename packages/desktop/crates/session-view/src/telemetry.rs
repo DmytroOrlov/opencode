@@ -338,7 +338,7 @@ pub fn format_rate(measurement: &Measurement) -> Option<String> {
         return None;
     }
     let marker = if *source == Source::Estimated || *approximate { "~" } else { "" };
-    Some(format!("{marker}{tokens_per_second:.1} tok/s"))
+    Some(format!("{marker}{} tok/s", opencode_i18n::fraction_digits(*tokens_per_second, 1, 1)))
 }
 
 /// Live-slot text: a decode rate, or `context N%` for prefill progress (mirrors

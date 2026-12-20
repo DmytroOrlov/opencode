@@ -30,13 +30,24 @@ use super::Server;
 /// in a higher document disables fallback outright.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum ConfigFallback {
-    /// No document names `fallback`.
+    /// No valid config projection is available yet.
     #[default]
     Unset,
     /// A document sets `fallback: null`: fallback is disabled.
     Disabled,
     /// The recovery model a retryable provider failure falls back to.
     Model(ModelRef),
+}
+
+impl ConfigFallback {
+    /// Core's recovery default applies only after reading a valid document list.
+    pub fn inherited() -> Self {
+        Self::Model(ModelRef {
+            provider: "mlx".into(),
+            id: "qwen3.8-27b".into(),
+            variant: "xhigh".into(),
+        })
+    }
 }
 
 /// Parse one wire selection (`ConfigModel.Selection`): the short `provider/model#variant`
@@ -70,7 +81,7 @@ fn parse_selection(value: &Value) -> Option<ModelRef> {
 /// The effective `fallback` across `GET /api/config` entries (documents in ascending
 /// priority; directory entries carry no document and never name fields).
 pub fn effective_config_fallback(entries: &[Value]) -> ConfigFallback {
-    let mut effective = ConfigFallback::Unset;
+    let mut effective = ConfigFallback::inherited();
     for entry in entries {
         if entry["type"].as_str() != Some("document") {
             continue;

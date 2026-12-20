@@ -209,6 +209,10 @@ fn ready(state: &mut State, event: Event) -> Effects<Effect> {
             *state = State::Connecting { attempt, waiters: vec![r] };
             Effects::one(Effect::Connect { attempt, mode: ConnectMode::Reconnect })
         }
+        Event::ConnectFailed { attempt: a, error } if a == *attempt => {
+            *state = State::Failed { attempt: a, error };
+            Effects::none()
+        }
         // Verification classified a policy refusal: the accepted generation is revoked
         // for everyone; there is no cached-data fallback on a refusal.
         Event::VerifyDenied { attempt: a, denial } if a == *attempt => {

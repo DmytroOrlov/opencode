@@ -121,6 +121,10 @@ fn picker_current_ops(s: &dyn ops::HostOps, kind: Kind) -> String {
         Kind::Effort => if sel.model.variant.is_empty() { "default".into() } else { sel.model.variant },
         Kind::Speed => s.pickers().speed_of(&sel.model.key()).unwrap_or("standard").to_owned(),
         Kind::Project => s.picker_project_current(),
+        Kind::FallbackEffort => match s.pickers().fallback_displayed() {
+            opencode_kit::client::ConfigFallback::Model(model) if !model.variant.is_empty() => model.variant,
+            _ => "default".into(),
+        },
         Kind::Fallback => match s.pickers().fallback_displayed() {
             opencode_kit::client::ConfigFallback::Model(model) => model.key(),
             _ => "none".to_owned(),
@@ -394,17 +398,16 @@ pub trait PickerHost: Sized + 'static {
         let selection = self.selection();
         let pk = self.pickers();
         match kind {
-            Kind::Model => pk.cached_model_items(
-                &selection.model.provider,
-                &selection.model.id,
-                || models::model_items(pk, &selection.model.key()),
-            ),
             Kind::Agent => PickerItems::from_vec(
                 pk.catalog.agents.iter().map(|a| Item::new(a.clone(), capitalize(a))).collect(),
             ),
-            Kind::Effort => {
-                let variants = pk.catalog.models.iter().find(|m| m.id() == selection.model.id && m.provider() == selection.model.provider);
-                if self.picker_uses_presets() {
+            Kind::Effort | Kind::FallbackEffort => {
+                let model = if kind == Kind::FallbackEffort {
+                    let opencode_kit::client::ConfigFallback::Model(model) = pk.fallback_displayed() else { return PickerItems::empty() };
+                    model
+                } else { selection.model };
+                let variants = pk.catalog.models.find_ref(&model.provider, &model.id);
+                if kind == Kind::Effort && self.picker_uses_presets() && !self.picker_fallback_supported() {
                     let levels = variants.into_iter().flat_map(|m| m.effort_levels());
                     return PickerItems::from_vec(levels.map(|v| Item::new(v.to_owned(), effort_label(v))).collect());
                 }
@@ -423,45 +426,42 @@ pub trait PickerHost: Sized + 'static {
                     })
                     .collect(),
             ),
-            Kind::Fallback => {
-                let displayed = pk.fallback_displayed();
-                let (provider, id, current_key) = match &displayed {
-                    opencode_kit::client::ConfigFallback::Model(model) => {
-                        (model.provider.clone(), model.id.clone(), model.key())
-                    }
-                    _ => (String::new(), String::new(), String::new()),
+            Kind::Model | Kind::Fallback => {
+                let fallback = match pk.fallback_displayed() {
+                    opencode_kit::client::ConfigFallback::Model(model) => model,
+                    _ => ModelRef::default(),
                 };
-                let mut items = pk
-                    .cached_model_items(&provider, &id, || models::model_items(pk, &current_key))
-                    .iter()
-                    .cloned()
-                    .collect::<Vec<_>>();
-                // The opposite slot's model is offered here as a normal row even when the
-                // user hid it: an exchange must stay reachable (FR-024). It changes
-                // nothing about the model's stored visibility.
-                let primary_key = selection.model.key();
-                if pk.search.text.is_empty() && items.iter().all(|item| item.key != primary_key)
-                    && let Some(m) = pk.catalog.models.iter().find(|m| m.key.as_ref() == primary_key.as_str())
-                {
-                    items.push(Item {
-                        key: m.key.to_string(),
-                        label: m.name.to_string(),
-                        group: m.provider().to_owned(),
-                        heading: pk.provider_label(&selection.model).unwrap_or_else(|| m.provider().to_owned()),
-                        note: String::new(),
-                        free: m.free(),
-                        latest: m.latest(),
-                        workspace: None,
+                let (current, opposite) = if kind == Kind::Model {
+                    (&selection.model, &fallback)
+                } else {
+                    (&fallback, &selection.model)
+                };
+                let rows = pk.cached_model_items(&current.provider, &current.id, || models::model_items(pk, &current.key()));
+                if !pk.search.text.is_empty() { return rows }
+                // The drawer omits favorites and recent groups. Offer the opposite
+                // model under its provider there, without changing preferences.
+                let drawer = self.picker_uses_drawer(kind);
+                let key = opposite.key();
+                let missing = !rows.iter().any(|i| i.key == key
+                    && !(drawer && (i.group == crate::FAVORITES || i.group == crate::RECENT)));
+                let inject = missing && pk.is_model_available(opposite)
+                    && pk.provider_filter.as_ref().is_none_or(|provider| *provider == opposite.provider);
+                if !inject && kind == Kind::Model { return rows }
+                let mut items: Vec<_> = rows.iter().filter(|i| !inject || i.key != key).cloned().collect();
+                if inject && let Some(m) = pk.catalog.models.find_key(&key) {
+                    let at = items.iter().position(|i| i.group == m.provider()).unwrap_or(items.len());
+                    items.insert(at, Item {
+                        key, label: m.name.to_string(), group: m.provider().to_owned(),
+                        heading: m.group.to_string(), note: String::new(), free: m.free(),
+                        latest: m.latest(), workspace: None,
                     });
                 }
-                let mut with_none = Vec::with_capacity(items.len() + 1);
-                if pk.search.text.is_empty() {
+                if kind == Kind::Fallback {
                     let mut none = Item::new("none", opencode_i18n::t!("ui.sessionTurn.status.fallback.none"));
                     none.group = Kind::Fallback.choose_label().to_owned();
-                    with_none.push(none);
+                    items.insert(0, none);
                 }
-                with_none.extend(items);
-                PickerItems::from_vec(with_none)
+                PickerItems::from_vec(items)
             }
             Kind::Project => PickerItems::from_vec(self.picker_projects()),
         }
@@ -478,10 +478,6 @@ pub trait PickerHost: Sized + 'static {
         pk.catalog.models.iter().find(|m| m.key.as_ref() == key).filter(|m| !m.variants.is_empty())?;
         let s = self.selection();
         let effort = pk.staged.get(key).cloned().unwrap_or_else(|| {
-            if pk.open() == Some(Kind::Fallback) {
-                if crate::model_key_eq(&s.model, key) { return s.model.variant.clone() }
-                return String::new();
-            }
             if let opencode_kit::client::ConfigFallback::Model(other) = pk.fallback_displayed()
                 && crate::model_key_eq(&other, key) { return other.variant }
             if crate::model_key_eq(&s.model, key) { s.model.variant.clone() } else { String::new() }

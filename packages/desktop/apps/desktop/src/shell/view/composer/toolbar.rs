@@ -209,6 +209,10 @@ pub(super) fn items(s: &App, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
             meta.presets,
             meta.badge_stamp,
             s.composer_ext.pickers.fallback_label(&meta.selected.model),
+            match s.composer_ext.pickers.fallback_displayed() {
+                opencode_kit::client::ConfigFallback::Model(m) => Some(m),
+                _ => None,
+            },
         ),
     );
     vec![rune::region_with(key.clone(), inputs, || {
@@ -310,7 +314,10 @@ fn items_inner(
     let hidden = |el: El| crate::add_menu::shell_hidden(s, el);
     let mut out = vec![crate::add_menu::trigger(s, p)];
     out.extend(agent.map(hidden));
-    if meta.presets {
+    if s.live() {
+        out.extend(opencode_pickers::view::pair_triggers(s, p, model, compact_pair(s, scope) || !fold.chevrons)
+            .into_iter().map(hidden));
+    } else if meta.presets {
         out.push(hidden(opencode_pickers::presets::view::trigger(s, p, fold.chevrons).shrink().min_w(0.0)));
     } else {
         out.push(hidden(
@@ -332,9 +339,6 @@ fn items_inner(
         if let Some(sp) = opencode_pickers::view::speed_trigger(s, p, fold.chevrons) {
             out.push(hidden(sp));
         }
-    }
-    if !s.kernel.slots.get(&crate::add_menu::ADD_MENU).shell() {
-        if !compact_pair(s, scope) { out.extend(opencode_pickers::view::fallback_trigger(s, p)); }
     }
     let actions = (!s.kernel.slots.get(&crate::add_menu::ADD_MENU).shell())
         .then(|| {

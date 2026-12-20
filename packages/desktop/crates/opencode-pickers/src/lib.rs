@@ -67,7 +67,7 @@ pub use shared::{
 pub use workspace::{CONSOLE_INTEGRATION, WorkspaceAccount, WorkspaceHeaderInfo, WorkspaceRole};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind { Agent, Model, Effort, Speed, Project, Fallback }
+pub enum Kind { Agent, Model, Effort, Speed, Project, Fallback, FallbackEffort }
 
 pub const ADD_PROJECT_KEY: &str = "+add";
 
@@ -90,7 +90,7 @@ impl Kind {
     pub fn is_model(self) -> bool { matches!(self, Self::Model | Self::Fallback) }
 
     pub fn key(self) -> &'static str {
-        match self { Self::Agent => "agent", Self::Model => "model", Self::Effort => "effort", Self::Speed => "speed", Self::Project => "project", Self::Fallback => "fallback" }
+        match self { Self::Agent => "agent", Self::Model => "model", Self::Effort => "effort", Self::Speed => "speed", Self::Project => "project", Self::Fallback => "fallback", Self::FallbackEffort => "fallback-effort" }
     }
 
     /// Its trigger's and menu's name: Choose model, Choose agent, Choose model variant, Choose model speed.
@@ -101,6 +101,7 @@ impl Kind {
             Self::Effort => opencode_i18n::t!("ui.promptInput.chooseVariant"),
             Self::Speed => opencode_i18n::t!("ui.promptInput.chooseSpeed"),
             Self::Project => opencode_i18n::t!("session.new.project.trigger.tooltip"),
+            Self::FallbackEffort => opencode_i18n::t!("ui.promptInput.chooseFallbackVariant"),
             Self::Fallback => opencode_i18n::t!("ui.promptInput.chooseFallback"),
         }
     }
@@ -485,7 +486,8 @@ impl Pickers {
                 let name = self.model_name(&model);
                 if name.is_empty() { model.id.clone() } else { name }
             }
-            _ => opencode_i18n::t!("ui.sessionTurn.status.fallback.none").to_owned(),
+            ConfigFallback::Unset => "…".into(),
+            ConfigFallback::Disabled => opencode_i18n::t!("ui.sessionTurn.status.fallback.none").to_owned(),
         }
     }
 

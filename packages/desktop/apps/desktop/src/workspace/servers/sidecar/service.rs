@@ -537,6 +537,10 @@ pub(super) fn ensure(opts: &EnsureOptions<'_>, disposed: &AtomicBool) -> Result<
         // Only a missing registration or a refused connection to a dead owner
         // establishes absence. No HTTP response or timeout authorizes recruitment.
         match &outcome {
+            ProbeOutcome::TimedOut => {
+                std::thread::sleep(opts.timing.poll_interval);
+                continue;
+            }
             ProbeOutcome::Refused => return Err(refused()),
             ProbeOutcome::Unavailable if info.as_ref().is_some_and(|i| process::is_alive(i.pid)) => {
                 std::thread::sleep(opts.timing.poll_interval);
