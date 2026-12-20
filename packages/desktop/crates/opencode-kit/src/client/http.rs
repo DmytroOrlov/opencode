@@ -210,8 +210,7 @@ impl Server {
         self.with_admission(epoch)
     }
 
-    /// This client stamped with a managed admission epoch: every request checks the
-    /// epoch before sending, and a retired epoch refuses locally (see `exchange`).
+    /// Bind this client and its connection pool to one admission.
     pub fn with_admission(mut self, epoch: std::sync::Arc<AdmissionEpoch>) -> Self {
         self.agent = Default::default();
         self.transport = Default::default();
@@ -223,7 +222,6 @@ impl Server {
     /// that outlive their minting request carry it to their per-frame send guard).
     pub fn admission_epoch(&self) -> Option<std::sync::Arc<AdmissionEpoch>> { self.admission.clone() }
 
-    /// Whether this client's managed admission generation was permanently retired.
     pub fn admission_retired(&self) -> bool {
         self.admission.as_ref().is_some_and(|epoch| epoch.is_retired())
     }

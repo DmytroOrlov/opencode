@@ -115,10 +115,14 @@ fn message_heap_bytes(m: &Message) -> usize {
             .id
             .capacity()
             .saturating_add(c.summary.capacity())
+            .saturating_add(match &c.checkpoint {
+                crate::model::Checkpoint::Pending(id) | crate::model::Checkpoint::Published(id) => id.len(),
+                _ => 0,
+            })
             .saturating_add(
-                c.error
-                    .as_ref()
-                    .map_or(0, |(k, msg)| k.capacity().saturating_add(msg.capacity())),
+                c.error.as_deref().map_or(0, |pair| {
+                    std::mem::size_of_val(pair) + pair.0.capacity() + pair.1.capacity()
+                }),
             ),
         Message::Notice(n) => notice_heap_bytes(n),
     }
@@ -185,7 +189,7 @@ fn notice_heap_bytes(n: &Notice) -> usize {
         }
         NoticeKind::Model { .. } | NoticeKind::Restart => 0,
         NoticeKind::Idle(pair) => pair.as_deref().map_or(0, |pair| {
-            std::mem::size_of_val(pair)
+            std::mem::std::mem::size_of_val(pair)
                 .saturating_add(pair.0.kind.capacity())
                 .saturating_add(pair.0.message.capacity())
                 .saturating_add(opt_cap(pair.0.body.as_ref()))
