@@ -102,7 +102,7 @@ The two timeline implementations in the old branch are historical references. Tr
 43. The composer has one compact live slot for the foreground session. Prefill and decode share it; it survives reasoning/text/tool-input transitions; it does not depend on Working, disclosure, scroll or timeline choice; it disappears at stream end without reserved space.
 44. The permanent completed-generation `tok/s` row remains absent. The optional duplicated live rate beside Working and the optional redundant completed-header rate MUST be omitted by approved D-T; Working itself remains.
 45. Completed desktop hover reports only the latest successfully completed physical attempt represented by that row/group, preserves the approximation marker, Copy, whole-turn duration and touch behavior, and omits ambiguous or unavailable rates. No turn aggregate, average or borrowed rate.
-46. Both timelines, keyboard/focus, compact desktop/phone, touch and RTL/LTR behavior remain usable without control loss, overlap or clipping.
+46. Both timelines, keyboard/focus, compact desktop/phone, touch and RTL/LTR behavior remain usable without control loss, overlap or clipping. Preserve locale-aware grouping and decimal separators, one decimal place for decode rates and translated fallback status labels in every supported locale (016 FR-055).
 
 ### Model pair
 

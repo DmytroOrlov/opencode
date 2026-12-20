@@ -22,6 +22,8 @@ Use the earlier case to recover the observable distinction. The target may provi
 
 Windowed replacement and termination, concurrent waiters, queued sends and live PTY revocation still need runtime evidence. Check identity changes during saves, concurrent servers and reconnects, MLX attribution and the live interval between completion and publication. See K-TLS-02/03, K-MP-04, K-TEL-01, K-TRN-01 and K-CMP-05. No independent acceptance or full-profile result is recorded for this repair. F04 remains open. Extra native-only picker and telemetry polish was omitted under the approved scope.
 
+**Source review of `f23f3182`.** The reported successful cases leave discrepancies with the original fork. Before claiming parity, check late registration during implicit discovery, pre-header silence, same-credential health settlement, inherited fallback, unavailable and hidden exchange targets, variant controls and reselection, superseded failure notices and locale-sensitive output. The review observations are leads for checking the next revision. See K-MP-02, K-MP-04/05 and the linked specifications. A stock Rust HTTP redirect and a custom transport that supplies no final URL have different evidence.
+
 ## Execution and evidence policy
 
 Use package-native scripts from their declared package directory. Core `bun run test` calls `script/test.ts` and accepts focused file arguments. Use the actual package scripts, CI and affected cross-package behavior to determine coverage. Green counts or byte-identical tests alone cannot establish preservation.

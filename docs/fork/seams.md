@@ -62,6 +62,7 @@ Distinguish browser trust, native client trust and the managed service's CA poli
 | Persistence | `desktop/apps/desktop/src/session/composer/pickers/mod.rs`, `desktop/crates/opencode-kit/src/client/config.rs`, `desktop/features/connect/src/picker_reads/wire/catalogs.rs`, `desktop/features/connect/src/list_intern.rs` | Match each response and readback to its originating write and server. |
 | Events | `desktop/apps/desktop/src/app.rs`, `desktop/apps/desktop/src/session/events/mod.rs`, `desktop/apps/desktop/src/session/events/telemetry.rs`, `desktop/apps/desktop/src/workspace/servers/adapter/checkout.rs`, `desktop/apps/desktop/src/shell/view/session/host.rs` | Distinguish server, connection epoch, session and attempt. |
 | Presentation | `desktop/crates/session-view/src/telemetry.rs`, `desktop/crates/session-view/src/composer/mod.rs`, `desktop/crates/session-view/src/composer/view.rs`, `desktop/crates/session-view/src/timeline/parts_ui.rs` | Follow the live slot and completed hover to the rendered values. |
+| Localization | `desktop/crates/opencode-i18n/src/lib.rs`, `desktop/crates/opencode-i18n/locales/official/en.json` | Compare status keys with other supported catalogs and rate formatting with the active locale. |
 
 ### S3 Configuration and accepted prompts
 
