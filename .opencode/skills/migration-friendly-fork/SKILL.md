@@ -1,11 +1,11 @@
 ---
 name: migration-friendly-fork
-description: Design a new private-fork feature or refactor an existing one so future upstream changes are easier to integrate while preserving product behavior. Use for choosing owners, removing semantic dependencies and designing portable regression witnesses.
+description: Use for fork migrations, rebase reviews and private-fork feature design. Find the active contract, choose owners and preserve observable behavior across upstream changes.
 ---
 
 # Migration-friendly fork development
 
-Start with the behavior the fork owes its users and the behavior the pinned upstream already provides. Use the project's accepted scope decisions, including supported old data, runtime boundaries and known evidence limits.
+Read [the fork priorities](../../../docs/fork/contract.md#product-priorities) first. In a directed ForkSync run use the frozen `fork-contract.md`. Follow its topic index for the behavior you are changing. Compare that behavior with what the pinned upstream already provides.
 
 For a new feature, follow the normal upstream entry point to the owner that can establish the required fact. For an existing feature, start with a concrete maintenance burden. Find a decision that another component must currently reconstruct, or an ordering rule that repeatedly breaks when upstream moves an await, sender, reader or publisher. Retaining the implementation is a valid outcome when sharing would add modes, competing authority or more coupling than it removes.
 

@@ -1,17 +1,39 @@
-# Fork Contract — Active Maintenance Contract
+# OpenCode fork contract
 
-**Location**: Active maintenance knowledge; relocated from feature 016 on 2026-12-09. Historical source and evidence remain in that feature. Relocation does not change any behavior or acceptance claim.
+## Product priorities
 
-**Status**: ACTIVE maintenance authority since 2026-12-02. Development integration accepted; residual F04 release gate OPEN.
-**Feature provenance**: `specs/016-upstream-contract-preservation` (historical migration evidence after activation).
-**Pins**: base `7828491cc9d8e482eda4f7ca7bb2287fdbecca00`; functional baseline L `75eac78b27f20096e95b832034208aab0882693f`; target U `9e65f320a08ceb93528a22d718a4b3504a6a09b5`.
-**Implementation state**: S1–S6 implementation and focused acceptance are recorded in feature 016. This document is the active maintenance contract and does not convert unexecuted runtime controls into verified results.
+**1. Verified TLS CA policy is the highest priority.** By default, verify bundled trust before protected work or fail closed. Preserve explicit system mode. Require checked admission to managed services, including on native Desktop. A matching version, a healthy server or a CA badge cannot authorize work. Missing enforcement blocks acceptance. [F04](#original-acceptance-and-open-release-gate) defers only the specified packaged checks until Desktop release.
 
-This document owns stable observable behavior, approved scope and hard safety invariants. It does not own implementation shapes. The causal record is in `keepers.md`; current owners and APIs are in `seams.md`. Historical specifications 001–016 remain the source record; feature 016 remains the migration evidence.
+**2. Web requires model selection and generation telemetry.** Users must be able to choose primary and fallback models and see available live and completed generation metrics in the browser. Cover ordinary mouse and keyboard use as well as touch. “Desktop hover” in clause 45 includes a browser on a computer. Keep configuration, recovery, measurement and shared UI behavior intact.
+
+**3. Only native Desktop UI parity for those two features is optional.** Keep what the shared implementation provides. As soon as matching the controls or displays would require substantial native-only patches, prolonged testing or repeated fixes, stop that work and briefly record the gap. That gap alone does not block acceptance. This exception never covers TLS, Web, shared logic, existing upstream behavior or build failures.
+
+**Classify by reachability.** Web imports the shared app under `packages/desktop`. Check the build target and the live branch before calling a change native-only. A touch-only control leaves ordinary Web users without it.
+
+This scope decision (2026-12-20) supersedes older requirements only for the two native-only UI cases above. All other obligations remain in force.
+
+## Topic index
+
+Use the rows that apply. The contract defines outcomes. Choose the implementation and the most direct evidence for the affected paths. Reuse evidence while its assumptions hold. Expand the review when a boundary moves or a result is uncertain.
+
+| Behavior | Clauses | [Code map](seams.md) | [Regression cases](keepers.md) |
+| --- | --- | --- | --- |
+| [TLS CA, managed service, PTY](#trust-and-managed-authority) | 1–8 | [S2](seams.md#s2-tls-ca-and-managed-service) | [K-TLS](keepers.md#1-managed-trust-and-admission) |
+| [Primary and fallback controls](#model-pair) | 47–52 | [S6](seams.md#s6-web-composer-model-pair-and-timeline), [S3](seams.md#s3-configuration-and-accepted-prompts) | [K-MP](keepers.md#7-model-pair), [K-CFG](keepers.md#2-prompt-lifetime-and-configuration) |
+| [Generation metrics](#attempt-telemetry) and [display](#presentation) | 35–46 | [S5](seams.md#s5-recovery-dispatch-and-attempt-telemetry), [S6](seams.md#s6-web-composer-model-pair-and-timeline), [S1](seams.md#s1-transport-and-provider-observations) | [K-TEL](keepers.md#6-telemetry-and-presentation) |
+| [Configuration and accepted prompts](#configuration-and-accepted-prompt-lifetime) | 9–14 | [S3](seams.md#s3-configuration-and-accepted-prompts) | [K-CFG](keepers.md#2-prompt-lifetime-and-configuration) |
+| [Recovery and dispatch](#recovery-dispatch-and-settlement) | 15–20 | [S5](seams.md#s5-recovery-dispatch-and-attempt-telemetry), [S1](seams.md#s1-transport-and-provider-observations) | [K-REC](keepers.md#3-recovery-dispatch-and-settlement) |
+| [Transport and timeouts](#transport-liveness) | 21–25 | [S1](seams.md#s1-transport-and-provider-observations) | [K-TRN](keepers.md#4-transport-liveness) |
+| [Compaction and history](#compaction-authority-and-history) | 26–34 | [S4](seams.md#s4-compaction-and-history) | [K-CMP](keepers.md#5-compaction) |
+| [External-directory approval](#external-directory-approval) | 53 | [Permissions](seams.md#permissions) | [K-PERM](keepers.md#9-external-directory-approval) |
+
+For evidence and release limits see [validation](validation.md) and [K-GOV](keepers.md#8-evidence-and-governance). In ForkSync the matching files are `fork-contract.md` (this document), `fork-seams.md`, `fork-keepers.md` and `validation-authority.md`. Search by heading or ID in the frozen copies.
 
 ## 1. Hard invariants
 
 ### Trust and managed authority
+
+When a runtime changes, trace the corresponding enforcement points in the replacement. For example, if Electron is absent, account for denial both before a request starts and before credentials or data leave. Record any unverified boundary. Earlier artifact results apply only to the artifacts tested.
 
 1. Ordinary selector-free invocation establishes verified bundled trust before protected initialization and controlled managed work, or fails closed. Explicit system mode keeps its intentional semantics.
 2. Requested configuration, environment markers, public HTTPS probes, process health, versions and badges are not effective or authenticated incumbent evidence.
@@ -95,6 +117,7 @@ This document owns stable observable behavior, approved scope and hard safety in
 
 | Decision | Scope | Reversible? |
 | --- | --- | --- |
+| [Web and native UI scope](#product-priorities) | Applies to the presentation of model selection and generation telemetry in clauses 42–52. D-M, D-T and D-R still apply within scope. | Native-only parity may be added when inexpensive |
 | OD-1 option A | Established-socket pre-observation interval only; all other protections remain | No without a new operator decision |
 | BL-01 | 900k generic/opencode-go chunk, 300k local header, target 600k family headers, explicit overrides, no implicit total | No; historical discrepancy retained |
 | BL-02 | Adaptive policy for eligible native local-Splash SSE compaction | Implementation restoration |
@@ -109,7 +132,7 @@ This document owns stable observable behavior, approved scope and hard safety in
 
 ## 3. Evidence limits
 
-- The pins above are the current contract baseline. Later upstream movement requires seam screening, not a claim that this document is timeless.
+- Use the accepted fork and upstream revisions for the current change. Screen moved boundaries against [the code map](seams.md). The pins below identify the original acceptance only.
 - Source-visible behavior is not compiled/runtime behavior. Located tests are not execution.
 - The archived independent Analyze report and minimum-surface supplement remain supporting evidence, not authority.
 - Historical specifications 001–016 and the three original commit messages remain binding inputs where not explicitly amended here.
@@ -117,10 +140,15 @@ This document owns stable observable behavior, approved scope and hard safety in
 
 ## 4. Change triggers
 
-Targeted architecture review is required when a change touches authority, actual send boundaries, async lifetime, durable formats, replay/fork semantics, runtime trust or measurement semantics. Ordinary unchanged-owner updates may reuse demonstrated evidence and run affected keepers. See `seams.md`.
+Targeted architecture review is required when a change touches authority, actual send boundaries, async lifetime, durable formats, replay/fork semantics, runtime trust or measurement semantics. Ordinary unchanged-owner updates may reuse demonstrated evidence and run affected keepers. See [review triggers](seams.md#review-triggers).
 
+## Original acceptance and open release gate
 
-## Final operator decision and independent acceptance — 2026-12-02
+The contract became active on 2026-12-02 and moved here on 2026-12-09. [Feature 016](../../specs/016-upstream-contract-preservation/) records the original implementation and evidence. Its development verdict does not qualify later revisions. **F04 remains open** for packaged Desktop.
+
+**Pins**: base `7828491cc9d8e482eda4f7ca7bb2287fdbecca00`; functional baseline L `75eac78b27f20096e95b832034208aab0882693f`; target U `9e65f320a08ceb93528a22d718a4b3504a6a09b5`.
+
+### Final operator decision and independent acceptance — 2026-12-02
 
 Decision: F04-DEVELOPMENT-SCOPE.
 

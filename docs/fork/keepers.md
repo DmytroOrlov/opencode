@@ -1,13 +1,8 @@
-# Fork Keepers — Causal Rejected-Design Record
+# Fork regression cases
 
-**Location**: Active maintenance knowledge; relocated from feature 016 on 2026-12-09. Historical source and evidence remain in that feature. Relocation does not change any behavior or acceptance claim.
+Use the [product priorities](contract.md#product-priorities) to decide scope. Search for the relevant ID from the [topic index](contract.md#topic-index). In a directed run use `fork-contract.md` and `fork-seams.md` alongside this `fork-keepers.md`.
 
-**Status**: ACTIVE maintenance authority since 2026-12-02. Development integration accepted; residual F04 release gate OPEN.
-**Purpose**: Preserve the causal record for dangerous simplifications: a reasonable alternative, the exact failure mechanism, the minimal triggering scenario, the observable wrong result, the decisive assertion and the safe alternative.
-**Provenance**: features 001–016, Constitution 2.1.0, and the complete messages of `e3bf79ba28` (TLS), `f77f69205a` (resilience) and `75eac78b27` (telemetry). Archived review inputs are in `specs/016-upstream-contract-preservation/audit/review-inputs.md`. This document does not copy the full historical block inventory.
-**Execution state**: final focused keepers and convergence gates are recorded in the feature 016 audit and convergence evidence. The keeper identities below remain the causal assertions to rerun when their changed seam is touched; they are not a claim that every packaged runtime lane was executed.
-
-Test identities below are **located baseline identities**, not proof of execution. New migration controls are explicitly labelled. The assertion register remains `specs/016-upstream-contract-preservation/contracts/assertion-preservation.json`.
+Each case explains how a plausible design fails and what observation would catch it. Preserve the decisive assertion when code moves. The examples below illustrate ways to expose a failure. Old fixture names and results identify earlier implementations. Check [the code map](seams.md) for today's entry points and [validation](validation.md) for evidence limits.
 
 ## 1. Managed trust and admission
 
@@ -21,6 +16,10 @@ Test identities below are **located baseline identities**, not proof of executio
 - **Safe alternative**: Verify the effective CA set, invalidate prior attestation, bind only after a fresh check, and refuse before automatic lifecycle effects. Keep connector trust lanes distinct.
 
 ### K-TLS-02 — Adopt the early probe as ready authority
+
+**Managed startup example.** Hold the checked acquisition while a same-version service answers the fast probe. Expect zero project or session reads and no ready client. Under the default policy, refuse admission on system mode, missing proof or malformed evidence. A 401 or invalid body after headers is an observed response. Treating it as absence could start a second service.
+
+**Replacement example.** Change registration A to B after checking A but before handoff or stop. Try changing only the credentials at the same address. No PTY effect, termination or replacement may follow from A's check. Count effects on the actual fast and slow paths.
 
 - **Reasonable alternative**: The Desktop starts a sidecar probe before the main bundle and reuses its endpoint as ready/credential authority to improve startup.
 - **Failure mechanism**: The probe is a lookup. It may race service exit, version replacement, credential rotation or a changed registration. Publishing credentials/readiness before checked acquisition lets stale or wrong-owner authority survive.
@@ -91,6 +90,8 @@ Test identities below are **located baseline identities**, not proof of executio
 
 ### K-REC-02 — Credit dispatch at Step entry, compile or `doStream`
 
+**Sender example.** In a transport that supports a dispatch veto, deny dispatch and count actual sends. Expect zero for generation and for both compaction entry points. A generation-only observation leaves the other callers untested.
+
 - **Reasonable alternative**: Mark the physical attempt when the Step starts, the provider compiles, or `language.doStream` is invoked.
 - **Failure mechanism**: The target assembles lazily; auth/hooks/body conversion and the actual sender are later. An early mark counts a failed preparation as a physical request and suppresses a legitimate retry; an opaque SDK can bypass the supplied fetch.
 - **Minimal scenario**: Paused auth/hook, injected fetch, queue/handshake suspension, or a failed preparation followed by a newer variant/revision.
@@ -121,6 +122,8 @@ Test identities below are **located baseline identities**, not proof of executio
 ## 4. Transport liveness
 
 ### K-TRN-01 — One request-wide watchdog or stacked timers
+
+**Endpoint example.** Let middleware change an eligible local Splash destination to a different port or a remote host. Determine adaptive eligibility from the final destination. For each applicable SSE response, including a streaming checkpoint, observe one terminal summary attempt.
 
 - **Reasonable alternative**: Wrap the whole generation in one elapsed timeout, or add an SSE-only watchdog above the executor's body timer.
 - **Failure mechanism**: A healthy long stream is killed even though each read progresses; stacked timers race and corrupt terminal classification/diagnostics; a slow stream can inherit another stream's calibration.
@@ -190,6 +193,8 @@ Test identities below are **located baseline identities**, not proof of executio
 
 ### K-TEL-01 — Message-scoped telemetry / last event wins
 
+**Web example.** While server A streams in the foreground, reconnect B. A's live slot must survive. Reconnect A and deliver a late event from its old connection. The stale event must have no effect. Following a retry, check that the live slot clears at stream end and the completed hover attributes any rate to the latest successful attempt. Check the visible row, including the approximation marker when applicable.
+
 - **Reasonable alternative**: Attach telemetry to the AssistantMessage or choose the newest/last event value.
 - **Failure mechanism**: A message spans retries; a stale attempt can publish into a replacement. Last-value-wins can select an unrelated attempt or invalid measurement.
 - **Minimal scenario**: Retry reuses one AssistantMessage; late prefill/decode arrives; multiple terminal timings.
@@ -220,6 +225,8 @@ Test identities below are **located baseline identities**, not proof of executio
 
 ### K-MP-01 — One-slot rollback for both owners
 
+**Web example.** In a non-touch browser start at primary A and fallback B. Pick C in the fallback picker. The pair must be A/C in the UI and after reloading committed settings. Check the actual menu action with pointer and keyboard. Exercise the touch route where it differs. A correct pair function alone cannot show which action the UI invoked. Distinguish explicit `None` from an inactive `Same model`.
+
 - **Reasonable alternative**: Any failure rolls both owners back to the pre-action pair.
 - **Failure mechanism**: The two owners are independent; a fallback failure does not prove primary failed; a primary failure does not prove fallback failed. Reverting both erases a valid write and unrelated intent.
 - **Minimal scenario**: Fallback-only failure after an exchange; direct primary-record failure.
@@ -228,6 +235,8 @@ Test identities below are **located baseline identities**, not proof of executio
 - **Safe alternative**: Owner-local rollback; exchange compensation only in the approved current-exchange cases.
 
 ### K-MP-02 — Compensate from an ordering counter alone
+
+**Overlapping saves example.** Request two fallback changes before the first completes. Let the first commit, then reject the second before commit. Check the displayed model against the persisted configuration. The first response cannot acknowledge the second change.
 
 - **Reasonable alternative**: Use the monotonic workspace save failure ID as proof that a particular user action failed, and truncate a failed fetch/client cancellation as precommit.
 - **Failure mechanism**: Workspace saves coalesce; the ID orders observations, not causation. An uncoded network rejection or client cancellation can still have committed. A later success can supersede the observed failure.
@@ -279,11 +288,16 @@ Test identities below are **located baseline identities**, not proof of executio
 
 ## Active residual release keeper — F04
 
-The development integration is accepted. The packaged renderer
-credential, actual Electron request-hook and renderer PTY controls
-remain mandatory before Desktop release acceptance.
+Feature 016 received development acceptance. Before Desktop release, verify packaged credential handling, both request checks and PTY behavior. If the shell has changed, identify the corresponding boundaries on the actual artifact. The original Electron controls remain recorded in F04.
 
 Use the existing source/component keepers as causal controls,
 not as substitutes for the unexecuted packaged lane.
 
-See contract.md for the exact operator-approved scope.
+See [the contract](contract.md#original-acceptance-and-open-release-gate) for F04 and the treatment of successor runtimes.
+
+## Provenance
+
+**Provenance**: features 001–016, Constitution 2.1.0, and the complete messages of `e3bf79ba28` (TLS), `f77f69205a` (resilience) and `75eac78b27` (telemetry). Archived review inputs are in `specs/016-upstream-contract-preservation/audit/review-inputs.md`. This document does not copy the full historical block inventory.
+**Execution state**: final focused keepers and convergence gates are recorded in the feature 016 audit and convergence evidence. The keeper identities below remain the causal assertions to rerun when their changed seam is touched; they are not a claim that every packaged runtime lane was executed.
+
+Test identities above identify baseline cases. They do not establish execution on a new target. New migration controls are explicitly labelled. The assertion register remains `specs/016-upstream-contract-preservation/contracts/assertion-preservation.json`.
