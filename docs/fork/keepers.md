@@ -242,7 +242,7 @@ Each case explains how a plausible design fails and what observation would catch
 
 ### K-MP-02 — Compensate from an ordering counter alone
 
-**Overlapping saves example.** Request two fallback changes before the first completes. Let the first commit, then reject the second before commit. Check the displayed model against the persisted configuration. The first response cannot acknowledge the second change.
+**Overlapping saves example.** Request two fallback changes before the first completes. Let the first commit, then reject the second before commit. Check the displayed model against the persisted configuration. The first response cannot acknowledge the second change. Reverse the outcomes. Reject the first after the second intent is visible, then confirm the second. The stale rejection must produce no rollback or failure notice. Reject a current write separately and observe exactly one report.
 
 - **Reasonable alternative**: Use the monotonic workspace save failure ID as proof that a particular user action failed, and truncate a failed fetch/client cancellation as precommit.
 - **Failure mechanism**: Workspace saves coalesce; the ID orders observations, not causation. An uncoded network rejection or client cancellation can still have committed. A later success can supersede the observed failure.
@@ -265,6 +265,12 @@ Each case explains how a plausible design fails and what observation would catch
 With primary A and configured fallback B, disconnect B's provider. Picking A in Fallback must leave both owners untouched, with no global write. Reconnect B and hide it. The Primary picker must still offer B for exchange without unhiding it globally. Check each direction through the actual list, including a touch drawer where the opposite model is a favorite or recent item. Reload to verify the stored pair. With fallback already off, choosing `None` again sends no PATCH.
 
 A valid clicked row alone says nothing about the model moving the other way. A model can disappear between listing and commit. The old guards were in `packages/app/src/composer/selection.ts` and `packages/app/src/providers/models/selection.tsx` at `61ff932d`.
+
+### K-MP-05 — Treat missing configuration as off or reselect a saved variant
+
+Start with a loaded configuration that omits fallback. Compare the composer with the recovery owner. Check the inherited model with a different primary and again with a colliding primary. Switch to explicit `None` and reload. Only the last case disables fallback. A missing document while loading cannot establish a confirmed setting.
+
+With a named fallback variant, open the picker and select that same model without naming a variant. The preview and saved variant must agree, with no redundant write. Then choose a different variant explicitly and verify that only fallback changes. On a narrow Web layout check reading order, independent keyboard access and control rows. See the old controls and delayed failures at `61ff932d` in `packages/app/component-tests/composer.spec.ts` and `packages/app/src/session/composer/selection.test.ts`.
 
 ## 8. Evidence and governance
 

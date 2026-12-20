@@ -108,6 +108,8 @@ The two timeline implementations in the old branch are historical references. Tr
 
 [The original interaction rules](../../specs/010-dual-model-composer-ux/spec.md) distinguish hidden models from unavailable ones. Offer a hidden, available opposite model in either picker without changing its ordinary visibility. Reject an exchange if either destination cannot accept its model. Choosing `None` again when already off performs no write.
 
+[Feature 016, FR-068 through FR-074](../../specs/016-upstream-contract-preservation/spec.md) also applies to Web. When no document specifies fallback, show the same default that recovery resolves. Keep the primary model, its variant, the fallback model and its variant in reading order in LTR and RTL. Each variant needs an independent, named, keyboard-accessible control beside its model. Preserve compact layouts without adding a control row.
+
 47. The existing per-session primary and global fallback owners remain the only authoritative sources. Identity is provider+model, ignoring variant. After one user selection the same identity never occupies both slots.
 48. Exchange is symmetric from either picker; no separate swap/clear control. A model in neither slot changes only that slot. Variants remain model-associated; named variant wins; model-only selection writes no variant; preview agrees.
 49. Explicit `None` is distinct from inactive `Same model`; a colliding fallback is not rewritten and becomes effective when the collision ends. Composer effectiveness and recovery eligibility share one meaning.
