@@ -211,7 +211,7 @@ fn list<S: PickerHost>(s: &S, p: &Pal) -> El {
     let pk = s.pickers();
     let items = s.picker_items();
     let active = s.picker_active();
-    let selected = pk.standard_key(&s.picker_current(Kind::Model));
+    let selected = pk.standard_key(&s.picker_current(s.pickers().open().unwrap_or(Kind::Model)));
     let ws_header = s.picker_workspace_header();
     let flyout_model = pk.hover.flyout_model();
     let max_vp_h = (SIZE.height(f32::INFINITY) - (pop::SEARCH_H + 2.0 * LIST.inset + 1.0)).max(240.0);

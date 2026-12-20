@@ -138,25 +138,14 @@ fn agent_for(base: &str, _server: &Server) -> ureq::Agent {
     let config = if loopback(base) { config.proxy(None) } else { config };
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(epoch) = _server.admission_epoch() {
-        return net_trust::guarded_agent(config.build(), move || !epoch.is_retired());
+        let config = config.build();
+        let connector = net_trust::connector_for(&config);
+        return net_trust::guarded_agent(config, connector, move || !epoch.is_retired());
     }
     net_trust::build_agent(config.build())
 }
 
-/// One managed admission generation: a shared retirement flag minted per accepted
-/// sidecar publication. Retiring it permanently stops every server minted from it;
-/// a later accepted generation mints a fresh epoch, so recovery never reactivates them.
-#[derive(Debug, Default)]
-pub struct AdmissionEpoch {
-    retired: std::sync::atomic::AtomicBool,
-}
-
-impl AdmissionEpoch {
-    pub fn new() -> Self { Self::default() }
-    /// Permanently retire this generation (denied or superseded). Idempotent.
-    pub fn retire(&self) { self.retired.store(true, std::sync::atomic::Ordering::Release); }
-    pub fn is_retired(&self) -> bool { self.retired.load(std::sync::atomic::Ordering::Acquire) }
-}
+pub use super::admission::AdmissionEpoch;
 
 impl Server {
     /// The agent every request of this server shares, made on the first one: on a worker's

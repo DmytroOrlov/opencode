@@ -319,19 +319,12 @@ impl Pickers {
                     .saturating_add(size_of::<super::pair::PairEntry>()),
                 None => 0,
             };
-            let fallback_bytes = |value: &opencode_kit::client::ConfigFallback| match value {
-                opencode_kit::client::ConfigFallback::Model(model) => model.id.len()
-                    .saturating_add(model.provider.len())
-                    .saturating_add(model.variant.len()),
-                _ => 0,
-            };
-            total = total.saturating_add(s.pair.optimistic.as_ref().map_or(0, fallback_bytes));
-            if let Some(pending) = &s.pair.pending {
+            for pending in &Tracked::untracked(&self.catalog).pair.pending {
                 total = total
                     .saturating_add(pending.session.len())
                     .saturating_add(pending.target.as_ref().map_or(0, model_bytes));
             }
-            if let super::pair::ExchangePhase::Exchanging(held) = &s.pair.phase {
+            if let super::pair::ExchangePhase::Exchanging(held) = &Tracked::untracked(&self.catalog).pair.phase {
                 total = total
                     .saturating_add(pair_entry_bytes(&held.restore.primary))
                     .saturating_add(pair_entry_bytes(&held.restore.fallback))
@@ -339,7 +332,7 @@ impl Pickers {
                         pair_entry_bytes(&applied.primary).saturating_add(pair_entry_bytes(&applied.fallback))
                     }));
             }
-            for claim in [&s.pair.claims.primary, &s.pair.claims.fallback].into_iter().flatten() {
+            for claim in [&Tracked::untracked(&self.catalog).pair.claims.primary, &Tracked::untracked(&self.catalog).pair.claims.fallback].into_iter().flatten() {
                 total = total
                     .saturating_add(claim.session.len())
                     .saturating_add(claim.model.provider.len())

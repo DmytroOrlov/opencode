@@ -76,7 +76,7 @@ impl MenuKind {
 pub enum State {
     #[default]
     Closed,
-    Model,
+    Model(Kind),
     Menu {
         kind: MenuKind,
         modality: Modality,
@@ -88,7 +88,7 @@ impl State {
     pub fn kind(&self) -> Option<Kind> {
         match self {
             Self::Closed => None,
-            Self::Model => Some(Kind::Model),
+            Self::Model(kind) => Some(*kind),
             Self::Menu { kind, .. } => Some(kind.kind()),
         }
     }
@@ -161,7 +161,7 @@ pub fn step(state: &mut State, event: Event<'_>) -> Effect {
             }
             match MenuKind::from_kind(kind) {
                 None => {
-                    *state = State::Model;
+                    *state = State::Model(kind);
                     Effect::FocusModelSearch
                 }
                 Some(mk) => {
@@ -188,7 +188,7 @@ pub fn step(state: &mut State, event: Event<'_>) -> Effect {
             let prev = std::mem::take(state);
             match prev {
                 State::Closed => Effect::None,
-                State::Model => match reason {
+                State::Model(_) => match reason {
                     CloseReason::Replaced => Effect::LeaveFocus,
                     CloseReason::Picked | CloseReason::Escape | CloseReason::Tab | CloseReason::Outside => Effect::FocusComposer,
                 },

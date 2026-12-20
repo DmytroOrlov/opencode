@@ -85,7 +85,7 @@ impl PickerHost for App {
         self.live()
     }
 
-    fn picker_write_fallback(&mut self, value: Option<ModelRef>) -> bool {
+    fn picker_write_fallback(&mut self, operation: u64, value: Option<ModelRef>) -> bool {
         if !self.live() {
             return false;
         }
@@ -95,29 +95,18 @@ impl PickerHost for App {
         };
         self.job_async(move |server| async move {
             let result = server.update_config_fallback(dir.as_deref(), value.as_ref()).await;
+            let readback = if result.is_err() {
+                server.config_fallback(dir.as_deref()).await.ok()
+            } else { None };
             Box::new(move |s: &mut App, _tx: &mut Tx| {
-                s.picker_fallback_write_done(result);
+                s.picker_fallback_write_done(operation, result, readback);
             }) as crate::jobs::Apply
         });
         true
     }
 
     fn picker_refresh_fallback(&mut self) {
-        if !self.live() {
-            return;
-        }
-        let dir = match &*self.route {
-            Route::Session { id, .. } => self.session(id).map(|s| s.directory.clone()).filter(|d| !d.is_empty()),
-            _ => Some(self.draft_dir().to_owned()).filter(|d| !d.is_empty()),
-        };
-        self.job_async(move |server| async move {
-            let result = server.config_fallback(dir.as_deref()).await;
-            Box::new(move |s: &mut App, _tx: &mut Tx| {
-                if let Ok(value) = result {
-                    s.picker_fallback_refreshed(value);
-                }
-            }) as crate::jobs::Apply
-        });
+        crate::connect::picker_reads::refresh_lists(self, &[crate::connect::PickerList::Config]);
     }
 
     fn picker_pair_report(&mut self, _outcome: opencode_kit::client::ConfigOutcome, message: &str) {

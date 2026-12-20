@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Compaction honors dispatch vetoes and reports terminal SSE timing. Adaptive timing checks the final sender and original event stream after middleware.
+
 ### Added
 
 - **Adaptive SSE timing:** `HttpOptions::splash_adaptive_sse_timeout` + `splash_adaptive_endpoint` opt in per request; the executor calibrates the idle-read deadline (300s initial, five qualifying >=100ms samples, ten times the second-largest bounded 30s–300s, fixed per pending read) and `RunOptions::sse_summary` receives one terminal `SseTransportSummary` per stream. An explicit chunk timeout always wins.

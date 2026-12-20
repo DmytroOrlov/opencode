@@ -208,6 +208,7 @@ pub(super) fn items(s: &App, p: &Pal, scope: &str, queues: bool) -> Vec<El> {
             meta.show_agent,
             meta.presets,
             meta.badge_stamp,
+            s.composer_ext.pickers.fallback_label(&meta.selected.model),
         ),
     );
     vec![rune::region_with(key.clone(), inputs, || {
@@ -332,6 +333,9 @@ fn items_inner(
             out.push(hidden(sp));
         }
     }
+    if !s.kernel.slots.get(&crate::add_menu::ADD_MENU).shell() {
+        opencode_pickers::view::push_fallback_trigger(&mut out, s, p);
+    }
     let actions = (!s.kernel.slots.get(&crate::add_menu::ADD_MENU).shell())
         .then(|| {
             // An open queued prompt's other delivery steers it, whether or not a turn runs
@@ -423,6 +427,7 @@ fn folds(
             (Some(_), Agent::Icon) => push(28.0),
             _ => {}
         }
+        if shell_w.is_none() { push(narrow::MODEL_FLOOR); }
         let whole = chip(model_w[usize::from(picker_chev)], picker_chev);
         push(if t.model_whole { whole } else { whole.min(narrow::MODEL_FLOOR) });
         if let Some(w) = effort_w.filter(|_| t.effort) {

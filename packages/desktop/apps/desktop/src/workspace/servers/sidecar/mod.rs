@@ -600,8 +600,7 @@ fn dispatch_with(m: &Manager, event: Event, meta: DispatchMeta) {
 }
 
 pub(super) fn required_mode() -> opencode_kit::servers::probe::TlsCaMode {
-    use opencode_kit::servers::probe::TlsCaMode;
-    if net_trust::system_ca() { TlsCaMode::System } else { TlsCaMode::Bundled }
+    opencode_kit::servers::probe::TlsCaMode::Bundled
 }
 
 fn server_flags() -> (bool, bool) {
@@ -661,7 +660,7 @@ fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBoo
     };
 
     let mut command = resolved.command.clone();
-    if net_trust::system_ca() { command.push("--tls-ca-mode=system".into()); }
+    command.push("--tls-ca-mode=bundled".into());
     command.push("serve".into());
     command.push("--service".into());
     if isolated {

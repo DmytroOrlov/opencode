@@ -20,6 +20,7 @@ mod automations; #[cfg(not(target_arch = "wasm32"))] pub mod browser_rpc; mod do
 mod etag_cache;
 mod flight;
 pub(crate) mod http;
+mod admission;
 mod hub;
 mod ids;
 mod jobs;

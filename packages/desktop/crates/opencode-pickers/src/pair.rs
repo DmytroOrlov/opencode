@@ -556,12 +556,13 @@ pub fn transition_exchange(phase: &ExchangePhase, event: &ExchangeEvent) -> Exch
 /// confirmed write can settle the catalog mirror without another read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingFallbackWrite {
+    pub operation: u64,
     pub attempt: u64,
     pub session: Box<str>,
     pub target: Option<ModelRef>,
 }
 
-/// The pair driver's window-scoped state: the exchange phase, both slots' action
+/// The pair driver's server-scoped state: the exchange phase, both slots' action
 /// claims, the next attempt number, the fallback owner's optimistic override over the
 /// catalog mirror, and the config write currently in flight.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -569,8 +570,8 @@ pub struct PairState {
     pub phase: ExchangePhase,
     pub claims: ActionClaims,
     pub next_attempt: u64,
-    pub optimistic: Option<opencode_kit::client::ConfigFallback>,
-    pub pending: Option<PendingFallbackWrite>,
+    /// Only the front is sent. The back is the most recent visible intent.
+    pub pending: std::collections::VecDeque<PendingFallbackWrite>,
     /// True only while the exchange's own primary commit runs, so the commit gate does
     /// not re-dispatch the promotion it is already executing.
     pub exchange_commit: bool,
@@ -580,12 +581,11 @@ impl crate::Pickers {
     /// The fallback the composer displays: the fallback owner's optimistic override when
     /// one is in flight, else the catalog mirror of the server config document.
     pub fn fallback_displayed(&self) -> opencode_kit::client::ConfigFallback {
-        let state = &*self.state;
-        state
-            .pair
-            .optimistic
-            .clone()
-            .unwrap_or_else(|| self.catalog.fallback.clone())
+        use opencode_kit::client::ConfigFallback;
+        match self.catalog.pair.pending.back() {
+            Some(write) => write.target.clone().map_or(ConfigFallback::Disabled, ConfigFallback::Model),
+            None => self.catalog.fallback.clone(),
+        }
     }
 
     /// The pair identity the fallback slot currently displays, if it holds a model.

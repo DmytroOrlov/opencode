@@ -186,7 +186,7 @@ impl Server {
         &self,
         dir: Option<&str>,
         fallback: Option<&ModelRef>,
-    ) -> Result<(), ConfigWriteError> {
+    ) -> Result<ConfigFallback, ConfigWriteError> {
         let value = match fallback {
             Some(model) => {
                 let mut object = json!({ "providerID": model.provider, "model": model.id });
@@ -202,7 +202,6 @@ impl Server {
             .map_err(ConfigWriteError::from)?;
         self.config_fallback(dir)
             .await
-            .map_err(ConfigWriteError::Unconfirmed)?;
-        Ok(())
+            .map_err(ConfigWriteError::Unconfirmed)
     }
 }

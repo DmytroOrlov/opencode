@@ -82,15 +82,14 @@ fn post_pty(file: &Path, info: &Info, path: &str, timeout: Duration) -> Result<V
     let base = normalize_origin(&info.url).unwrap_or_else(|| info.url.trim_end_matches('/').to_owned());
     let owner = info.clone();
     let path_check = file.to_owned();
-    let agent = net_trust::guarded_agent(
-        net_trust::agent_config_for(&base)
+    let config = net_trust::agent_config_for(&base)
             .timeout_global(Some(timeout))
             .http_status_as_error(true)
             .max_redirects(0)
             .proxy(None)
-            .build(),
-        move || registered(&path_check, &owner),
-    );
+            .build();
+    let connector = net_trust::connector_for(&config);
+    let agent = net_trust::guarded_agent(config, connector, move || registered(&path_check, &owner));
     let mut url = base;
     url.push_str(path);
     let mut req = agent.post(url).header("Content-Type", "application/json");

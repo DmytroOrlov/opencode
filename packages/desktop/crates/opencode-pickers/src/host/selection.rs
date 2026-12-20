@@ -115,7 +115,7 @@ pub(super) fn commit(host: &mut impl PickerHost, selected: Selection, kind: Kind
 /// gate handled the commit (exchange ran, or promotion refused) — the caller must not
 /// commit again. The exchange's own primary commit is flagged and passes straight through.
 fn pair_commit_gate(host: &mut dyn ops::HostOps, selected: &Selection, session: &str, draft: bool) -> bool {
-    if !host.picker_fallback_supported() || host.pickers().pair.exchange_commit {
+    if !host.picker_fallback_supported() || host.pickers().catalog.pair.exchange_commit {
         return false;
     }
     let current = host.selection();
@@ -138,7 +138,7 @@ fn pair_commit_gate(host: &mut dyn ops::HostOps, selected: &Selection, session: 
         // Exchange entry derivation reads the pre-click pair: the commit selection may
         // already carry the clicked model (preset applies mutate it first), which would
         // record the target as its own restore point and write it into both slots.
-        exchange_ops(host, current, session, draft, Slot::Primary);
+        exchange_ops(host, current, session, draft, Slot::Primary, Some(selected.model.variant.clone()));
         return true;
     }
     supersede_exchange(host);
@@ -185,20 +185,20 @@ fn commit_ops(host: &mut dyn ops::HostOps, mut selected: Selection, kind: Kind) 
 
 fn feed_exchange(host: &mut dyn ops::HostOps, event: ExchangeEvent) -> Vec<crate::pair::ExchangeEffect> {
     let pk = host.pickers_mut();
-    let transition = transition_exchange(&pk.pair.phase, &event);
-    pk.pair.phase = transition.state;
+    let transition = transition_exchange(&pk.catalog.pair.phase, &event);
+    pk.catalog.pair.phase = transition.state;
     transition.effects
 }
 
 fn feed_claim(host: &mut dyn ops::HostOps, event: ActionClaimEvent) -> bool {
     let pk = host.pickers_mut();
-    let transition = transition_action_claim(&pk.pair.claims, &event);
-    pk.pair.claims = transition.claims;
+    let transition = transition_action_claim(&pk.catalog.pair.claims, &event);
+    pk.catalog.pair.claims = transition.claims;
     transition.intent
 }
 
 fn exchanging(host: &dyn ops::HostOps) -> bool {
-    matches!(host.pickers().pair.phase, ExchangePhase::Exchanging(_))
+    matches!(host.pickers().catalog.pair.phase, ExchangePhase::Exchanging(_))
 }
 
 /// A newer write supersedes any exchange in flight: drop the phase without writing back.
@@ -211,9 +211,9 @@ fn supersede_exchange(host: &mut dyn ops::HostOps) {
 /// The same supersession inline where `pk` is already borrowed (agent/speed applies):
 /// `SlotChanged` never carries effects.
 fn supersede_in(pk: &mut crate::Pickers) {
-    if matches!(pk.pair.phase, ExchangePhase::Exchanging(_)) {
-        let transition = transition_exchange(&pk.pair.phase, &ExchangeEvent::SlotChanged);
-        pk.pair.phase = transition.state;
+    if matches!(pk.catalog.pair.phase, ExchangePhase::Exchanging(_)) {
+        let transition = transition_exchange(&pk.catalog.pair.phase, &ExchangeEvent::SlotChanged);
+        pk.catalog.pair.phase = transition.state;
     }
 }
 
@@ -299,8 +299,8 @@ fn observe_pair_inner(host: &mut dyn ops::HostOps, release_settled: bool) {
     let (accounting, phase) = {
         let pk = host.pickers();
         let displayed = pk.displayed_pair(&selected.model);
-        match account_for_pair(&pk.pair.phase, &pk.pair.claims, &displayed) {
-            Some(accounting) => (accounting, pk.pair.phase.clone()),
+        match account_for_pair(&pk.catalog.pair.phase, &pk.catalog.pair.claims, &displayed) {
+            Some(accounting) => (accounting, pk.catalog.pair.phase.clone()),
             None => return,
         }
     };
@@ -313,7 +313,7 @@ fn observe_pair_inner(host: &mut dyn ops::HostOps, release_settled: bool) {
             ExchangeEvent::RevertAbsorbed { primary: absorb_primary, fallback: absorb_fallback },
         );
     }
-    let pending = host.pickers().pair.pending.is_some();
+    let pending = !host.pickers().catalog.pair.pending.is_empty();
     if !accounting.accounted || (release_settled && !pending) {
         feed_exchange(host, ExchangeEvent::SlotChanged);
     }
@@ -327,7 +327,7 @@ fn observe_variant(host: &mut dyn ops::HostOps, selected: &Selection, session: &
     }
     let attempt = {
         let pk = host.pickers();
-        match &pk.pair.phase {
+        match &pk.catalog.pair.phase {
             ExchangePhase::Exchanging(held) => held.attempt,
             ExchangePhase::Idle => return,
         }
@@ -358,22 +358,14 @@ fn issue_fallback_write(
     attempt: u64,
     target: Option<ModelRef>,
 ) -> bool {
-    {
-        let pk = host.pickers_mut();
-        pk.pair.optimistic = Some(match &target {
-            Some(model) => ConfigFallback::Model(model.clone()),
-            None => ConfigFallback::Disabled,
-        });
-        pk.pair.pending = Some(crate::pair::PendingFallbackWrite {
-            attempt,
-            session: session.to_owned().into(),
-            target: target.clone(),
-        });
-    }
-    if !host.picker_write_fallback(target.clone()) {
-        let pk = host.pickers_mut();
-        pk.pair.optimistic = None;
-        pk.pair.pending = None;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let operation = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let pending = &mut host.pickers_mut().catalog.pair.pending;
+    pending.push_back(crate::pair::PendingFallbackWrite {
+        operation, attempt, session: session.into(), target: target.clone(),
+    });
+    if pending.len() == 1 && !host.picker_write_fallback(operation, target.clone()) {
+        host.pickers_mut().catalog.pair.pending.pop_front();
         return false;
     }
     if let Some(model) = &target {
@@ -402,8 +394,9 @@ fn exchange_ops(
     session: &str,
     draft: bool,
     half: Slot,
+    variant: Option<String>,
 ) -> bool {
-    let (restore, visible, swapped) = {
+    let (restore, visible, mut swapped) = {
         let pk = host.pickers();
         let primary_entry = displayed_entry(&selected.model.clone());
         let fallback_entry = match pk.fallback_displayed() {
@@ -443,10 +436,14 @@ fn exchange_ops(
             swapped,
         )
     };
+    if let Some(named) = variant {
+        let target = match half { Slot::Primary => &mut swapped.primary, Slot::Fallback => &mut swapped.fallback };
+        if let Some(entry) = target { entry.variant = (!named.is_empty()).then(|| named.into()); }
+    }
     let attempt = {
         let pk = host.pickers_mut();
-        pk.pair.next_attempt += 1;
-        pk.pair.next_attempt
+        pk.catalog.pair.next_attempt += 1;
+        pk.catalog.pair.next_attempt
     };
     feed_exchange(
         host,
@@ -457,17 +454,13 @@ fn exchange_ops(
     if let Some(primary) = &swapped.primary {
         selected.model.id = primary.model.model.to_string();
         selected.model.provider = primary.model.provider.to_string();
-        if let Some(variant) = &primary.variant {
-            selected.model.variant = variant.to_string();
-            selected.effort = Effort::Chosen;
-        } else {
-            selected.effort = Effort::Inherited;
-        }
+        selected.model.variant = primary.variant.as_deref().unwrap_or_default().to_owned();
+        selected.effort = Effort::Chosen;
     }
     let _ = draft;
-    host.pickers_mut().pair.exchange_commit = true;
+    host.pickers_mut().catalog.pair.exchange_commit = true;
     host.commit_selection(selected.clone(), Kind::Model);
-    host.pickers_mut().pair.exchange_commit = false;
+    host.pickers_mut().catalog.pair.exchange_commit = false;
     feed_claim(
         host,
         ActionClaimEvent::ModelWritten {
@@ -519,7 +512,8 @@ fn apply_model(host: &mut dyn ops::HostOps, key: &str) -> bool {
             // A refused promotion writes nothing at all.
             return true;
         }
-        return exchange_ops(host, selected, &session, draft, Slot::Primary);
+        let variant = host.pickers().staged.get(key).cloned();
+        return exchange_ops(host, selected, &session, draft, Slot::Primary, variant);
     }
     supersede_exchange(host);
     let same = {
@@ -570,7 +564,7 @@ fn apply_fallback(host: &mut dyn ops::HostOps, key: &str) -> bool {
         supersede_exchange(host);
         return issue_fallback_write(host, &session, 0, None);
     }
-    let Some((id, provider, std_key)) = resolve_clicked(host, key) else { return false };
+    let Some((id, provider, _std_key)) = resolve_clicked(host, key) else { return false };
     let clicked = identity_of(&id, &provider);
     let primary_id = PairIdentity::of(&selected.model);
     let (fallback_id, enabled) = {
@@ -588,7 +582,8 @@ fn apply_fallback(host: &mut dyn ops::HostOps, key: &str) -> bool {
         if !admits_exchange(Some(&primary_id), fallback_id.as_ref(), Slot::Fallback, true, &clicked, enabled) {
             return true;
         }
-        return exchange_ops(host, selected, &session, draft, Slot::Fallback);
+        let variant = host.pickers().staged.get(key).cloned();
+        return exchange_ops(host, selected, &session, draft, Slot::Fallback, variant);
     }
     supersede_exchange(host);
     let variant = host
@@ -596,85 +591,59 @@ fn apply_fallback(host: &mut dyn ops::HostOps, key: &str) -> bool {
         .staged
         .get(key)
         .cloned()
-        .or_else(|| host.pickers().prefs.variant(&std_key).map(str::to_owned))
         .filter(|v| !v.is_empty())
         .unwrap_or_default();
     let target = ModelRef { id, provider, variant };
     issue_fallback_write(host, &session, 0, Some(target))
 }
 
-/// A fallback config write settled: settle the mirror, feed the machine, run effects.
-pub(super) fn complete_fallback_write(host: &mut dyn ops::HostOps, result: Result<(), ConfigWriteError>) {
-    let Some(pending) = host.pickers_mut().pair.pending.take() else { return };
-    let session = host.picker_scope();
-    if session.as_str() != &*pending.session {
-        host.pickers_mut().pair.optimistic = None;
-        feed_exchange(host, ExchangeEvent::TargetChanged);
-        return;
+/// Server jobs return through the checked-out server's mailbox. Only its
+/// matching head may settle, including when a catalog was retired and rebuilt.
+pub(super) fn complete_fallback_write(
+    host: &mut dyn ops::HostOps,
+    operation: u64,
+    result: Result<ConfigFallback, ConfigWriteError>,
+    readback: Option<ConfigFallback>,
+) {
+    let Some(write) = host.pickers().catalog.pair.pending.front().cloned() else { return };
+    if write.operation != operation { return }
+    let current = host.picker_scope() == &*write.session;
+    let selected = host.selection();
+    let pk = host.pickers();
+    let exact = current && pk.catalog.pair.pending.len() == 1
+        && crate::pair::exchange_holds_attempt(&pk.catalog.pair.phase, write.attempt)
+        && crate::pair::exchange_wrote_exactly(&pk.catalog.pair.phase, &pk.displayed_pair(&selected.model));
+    let cat = &mut *host.pickers_mut().catalog;
+    cat.pair.pending.pop_front();
+    let next = cat.pair.pending.front().cloned();
+    // Never cache a new value under the previous document's content ID.
+    cat.cache.active_config = 0;
+    if current {
+        if let Some(value) = result.as_ref().ok().cloned().or(readback) {
+            cat.fallback = value;
+        } else if result.as_ref().is_err_and(|e| e.outcome() == ConfigOutcome::Committed) {
+            cat.fallback = write.target.map_or(ConfigFallback::Disabled, ConfigFallback::Model);
+        }
     }
-    match result {
-        Ok(()) => {
-            let pk = host.pickers_mut();
-            pk.pair.optimistic = None;
-            pk.catalog.fallback = match &pending.target {
-                Some(model) => ConfigFallback::Model(model.clone()),
-                None => ConfigFallback::Disabled,
+    if let Err(error) = result {
+        let outcome = error.outcome();
+        if exact {
+            let visible = match &host.pickers().catalog.pair.phase {
+                ExchangePhase::Exchanging(held) => held.visible.primary,
+                ExchangePhase::Idle => true,
             };
-            if pending.attempt > 0 {
-                feed_exchange(host, ExchangeEvent::SlotChanged);
-            }
-        }
-        Err(error) => {
-            let outcome = error.outcome();
-            host.pickers_mut().pair.optimistic = None;
-            match outcome {
-                ConfigOutcome::Precommit => {
-                    if pending.attempt > 0 {
-                        observe_pair_inner(host, false);
-                        let visible_primary = match &host.pickers().pair.phase {
-                            ExchangePhase::Exchanging(held) => held.visible.primary,
-                            ExchangePhase::Idle => true,
-                        };
-                        let effects = feed_exchange(
-                            host,
-                            ExchangeEvent::WriteRejected {
-                                side: Slot::Fallback,
-                                attempt: pending.attempt,
-                                outcome,
-                            },
-                        );
-                        run_effects(host, effects, visible_primary, &error.to_string());
-                    }
-                    // Direct write: clearing the optimistic override is the owner-local rollback.
-                }
-                ConfigOutcome::Committed | ConfigOutcome::Ambiguous => {
-                    if pending.attempt > 0 {
-                        observe_pair_inner(host, false);
-                        let effects = feed_exchange(
-                            host,
-                            ExchangeEvent::WriteRejected {
-                                side: Slot::Fallback,
-                                attempt: pending.attempt,
-                                outcome,
-                            },
-                        );
-                        run_effects(host, effects, true, &error.to_string());
-                    }
-                    host.picker_refresh_fallback();
-                }
-            }
+            let effects = feed_exchange(host, ExchangeEvent::WriteRejected {
+                side: Slot::Fallback, attempt: write.attempt, outcome,
+            });
+            run_effects(host, effects, visible, &error.to_string());
+        } else {
+            host.picker_pair_report(outcome, &error.to_string());
         }
     }
-    observe_pair(host);
-}
-
-/// A reconciliation re-read settled: the source replaces the mirror, then the pair is
-/// re-observed against any exchange still in flight.
-pub(super) fn apply_refreshed_fallback(host: &mut dyn ops::HostOps, value: ConfigFallback) {
-    {
-        let pk = host.pickers_mut();
-        pk.pair.optimistic = None;
-        pk.catalog.fallback = value;
+    if let Some(next) = next {
+        if host.picker_write_fallback(next.operation, next.target) { return }
+        host.pickers_mut().catalog.pair.pending.clear();
     }
-    observe_pair(host);
+    feed_exchange(host, ExchangeEvent::SlotChanged);
+    host.picker_refresh_fallback();
 }

@@ -44,7 +44,7 @@ mod ops {
         fn picker_running(&self) -> Option<Selection>;
         fn picker_fallback_model(&self) -> Option<ModelRef>;
         fn picker_fallback_supported(&self) -> bool;
-        fn picker_write_fallback(&mut self, value: Option<ModelRef>) -> bool;
+        fn picker_write_fallback(&mut self, operation: u64, value: Option<ModelRef>) -> bool;
         fn picker_refresh_fallback(&mut self);
         fn picker_pair_report(&mut self, outcome: opencode_kit::client::ConfigOutcome, message: &str);
         fn picker_changed(&mut self, scope: &str);
@@ -85,7 +85,7 @@ mod ops {
         fn picker_running(&self) -> Option<Selection> { <S as PickerHost>::picker_running(self) }
         fn picker_fallback_model(&self) -> Option<ModelRef> { <S as PickerHost>::picker_fallback_model(self) }
         fn picker_fallback_supported(&self) -> bool { <S as PickerHost>::picker_fallback_supported(self) }
-        fn picker_write_fallback(&mut self, value: Option<ModelRef>) -> bool { <S as PickerHost>::picker_write_fallback(self, value) }
+        fn picker_write_fallback(&mut self, operation: u64, value: Option<ModelRef>) -> bool { <S as PickerHost>::picker_write_fallback(self, operation, value) }
         fn picker_refresh_fallback(&mut self) { <S as PickerHost>::picker_refresh_fallback(self); }
         fn picker_pair_report(&mut self, outcome: opencode_kit::client::ConfigOutcome, message: &str) { <S as PickerHost>::picker_pair_report(self, outcome, message); }
         fn picker_changed(&mut self, scope: &str) { <S as PickerHost>::picker_changed(self, scope); }
@@ -141,7 +141,7 @@ pub(super) fn drawer_item_visible(pk: &Pickers, item: &Item) -> bool {
 fn picker_active_ops(s: &dyn ops::HostOps) -> Option<String> {
     let items = s.picker_items();
     let pk = s.pickers();
-    if pk.open() == Some(Kind::Model) {
+    if pk.open().is_some_and(Kind::is_model) {
         if s.picker_uses_drawer(Kind::Model) {
             pk.active.resolve(items.iter().filter(|i| drawer_item_visible(pk, i)).map(|i| i.key.as_str()))
         } else {
@@ -222,10 +222,8 @@ pub trait PickerHost: Sized + 'static {
     /// Issue the fallback owner's config write (`None` disables fallback). Returns false
     /// when the host could not issue it at all; completion arrives through
     /// [`PickerHost::picker_fallback_write_done`].
-    fn picker_write_fallback(&mut self, _value: Option<ModelRef>) -> bool { false }
-    /// Re-read the effective config fallback from the server (reconciliation after a
-    /// committed/ambiguous/unconfirmed write); completion arrives through
-    /// [`PickerHost::picker_fallback_refreshed`].
+    fn picker_write_fallback(&mut self, _operation: u64, _value: Option<ModelRef>) -> bool { false }
+    /// Supersede any catalog read started before the last write.
     fn picker_refresh_fallback(&mut self) {}
     /// One report per failed exchange attempt, naming its classified outcome and the
     /// server's own explanation (`common.requestFailed` toast in the former web driver).
@@ -238,13 +236,11 @@ pub trait PickerHost: Sized + 'static {
         selection::observe_pair(self);
     }
     /// A fallback config write settled: run the pair driver over its outcome.
-    fn picker_fallback_write_done(&mut self, result: Result<(), opencode_kit::client::ConfigWriteError>) {
-        selection::complete_fallback_write(self, result);
+    fn picker_fallback_write_done(&mut self, operation: u64, result: Result<opencode_kit::client::ConfigFallback, opencode_kit::client::ConfigWriteError>, readback: Option<opencode_kit::client::ConfigFallback>) {
+        selection::complete_fallback_write(self, operation, result, readback);
     }
-    /// A reconciliation re-read settled: replace the catalog mirror and re-observe the pair.
-    fn picker_fallback_refreshed(&mut self, value: opencode_kit::client::ConfigFallback) {
-        selection::apply_refreshed_fallback(self, value);
-    }
+
+
     /// On a subagent's page: its session id and what it runs with. A reply to it always names
     /// its agent and model, so it carries on as itself.
     fn picker_subagent(&self) -> Option<(String, Selection)> { None }
@@ -292,7 +288,7 @@ pub trait PickerHost: Sized + 'static {
     /// Whether the open model overlay renders the preset popover rather than `DialogSelectModel`:
     /// provider-filtered opens (`opencode#69823`) always use the full searchable dialog.
     fn picker_uses_presets(&self) -> bool {
-        self.picker_model_presets() && self.pickers().provider_filter.is_none()
+        self.picker_model_presets() && self.pickers().provider_filter.is_none() && self.pickers().open() != Some(Kind::Fallback)
     }
     /// Reveal the numbered shortcuts while the platform modifier is held.
     fn picker_number_hints(&self) -> bool { false }
@@ -444,7 +440,7 @@ pub trait PickerHost: Sized + 'static {
                 // user hid it: an exchange must stay reachable (FR-024). It changes
                 // nothing about the model's stored visibility.
                 let primary_key = selection.model.key();
-                if items.iter().all(|item| item.key != primary_key)
+                if pk.search.text.is_empty() && items.iter().all(|item| item.key != primary_key)
                     && let Some(m) = pk.catalog.models.iter().find(|m| m.key.as_ref() == primary_key.as_str())
                 {
                     items.push(Item {
@@ -459,7 +455,11 @@ pub trait PickerHost: Sized + 'static {
                     });
                 }
                 let mut with_none = Vec::with_capacity(items.len() + 1);
-                with_none.push(Item::new("none", opencode_i18n::t!("ui.sessionTurn.status.fallback.none")));
+                if pk.search.text.is_empty() {
+                    let mut none = Item::new("none", opencode_i18n::t!("ui.sessionTurn.status.fallback.none"));
+                    none.group = Kind::Fallback.choose_label().to_owned();
+                    with_none.push(none);
+                }
                 with_none.extend(items);
                 PickerItems::from_vec(with_none)
             }
@@ -477,11 +477,15 @@ pub trait PickerHost: Sized + 'static {
         let pk = self.pickers();
         let m = pk.catalog.models.iter().find(|m| m.key.as_ref() == key).filter(|m| !m.variants.is_empty())?;
         let s = self.selection();
-        let current = s.model.id == m.id() && s.model.provider == m.provider();
-        let effort = pk.staged.get(key).cloned()
-            .or_else(|| current.then(|| s.model.variant.clone()))
-            // Any other model's is the one it would inherit (`select-dialog.tsx` `variant`).
-            .unwrap_or_else(|| pk.inherited_effort(&s.agent, &m.key));
+        let effort = pk.staged.get(key).cloned().unwrap_or_else(|| {
+            if pk.open() == Some(Kind::Fallback) {
+                if crate::model_key_eq(&s.model, key) { return s.model.variant.clone() }
+                return String::new();
+            }
+            if let opencode_kit::client::ConfigFallback::Model(other) = pk.fallback_displayed()
+                && crate::model_key_eq(&other, key) { return other.variant }
+            if crate::model_key_eq(&s.model, key) { s.model.variant.clone() } else { pk.inherited_effort(&s.agent, &m.key) }
+        });
         // A session can say "default" for no choice, as the effort trigger reads it.
         Some(if effort == "default" { String::new() } else { effort })
     }
@@ -507,7 +511,7 @@ pub trait PickerHost: Sized + 'static {
         // leaves the list where it is, as a row the pointer lit is not scrolled to when the
         // list reorders (official `search-list.tsx` `setActive(key, "pointer")`, opencode#65649).
         if by_pointer { pk.point(key.to_owned()) } else { pk.activate(key.to_owned()) }
-        let focused = pk.open() == Some(Kind::Model);
+        let focused = pk.open().is_some_and(Kind::is_model);
         pk.search.focused = focused;
     }
 
@@ -573,7 +577,7 @@ pub trait PickerHost: Sized + 'static {
         pk.collapsed_providers.clear();
         pk.hover = hover::Hover::fresh();
         pk.header_menu.close();
-        if pk.open() == Some(Kind::Model) {
+        if pk.open().is_some_and(Kind::is_model) {
             pk.active.clear();
         }
         self.apply_menu_effect(eff, tx);
@@ -583,7 +587,7 @@ pub trait PickerHost: Sized + 'static {
                 super::presets::actions::init_open(self);
             }
         }
-        if self.pickers().open() == Some(Kind::Model) && !self.picker_model_presets()
+        if self.pickers().open().is_some_and(Kind::is_model) && !self.picker_uses_presets()
             && let Some(key) = self.picker_active()
         {
             self.flyout_event(hover::machine::Event::Highlight { id: &key, option: None }, tx);
@@ -679,7 +683,7 @@ pub trait PickerHost: Sized + 'static {
         let used = keys::picker_keys(self, ev, tx);
         if used && self.pickers().open().is_some() {
             let open = self.pickers().open();
-            if open == was || open == Some(Kind::Model) { tx.instant(); } else { pop::motion::opening(self.knobs(), tx); }
+            if open == was || open.is_some_and(Kind::is_model) { tx.instant(); } else { pop::motion::opening(self.knobs(), tx); }
         } else if used && was.is_some() {
             // The trigger lets go of its open look at once, as Desktop's button-v2 has no transition.
             tx.color_motion(rune::Spring::NONE);

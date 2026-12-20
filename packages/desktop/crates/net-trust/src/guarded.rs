@@ -4,8 +4,8 @@ use ureq::unversioned::transport::{Buffers, ConnectionDetails, Connector, NextTi
 
 type Grant = Arc<dyn Fn() -> bool + Send + Sync>;
 
-pub fn guarded_agent(config: ureq::config::Config, grant: impl Fn() -> bool + Send + Sync + 'static) -> ureq::Agent {
-    let connector = Guarded(crate::connector_for(&config), Arc::new(grant));
+pub fn guarded_agent(config: ureq::config::Config, connector: crate::AgentConnector, grant: impl Fn() -> bool + Send + Sync + 'static) -> ureq::Agent {
+    let connector = Guarded(connector, Arc::new(grant));
     ureq::Agent::with_parts(config, connector, crate::resolver::DualStackResolver::default())
 }
 

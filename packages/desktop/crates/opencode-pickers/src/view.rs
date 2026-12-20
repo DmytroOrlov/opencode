@@ -388,14 +388,14 @@ fn wrap_button_face(
 ) -> El {
     // A new label resizes it and moves its neighbours in the choice, with no glide.
     let mut button = apply_trigger_label(button, kind.choose_label(), current)
-        .has_popup(if kind == Kind::Model || uses_drawer {
+        .has_popup(if kind.is_model() || uses_drawer {
             rune::HasPopup::Dialog
         } else {
             rune::HasPopup::Menu
         })
         .expanded(open_here)
         .motion(Spring::NONE);
-    if open_here && kind != Kind::Model {
+    if open_here && !kind.is_model() {
         button = button.fill(p.pressed).hover(Color::TRANSPARENT);
     }
     // Official wraps toolbar pickers in `<Tooltip placement="top">` with their shortcut keycaps,
@@ -484,7 +484,7 @@ fn open_gesture(kind: Kind, tx: &Tx) -> super::menu::Gesture {
 fn finish_open(pk: &Pickers, tx: &mut Tx) -> bool {
     match pk.open() {
         // Desktop's dialog is whole in the frame it opens (`context/dialog.tsx`).
-        Some(Kind::Model) => tx.instant(),
+        Some(Kind::Model | Kind::Fallback) => tx.instant(),
         Some(_) => return true,
         None => {}
     }
@@ -546,9 +546,9 @@ pub fn triggers<S: PickerHost>(s: &S, p: &Pal) -> Vec<El> {
 }
 
 /// The fallback trigger beside the model controls, when the host owns the config slot.
-fn push_fallback_trigger<S: PickerHost>(out: &mut Vec<El>, s: &S, p: &Pal) {
+pub fn push_fallback_trigger<S: PickerHost>(out: &mut Vec<El>, s: &S, p: &Pal) {
     if s.picker_fallback_supported() {
-        out.push(trigger(s, p, Kind::Fallback, &s.pickers().fallback_label(), p.muted, true).shrink().min_w(0.0));
+        out.push(trigger(s, p, Kind::Fallback, &s.pickers().fallback_label(&s.selection().model), p.muted, true).shrink().min_w(0.0));
     }
 }
 

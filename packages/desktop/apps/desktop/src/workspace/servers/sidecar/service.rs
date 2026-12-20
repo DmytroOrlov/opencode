@@ -558,7 +558,7 @@ pub(super) fn ensure(opts: &EnsureOptions<'_>, disposed: &AtomicBool) -> Result<
                 Decision::Reuse => {
                     pty_handoff::complete(opts.file, &svc.info);
                     let adopted_existing = !pool.owns_pid(svc.info.pid);
-                    return Ok(Discovered { owner: svc.info, endpoint: svc.endpoint, pid: svc.info.pid, version: svc.version, adopted_existing });
+                    return Ok(Discovered { pid: svc.info.pid, owner: svc.info, endpoint: svc.endpoint, version: svc.version, adopted_existing });
                 }
                 Decision::Replace { pty } => {
                     replaces = replaces.saturating_add(1);

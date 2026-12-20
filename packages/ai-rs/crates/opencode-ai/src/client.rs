@@ -57,6 +57,19 @@ pub struct RunOptions {
 }
 
 impl RunOptions {
+    fn executor(&self, base: &RequestExecutor, http: &HttpOptions) -> RequestExecutor {
+        let executor = base.with_dispatch(self.dispatch.clone());
+        let adaptive = http.splash_adaptive_sse_timeout == Some(true);
+        if !adaptive && self.sse_summary.is_none() {
+            return executor;
+        }
+        executor.with_adaptive(Some(crate::transport::AdaptiveSsePolicy {
+            adaptive,
+            endpoint: http.splash_adaptive_endpoint.clone(),
+            summary: self.sse_summary.clone(),
+        }))
+    }
+
     /// Create empty per-call run options.
     pub fn new() -> Self {
         Self::default()
@@ -277,7 +290,6 @@ impl Client {
         else {
             unreachable!("handled Test backend above");
         };
-        let executor = executor.clone().with_dispatch(options.dispatch.clone());
         match request.model.api().implementation.clone() {
             ApiImpl::CustomLanguage(custom) => {
                 validate_request(request)?;
@@ -298,21 +310,7 @@ impl Client {
                 let merged_http = resolved.model.http().merge(&resolved.http);
                 apply_request_auth(&resolved, &merged_http, &mut compiled.http_request).await?;
                 let timeouts = merged_http.timeout.unwrap_or_default();
-                // Adaptive SSE timing is a per-request opt-in on the merged HTTP options (the TS
-                // `splashAdaptiveSseTimeout`/`splashAdaptiveEndpoint`); a summary sink alone still gets an
-                // honest fixed-timing observation. The WebSocket fallback below clones this executor, so it
-                // carries the same policy.
-                let executor = if merged_http.splash_adaptive_sse_timeout == Some(true)
-                    || options.sse_summary.is_some()
-                {
-                    executor.with_adaptive(Some(crate::transport::AdaptiveSsePolicy {
-                        adaptive: merged_http.splash_adaptive_sse_timeout == Some(true),
-                        endpoint: merged_http.splash_adaptive_endpoint.clone(),
-                        summary: options.sse_summary.clone(),
-                    }))
-                } else {
-                    executor
-                };
+                let executor = options.executor(executor, &merged_http);
 
                 if let Some(ws_options) = options.websocket.as_ref() {
                     let Some(ws_source) = websocket.as_ref() else {
@@ -538,8 +536,10 @@ impl Client {
             opts.validate_for(protocol.id(), request.model.provider().as_str())?;
         }
         let prepared = prepare_request(&request, protocol.as_ref());
+        let http = prepared.model.http().merge(&prepared.http);
+        let executor = options.executor(executor, &http);
         compaction
-            .compact_endpoint(&prepared, executor, &options.middlewares)
+            .compact_endpoint(&prepared, &executor, &options.middlewares)
             .await
     }
 
@@ -604,8 +604,10 @@ impl Client {
             opts.validate_for(protocol.id(), request.model.provider().as_str())?;
         }
         let prepared = prepare_request(&request, protocol.as_ref());
+        let http = prepared.model.http().merge(&prepared.http);
+        let executor = options.executor(executor, &http);
         compaction
-            .compact_trigger(&prepared, executor, &options.middlewares, ws)
+            .compact_trigger(&prepared, &executor, &options.middlewares, ws)
             .await
     }
 
