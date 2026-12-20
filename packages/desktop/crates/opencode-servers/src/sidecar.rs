@@ -23,7 +23,7 @@ pub type ReplyId = u64;
 pub enum State {
     /// No service has been reached yet.
     Connecting { attempt: Attempt, waiters: Vec<ReplyId> },
-    /// `data` is the active service; a probed one is still verified by `attempt`'s ensure.
+    /// Only a checked service reaches Ready.
     Ready { attempt: Attempt, data: HttpBase },
     /// Requests keep using `data` until the reconnect replaces it. `waiters` asked to reconnect
     /// and share its outcome; `joiners` opened a window meanwhile, and a failed reconnect answers
@@ -75,12 +75,9 @@ pub enum Event {
     ConnectionRequested(ReplyId),
     ReconnectRequested(ReplyId),
     WaiterCancelled(ReplyId),
-    ProbeSucceeded { attempt: Attempt, data: HttpBase },
     ConnectSucceeded { attempt: Attempt, data: HttpBase },
     ConnectFailed { attempt: Attempt, error: String },
     ConnectDenied { attempt: Attempt, denial: Denial },
-    VerifySucceeded { attempt: Attempt, data: HttpBase },
-    VerifyFailed { attempt: Attempt, error: String },
     VerifyDenied { attempt: Attempt, denial: Denial },
     Disposed,
 }
@@ -89,7 +86,6 @@ pub enum Event {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     Connect { attempt: Attempt, mode: ConnectMode },
-    Verify { attempt: Attempt },
     /// The active service changed: every window moves to it.
     Publish(HttpBase),
     /// A classified refusal revokes the accepted generation synchronously, before any
@@ -200,14 +196,6 @@ fn connecting(state: &mut State, event: Event) -> Effects<Effect> {
             waiters.retain(|w| *w != r);
             Effects::none()
         }
-        Event::ProbeSucceeded { attempt: a, data } if a == attempt => {
-            let waiters = std::mem::take(waiters);
-            *state = State::Ready { attempt, data: data.clone() };
-            let mut fx = Effects::one(Effect::Publish(data.clone()));
-            fx.extend(resolve(waiters, &data));
-            fx.push(Effect::Verify { attempt });
-            fx
-        }
         Event::ConnectSucceeded { attempt: a, data } if a == attempt => {
             let waiters = std::mem::take(waiters);
             *state = State::Ready { attempt, data: data.clone() };
@@ -233,7 +221,7 @@ fn connecting(state: &mut State, event: Event) -> Effects<Effect> {
 
 /// `reconnecting` (`:160-196`).
 fn reconnecting(state: &mut State, event: Event) -> Effects<Effect> {
-    let State::Reconnecting { attempt, data, waiters, joiners } = state else { return Effects::none() };
+    let State::Reconnecting { attempt, data: _, waiters, joiners } = state else { return Effects::none() };
     let attempt = *attempt;
     match event {
         Event::ReconnectRequested(r) => {
@@ -251,9 +239,7 @@ fn reconnecting(state: &mut State, event: Event) -> Effects<Effect> {
         }
         Event::ConnectSucceeded { attempt: a, data: next } if a == attempt => {
             let mut fx = Effects::none();
-            if *data != next {
-                fx.push(Effect::Publish(next.clone()));
-            }
+            fx.push(Effect::Publish(next.clone()));
             let replies = [std::mem::take(waiters), std::mem::take(joiners)].concat();
             fx.extend(resolve(replies, &next));
             *state = State::Ready { attempt, data: next };
@@ -261,7 +247,7 @@ fn reconnecting(state: &mut State, event: Event) -> Effects<Effect> {
         }
         // A classified refusal revokes the accepted endpoint for every caller: no cached
         // data survives it, joiners included (`background-service-machine.ts` reconnecting).
-        Event::ConnectDenied { attempt: a, denial } if a == attempt => {
+        Event::ConnectDenied { attempt: a, denial } | Event::VerifyDenied { attempt: a, denial } if a == attempt => {
             let waiters = std::mem::take(waiters);
             let joiners = std::mem::take(joiners);
             *state = State::Failed { attempt, error: denial.error.clone(), last: None };
@@ -269,14 +255,10 @@ fn reconnecting(state: &mut State, event: Event) -> Effects<Effect> {
             fx.extend(reject([waiters, joiners].concat(), &denial.error));
             fx
         }
-        // A window that only asked for the connection still gets the last service; only the
-        // windows that asked to reconnect see the failure (`:190-195`).
         Event::ConnectFailed { attempt: a, error } if a == attempt => {
-            let (data, waiters, joiners) = (data.clone(), std::mem::take(waiters), std::mem::take(joiners));
-            let mut fx = resolve(joiners, &data);
-            fx.extend(reject(waiters, &error));
-            *state = State::Failed { attempt, error, last: Some(data) };
-            fx
+            let replies = [std::mem::take(waiters), std::mem::take(joiners)].concat();
+            *state = State::Failed { attempt, error: error.clone(), last: None };
+            reject(replies, &error)
         }
         _ => Effects::none(),
     }
@@ -299,12 +281,6 @@ fn ready(state: &mut State, event: Event) -> Effects<Effect> {
             let error = denial.error.clone();
             *state = State::Failed { attempt: *attempt, error, last: None };
             Effects::one(Effect::Deny(denial))
-        }
-        // `ensure` replaced the probed service (it had exited or was incompatible): move every
-        // window to it. A failed verification keeps the probed one, which answered the probe.
-        Event::VerifySucceeded { attempt: a, data: next } if a == *attempt && next != *data => {
-            *data = next.clone();
-            Effects::one(Effect::Publish(next))
         }
         _ => Effects::none(),
     }

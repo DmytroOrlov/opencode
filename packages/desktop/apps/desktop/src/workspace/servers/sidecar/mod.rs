@@ -3,8 +3,7 @@
 //! background-service-machine.ts, sidecar-probe.ts).
 //!
 //! Driven by the explicit opencode_servers::sidecar state machine:
-//! - On launch, probes service.json for an already-running compatible service; if found, adopts
-//!   it immediately and verifies/upgrades it in the background.
+//! - Every acquisition verifies the registered owner before publishing an endpoint.
 //! - If none is running (or the registered service is dead/incompatible), spawns
 //!   opencode serve --service detached via service::ensure and waits for it to register and
 //!   answer /api/info.
@@ -50,6 +49,7 @@ enum VersionPolicy {
 }
 
 struct ConnectedService {
+    owner: (PathBuf, probe::Info),
     http: HttpBase,
     adopted: Option<version_notice::AdoptedService>,
     bundled_version: Option<String>,
@@ -61,7 +61,7 @@ enum DispatchMeta {
     RestartFailed(version_notice::RestartError),
 }
 
-type WaiterReply = Result<(HttpBase, (u64, u64)), String>;
+type WaiterReply = Result<(Server, (u64, u64)), String>;
 
 struct Inner {
     state: machine::State,
@@ -135,6 +135,7 @@ pub fn disable() {
         let notice_changed = {
             let mut inner = m.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             inner.active = false;
+            inner.admission.retire();
             let old = std::mem::replace(&mut inner.cancel, Arc::new(AtomicBool::new(false)));
             old.store(true, Ordering::Release);
             inner.published = None;
@@ -230,28 +231,6 @@ pub fn login_env() -> Option<BTreeMap<String, String>> {
     shell_env::login_env()
 }
 
-/// Bundled CLI version required before adopting `service.json` ahead of [`connection`].
-pub(crate) fn bundled_probe_version() -> Option<String> {
-    let (reuse, isolated) = server_flags();
-    if reuse || isolated { None } else { cli::bundled_probe_version() }
-}
-
-/// Registration `service.json` path from the cached login-shell env (never spawns a shell).
-pub(crate) fn registration_file_cached() -> Option<PathBuf> {
-    let (reuse, isolated) = server_flags();
-    registration_file(reuse, isolated, Some(&shell_env::cached_service_env(isolated)))
-}
-
-/// Rejects `head_start` candidates conflicting with a published sidecar or `bundled_probe_version`.
-pub(crate) fn head_start_matches(candidate: &Server) -> bool {
-    if let Some(cur) = current() && (cur.base != candidate.base || cur.auth_header() != candidate.auth_header()) {
-        return false;
-    }
-    let Some(required) = bundled_probe_version() else { return true };
-    registration_file_cached()
-        .is_some_and(|file| probe::registration_matches(&file, &candidate.base, candidate.auth_header(), &required))
-}
-
 /// Whether a managed sidecar connect or reconnect attempt is currently in flight.
 pub(crate) fn is_starting() -> bool {
     let Some(m) = MANAGER.get() else { return false };
@@ -263,8 +242,18 @@ pub(crate) fn is_starting() -> bool {
 pub fn current() -> Option<Server> {
     let m = MANAGER.get()?;
     let inner = m.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if inner.admission.current_epoch().is_retired() { return None }
     let http = inner.published.clone()?;
     Some(admission::stamped_server(&inner, &http))
+}
+
+pub(super) fn matches_owner(server: &Server, pid: Option<u32>) -> bool {
+    let Some(m) = MANAGER.get() else { return false };
+    let inner = m.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    server.admission_epoch().is_some_and(|epoch| Arc::ptr_eq(&epoch, &inner.admission.current_epoch()))
+        && inner.admission.owner.as_ref().is_some_and(|(file, info)| {
+            Some(info.pid) == pid && probe::registered(file, info)
+        })
 }
 
 /// Monotonic version bumped whenever Effect::Publish updates the active sidecar endpoint.
@@ -360,6 +349,8 @@ fn restart_bundled() {
         inner.active = true;
         let old = std::mem::replace(&mut inner.cancel, Arc::new(AtomicBool::new(false)));
         old.store(true, Ordering::Release);
+        inner.admission.retire();
+        inner.published = None;
         for effect in inner.state.reset("Restarting local background service") {
             if let Effect::Reject { replies, error } = effect {
                 for id in replies {
@@ -401,7 +392,9 @@ pub fn dispose() {
     let Some(m) = MANAGER.get() else { return };
     m.disposed.store(true, Ordering::Release);
     {
-        let inner = m.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut inner = m.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        inner.admission.retire();
+        inner.published = None;
         inner.cancel.store(true, Ordering::Release);
     }
     dispatch(m, Event::Disposed);
@@ -411,24 +404,20 @@ pub fn dispose() {
 /// turned off "Keep running in the background" (`packages/desktop/src/main/service/background-service.ts:48-57`,
 /// `opencode#66499`). Never stops a reused development server.
 pub fn shutdown_on_quit(stop_service: bool) {
+    let owner = MANAGER.get().and_then(|m| {
+        let inner = m.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        (!inner.admission.current_epoch().is_retired()).then(|| inner.admission.owner.clone()).flatten()
+    });
     dispose();
     if !stop_service || !managed() {
         return;
     }
-    let (reuse, isolated) = server_flags();
-    // A reused development server belongs to whoever started it (`background-service.ts:123`).
-    if reuse {
-        return;
-    }
-    let env = shell_env::cached_service_env(isolated);
-    let Some(file) = registration_file(false, isolated, Some(&env)) else { return };
-    if let Err(err) = service::stop(&file, service::PtyMode::Clear, service::QUIT_TIMING) {
+    let (reuse, _) = server_flags();
+    if reuse { return }
+    let Some((file, info)) = owner else { return };
+    if let Err(err) = service::stop_owner(&file, &info, service::PtyMode::Clear, service::QUIT_TIMING) {
         eprintln!("opencode-rune: failed to stop local background service on quit: {err}");
     }
-}
-
-fn server_from_http(m: &Manager, http: &HttpBase) -> Server {
-    admission::stamped(m, http)
 }
 
 fn manager() -> &'static Manager {
@@ -486,7 +475,14 @@ fn request(is_reconnect: bool) -> Result<(Server, (u64, u64)), String> {
     dispatch(m, event);
     rx.recv()
         .unwrap_or_else(|_| Err(machine::DISPOSED_ERROR.into()))
-        .map(|(http, tokens)| (server_from_http(m, &http), tokens))
+        .and_then(|(server, tokens)| {
+            let owner = m.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).admission.owner.clone();
+            if !owner.is_some_and(|(file, info)| probe::registered(&file, &info)) {
+                admission::deny_current(&server, machine::Denial::new(required_mode(), None));
+            }
+            if server.admission_retired() { return Err("Local service admission retired".into()) }
+            Ok((server, tokens))
+        })
 }
 
 fn dispatch(m: &Manager, event: Event) {
@@ -494,22 +490,28 @@ fn dispatch(m: &Manager, event: Event) {
 }
 
 fn dispatch_with(m: &Manager, event: Event, meta: DispatchMeta) {
-    let mut replies_ok: Vec<(mpsc::Sender<WaiterReply>, HttpBase)> = Vec::new();
+    let mut replies_ok: Vec<(mpsc::Sender<WaiterReply>, Server)> = Vec::new();
     let mut replies_err: Vec<(mpsc::Sender<WaiterReply>, String)> = Vec::new();
     let mut connects: Vec<(Attempt, ConnectMode)> = Vec::new();
-    let mut verifies: Vec<Attempt> = Vec::new();
     let mut should_wake = false;
 
     let (cancel, resolved_tokens) = {
         let mut inner = m.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut published_now = false;
+        let event = match (&meta, &event) {
+            (DispatchMeta::Connected(c), Event::ConnectSucceeded { attempt, .. })
+                if !probe::registered(&c.owner.0, &c.owner.1) => Event::ConnectDenied {
+                    attempt: *attempt, denial: machine::Denial::new(required_mode(), None),
+                },
+            _ => event,
+        };
         let fx = machine::step(&mut inner.state, event);
         for effect in fx {
             match effect {
                 Effect::Connect { attempt, mode } => connects.push((attempt, mode)),
-                Effect::Verify { attempt } => verifies.push(attempt),
                 Effect::Publish(data) => {
-                    inner.admission.accept();
+                    let DispatchMeta::Connected(c) = &meta else { unreachable!() };
+                    inner.admission.accept(c.owner.clone());
                     inner.published = Some(data);
                     let next_ver = inner.published_version.wrapping_add(1);
                     inner.published_version = next_ver;
@@ -517,10 +519,10 @@ fn dispatch_with(m: &Manager, event: Event, meta: DispatchMeta) {
                     published_now = true;
                     should_wake = true;
                 }
-                Effect::Deny(denial) => {
+                Effect::Deny(_) => {
                     // Synchronous revocation before any waiter is rejected below: the
                     // accepted generation dies now, whoever still holds its clients.
-                    inner.admission.deny(denial);
+                    inner.admission.retire();
                     inner.published = None;
                     let next_ver = inner.published_version.wrapping_add(1);
                     inner.published_version = next_ver;
@@ -530,7 +532,7 @@ fn dispatch_with(m: &Manager, event: Event, meta: DispatchMeta) {
                 Effect::Resolve { replies, data } => {
                     for id in replies {
                         if let Some(tx) = inner.waiters.remove(&id) {
-                            replies_ok.push((tx, data.clone()));
+                            replies_ok.push((tx, admission::stamped_server(&inner, &data)));
                         }
                     }
                 }
@@ -595,30 +597,11 @@ fn dispatch_with(m: &Manager, event: Event, meta: DispatchMeta) {
     for (attempt, mode) in connects {
         admission::spawn_connect(attempt, mode, VersionPolicy::Standard, cancel.clone());
     }
-    for attempt in verifies {
-        admission::spawn_verify(attempt, cancel.clone());
-    }
 }
 
-/// Fast non-spawning initial probe (packages/desktop/src/main/service/sidecar-probe.ts,
-/// background-service.ts:44-50).
-fn probe_initial() -> Option<ConnectedService> {
-    let (reuse, isolated) = server_flags();
-    let file = registration_file_cached()?;
-    let required = bundled_probe_version();
-    let found = service::discover(&file, required.as_deref())?;
-    let password = found.endpoint.password.filter(|p| !p.is_empty())?;
-    let origin = service::normalize_origin(&found.endpoint.url)?;
-    let bundled_version = if reuse { None } else { cli::resolve_version_fast(isolated) };
-    let adopted = found.version.map(|version| version_notice::AdoptedService {
-        pid: Some(found.pid),
-        version,
-    });
-    Some(ConnectedService {
-        http: HttpBase::new(origin).with_password(password),
-        adopted,
-        bundled_version,
-    })
+pub(super) fn required_mode() -> opencode_kit::servers::probe::TlsCaMode {
+    use opencode_kit::servers::probe::TlsCaMode;
+    if net_trust::system_ca() { TlsCaMode::System } else { TlsCaMode::Bundled }
 }
 
 fn server_flags() -> (bool, bool) {
@@ -678,6 +661,7 @@ fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBoo
     };
 
     let mut command = resolved.command.clone();
+    if net_trust::system_ca() { command.push("--tls-ca-mode=system".into()); }
     command.push("serve".into());
     command.push("--service".into());
     if isolated {
@@ -694,7 +678,7 @@ fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBoo
             &service::EnsureOptions {
                 file: &file,
                 version: req_version,
-                required_tls_ca_mode: opencode_kit::servers::probe::TlsCaMode::Bundled,
+                required_tls_ca_mode: required_mode(),
                 command: &command,
                 env: &env,
                 timing: service::DEFAULT_TIMING,
@@ -734,6 +718,7 @@ fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBoo
         version,
     });
     Ok(ConnectedService {
+        owner: (file, discovered.owner),
         http: HttpBase::new(origin).with_password(password),
         adopted,
         bundled_version,

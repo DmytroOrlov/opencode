@@ -110,9 +110,11 @@ pub(in crate::client) fn dial_sse(server: &Server) -> Result<ConnectedSse, WireE
         req.push_str("\r\n");
     }
     req.push_str("\r\n");
+    if server.admission_retired() { return Err(down(WireKind::AuthorityRetired)) }
     write_all_deadline(&mut transport, req.as_bytes(), deadline)?;
 
     let (head, leftover) = read_final_response_head(&mut transport, deadline)?;
+    if server.admission_retired() { return Err(down(WireKind::AuthorityRetired)) }
     let chunk_state = if head.chunked {
         ChunkState::chunked()
     } else {

@@ -190,6 +190,10 @@ pub fn initial_server() -> Server {
     // references can initialize a server location and count it as a project visit. A shared
     // reader must therefore take ordinary message payloads, including for the initial page.
     let server = Server::new(&explicit.unwrap_or_else(opencode_kit::client::default_server));
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::servers::sidecar::managed() {
+        return crate::servers::sidecar::current().unwrap_or_else(|| server.pending_admission());
+    }
     if !crate::servers::has_explicit_server() && !crate::servers::local_server_disabled() && !deferred() {
         opencode_kit::local_service::discover_local_server(&server)
     } else {
@@ -370,7 +374,8 @@ static HEAD: std::sync::Mutex<Option<Head>> = std::sync::Mutex::new(None);
 #[cfg(not(target_arch = "wasm32"))]
 pub fn head_start() {
     // As `App::load` decides a live window, and `spawn_probe_waking` that it discovers its server.
-    if crate::servers::has_explicit_server()
+    if crate::servers::sidecar::managed()
+        || crate::servers::has_explicit_server()
         || crate::servers::local_server_disabled()
         || crate::arg("--fixture").is_some()
         || crate::demo::requested()
@@ -383,7 +388,6 @@ pub fn head_start() {
         procwatch::alloc::tag_thread("desktop.server_sse");
         let default = Server::new(&opencode_kit::client::default_server());
         let candidate = opencode_kit::local_service::registered(&default)
-            .filter(|c| !crate::servers::sidecar::managed() || crate::servers::sidecar::head_start_matches(c))
             .filter(Server::reachable);
         reached.send(candidate.clone()).ok();
         let Some(candidate) = candidate else { return };
@@ -450,8 +454,11 @@ pub(super) fn supersede_stale_sidecar(s: &mut App, ready: &Ready, grace: Duratio
     if !crate::servers::runtime::active(s).is_sidecar() || crate::servers::local_server_disabled() || !crate::servers::sidecar::managed() {
         return None;
     }
-    let published = crate::servers::sidecar::current()?;
-    if ready.server.as_ref().is_some_and(|a| a.base == published.base && a.auth_header() == published.auth_header()) {
+    let Some(published) = crate::servers::sidecar::current() else {
+        return ready.first.as_ref().is_some_and(Result::is_ok)
+            .then(|| spawn_probe(s, false, false, grace, false));
+    };
+    if ready.server.as_ref().is_some_and(|a| a.base == published.base && crate::servers::runtime::same_admission(a, &published) && !a.admission_retired()) {
         return None;
     }
     s.launch.early_page = None;
@@ -523,20 +530,17 @@ pub(super) fn spawn_probe_waking(s: &App, beta_tabs: bool, fallback_fixture: boo
         let work = move || {
             let notify = || { if let Some(w) = &wake { w(); } };
             let mut registered_up = None;
-            if let Some(head) = head && let Ok(reach) = head.reach.recv() {
-                let managed = crate::servers::sidecar::managed();
-                if !managed { registered_up = Some(reach.is_some()); }
+            if !crate::servers::sidecar::managed() && let Some(head) = head && let Ok(reach) = head.reach.recv() {
+                registered_up = Some(reach.is_some());
                 let candidate = reach.and_then(|head_srv| {
                     opencode_kit::local_service::registered(&server)
                         .filter(|c| c.base == head_srv.base && c.auth_header() == head_srv.auth_header())
-                        .filter(|c| !managed || crate::servers::sidecar::head_start_matches(c))
                 });
                 if let Some(candidate) = candidate {
                     took.set(Instant::now()).ok();
                     notify();
                     let early = ask_page(&candidate, page.clone());
                     if let Ok(first @ Ok(_)) = head.first.recv()
-                        && (!managed || crate::servers::sidecar::head_start_matches(&candidate))
                     {
                         let beta_tabs = beta_tabs.then(crate::tabs::from_beta).flatten();
                         out.send(Ready { server: Some(candidate), beta_tabs, first: Some(first), page: early }).ok();
@@ -552,21 +556,7 @@ pub(super) fn spawn_probe_waking(s: &App, beta_tabs: bool, fallback_fixture: boo
             };
             let (actual, reached, start_err) = match sidecar_result {
                 Some(Ok(actual)) => (actual, true, None),
-                Some(Err(err)) => {
-                    if crate::servers::sidecar::bundled_probe_version().is_none() {
-                        let mut plain = Server::anonymous(opencode_kit::client::DEFAULT_SERVER);
-                        if let Some(pw) = std::env::var_os("OPENCODE_SERVER_PASSWORD")
-                            .and_then(|v| v.into_string().ok())
-                            .filter(|p| !p.is_empty())
-                        {
-                            plain = plain.with_password(&pw);
-                        }
-                        let (actual, reached) = probe(&plain, false, Duration::ZERO, None);
-                        (actual, reached, Some(err))
-                    } else {
-                        (server.clone(), false, Some(err))
-                    }
-                }
+                Some(Err(err)) => (server.clone().pending_admission(), false, Some(err)),
                 None if !discover_local => (server.clone(), true, None),
                 None => {
                     let (actual, reached) = probe(&server, discover_local, grace, registered_up);

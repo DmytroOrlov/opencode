@@ -515,6 +515,7 @@ pub(crate) fn rune_app(spec: AppSpec<App>) -> rune::App<App> {
 /// Runs the native desktop application entrypoint.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_native() {
+    net_trust::system_ca();
     // Short-lived Windows self-trampoline for detached server spawning: exits before any runtime init.
     #[cfg(windows)]
     servers::sidecar::trampoline::run_if_asked();

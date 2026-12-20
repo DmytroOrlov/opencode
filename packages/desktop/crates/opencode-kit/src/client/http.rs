@@ -126,7 +126,7 @@ pub(crate) fn loopback(base: &str) -> bool {
 
 /// The agent a server's requests share (connections kept alive between them). A plain `http://`
 /// base (the local server) reads no certificate store (`net_trust::agent_config_for`).
-pub(crate) fn agent_for(base: &str) -> ureq::Agent {
+fn agent_for(base: &str, _server: &Server) -> ureq::Agent {
     let config = net_trust::agent_config_for(base)
         .http_status_as_error(false)
         .max_redirects(0)
@@ -136,6 +136,10 @@ pub(crate) fn agent_for(base: &str) -> ureq::Agent {
         .max_idle_connections(MAX_IDLE_CONNECTIONS_PER_SERVER)
         .max_idle_connections_per_host(MAX_IDLE_CONNECTIONS_PER_SERVER);
     let config = if loopback(base) { config.proxy(None) } else { config };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(epoch) = _server.admission_epoch() {
+        return net_trust::guarded_agent(config.build(), move || !epoch.is_retired());
+    }
     net_trust::build_agent(config.build())
 }
 
@@ -159,12 +163,12 @@ impl Server {
     /// thread, so an `https` server's first use reads the certificate store there, not where the
     /// server was named.
     pub(crate) fn agent(&self) -> std::borrow::Cow<'_, ureq::Agent> {
-        let (cached_base, agent) = self.agent.get_or_init(|| (self.base.clone(), agent_for(&self.base)));
+        let (cached_base, agent) = self.agent.get_or_init(|| (self.base.clone(), agent_for(&self.base, self)));
         if *cached_base == self.base {
             std::borrow::Cow::Borrowed(agent)
         } else {
             // Defensive fallback if an external embedder mutated `pub base` after construction.
-            std::borrow::Cow::Owned(agent_for(&self.base))
+            std::borrow::Cow::Owned(agent_for(&self.base, self))
         }
     }
 
@@ -210,9 +214,18 @@ impl Server {
         self.transport.flight.bump_generation();
     }
 
+    /// A managed slot exists before acquisition, but cannot issue requests.
+    pub fn pending_admission(self) -> Self {
+        let epoch = std::sync::Arc::new(AdmissionEpoch::new());
+        epoch.retire();
+        self.with_admission(epoch)
+    }
+
     /// This client stamped with a managed admission epoch: every request checks the
     /// epoch before sending, and a retired epoch refuses locally (see `exchange`).
     pub fn with_admission(mut self, epoch: std::sync::Arc<AdmissionEpoch>) -> Self {
+        self.agent = Default::default();
+        self.transport = Default::default();
         self.admission = Some(epoch);
         self
     }
@@ -222,7 +235,7 @@ impl Server {
     pub fn admission_epoch(&self) -> Option<std::sync::Arc<AdmissionEpoch>> { self.admission.clone() }
 
     /// Whether this client's managed admission generation was permanently retired.
-    pub(crate) fn admission_retired(&self) -> bool {
+    pub fn admission_retired(&self) -> bool {
         self.admission.as_ref().is_some_and(|epoch| epoch.is_retired())
     }
 
@@ -238,6 +251,14 @@ impl Server {
         if self.admission_retired() {
             return Err(WireError::new(method, path, crate::wire_error::WireKind::AuthorityRetired));
         }
+        let result = self.exchange_admitted(method, path, body, timeout, headers, limit).await;
+        if self.admission_retired() {
+            return Err(WireError::new(method, path, WireKind::AuthorityRetired));
+        }
+        result
+    }
+
+    async fn exchange_admitted(&self, method: &'static str, path: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)], limit: u64) -> Result<Answer, WireError> {
         let url = self.endpoint_url(path);
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -308,6 +329,7 @@ impl Server {
     #[allow(clippy::too_many_arguments)]
     async fn exchange_once(&self, method: &'static str, path: &str, url: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)], limit: u64, #[cfg(not(target_arch = "wasm32"))] cache: Option<(&super::flight::RequestKey, Option<&str>)>) -> Result<Answer, WireError> {
         let fail = |kind| WireError::new(method, path, kind);
+        if self.admission_retired() { return Err(fail(WireKind::AuthorityRetired)) }
         let a = self.agent();
         #[cfg(not(target_arch = "wasm32"))]
         let sent = match (method, body) {

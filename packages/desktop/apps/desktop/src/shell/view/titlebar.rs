@@ -138,7 +138,9 @@ pub(super) fn titlebar(s: &App, p: &Pal, cx: &mut Cx<App>) -> Option<El> {
             toggle_button(s, p, false, false)
         };
         let mut built = bar.leading(toggle);
-        built = built.trailing(titlebar_trailing(p, crate::plugin_host::titlebar_items(s, p)));
+        if let Some(items) = crate::plugin_host::titlebar_items(s, p) {
+            built = built.trailing(items);
+        }
         return Some(built.build(&crate::palette::kit(p)).window_drag_thresholded());
     }
     // `-me-0.5`: the first tab's avatar 10 from Search, past the row's gap and the tab's own inset (#63108).
@@ -180,7 +182,7 @@ pub(super) fn titlebar(s: &App, p: &Pal, cx: &mut Cx<App>) -> Option<El> {
         Some(pins) => bar.leading(pins.no_window_drag()),
         None => bar,
     };
-    bar = bar.trailing(titlebar_trailing(p, crate::plugin_host::titlebar_items(s, p)));
+    bar = bar.trailing(titlebar_trailing(s, p, crate::plugin_host::titlebar_items(s, p)));
     Some(bar.tabs(strip).build(&crate::palette::kit(p)).window_drag_thresholded())
 }
 
@@ -188,13 +190,13 @@ pub(super) fn titlebar(s: &App, p: &Pal, cx: &mut Cx<App>) -> Option<El> {
 /// attesting the current server's verified trust set. The badge is always present on the
 /// wide titlebar (unknown until the server attests a mode); narrow rows omit it, mirroring
 /// the web titlebar's `!mobile()` gate. The 12pt inset rides the whole cluster.
-fn titlebar_trailing(p: &Pal, items: Option<El>) -> El {
+fn titlebar_trailing(s: &App, p: &Pal, items: Option<El>) -> El {
     let cluster = row()
         .key("titlebar-trailing")
         .gap(6.0)
         .center_y()
         .children(items)
-        .child(ca_badge(p));
+        .child(ca_badge(s, p));
     match ui_direction() {
         rune::Direction::Rtl => cluster.ml(12.0),
         _ => cluster.mr(12.0),
@@ -205,9 +207,9 @@ fn titlebar_trailing(p: &Pal, items: Option<El>) -> El {
 /// success, system is warning, and anything unattested — no server, no probe answer, an
 /// unrecognized mode — is danger/unknown. The mode comes only from the server's own
 /// `/api/info` attestation retained in server health, never from the connection itself.
-fn ca_badge(p: &Pal) -> El {
+fn ca_badge(s: &App, p: &Pal) -> El {
     use opencode_kit::servers::probe::TlsCaMode;
-    let mode = crate::servers::runtime::tls_ca_mode(&crate::servers::runtime::current());
+    let mode = crate::servers::runtime::tls_ca_mode(crate::servers::runtime::active(s));
     let (label, description, ink) = match mode {
         Some(TlsCaMode::Bundled) => (
             t!("server.tlsCa.mode.bundled"),

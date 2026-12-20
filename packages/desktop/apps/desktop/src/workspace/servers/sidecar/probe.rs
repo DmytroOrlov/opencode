@@ -125,15 +125,6 @@ pub(super) fn auth_header(password: Option<&str>) -> Option<String> {
     Some(format!("Basic {encoded}"))
 }
 
-/// same() (`packages/client/src/service-probe.ts:44-46`).
-pub(super) fn same_info(left: &Info, right: &Info) -> bool {
-    left.id == right.id && left.version == right.version && left.url == right.url && left.pid == right.pid
-}
-
-pub(super) fn same_registration(left: &Info, right: &Info) -> bool {
-    same_info(left, right) && left.password == right.password
-}
-
 /// matchesVersion() (`packages/client/src/service-version.ts:3-8`).
 pub(super) fn matches_version(version: Option<&str>, required: Option<&str>) -> bool {
     let Some(req) = required else { return true };
@@ -165,22 +156,8 @@ pub(super) fn decide(service: &LocalService, required_version: Option<&str>, req
     }
 }
 
-/// Validates that `file` (`service.json`) registers the same local endpoint (`base`, `auth`)
-/// and exact `required_version`, so `launch::head_start` never adopts an outdated pre-update daemon.
-pub(super) fn registration_matches(
-    file: &Path,
-    base: &str,
-    auth: Option<&str>,
-    required_version: &str,
-) -> bool {
-    let Some(info) = read_info(file) else { return false };
-    if !matches_version(info.version.as_deref(), Some(required_version)) {
-        return false;
-    }
-    if auth_header(info.password.as_deref()).as_deref() != auth {
-        return false;
-    }
-    normalize_origin(&info.url).as_deref() == Some(base)
+pub(super) fn registered(file: &Path, info: &Info) -> bool {
+    read_info(file).as_ref() == Some(info)
 }
 
 /// Reads and parses `service.json`.
@@ -221,64 +198,49 @@ impl ProbeAgent {
 
 pub(super) enum ProbeOutcome {
     Service(Box<LocalService>),
-    TimedOut,
-    AuthRejected,
-    NonOpenCodeError,
+    Refused,
     Unavailable,
 }
 
 /// probeResult() (`packages/client/src/service-probe.ts:48-87`).
 pub(super) fn probe_result(info: &Info, agent: &mut ProbeAgent) -> ProbeOutcome {
     let Some(origin) = normalize_origin(&info.url) else {
-        return ProbeOutcome::Unavailable;
+        return ProbeOutcome::Refused;
     };
     let endpoint = Endpoint { url: origin.clone(), password: info.password.clone() };
     let mut req = agent.for_origin(&origin).get(format!("{origin}/api/info"));
     let sent_auth = auth_header(info.password.as_deref());
-    if let Some(auth) = &sent_auth {
-        req = req.header("Authorization", auth);
-    }
+    let Some(auth) = sent_auth else { return ProbeOutcome::Refused };
+    if info.pid == 0 { return ProbeOutcome::Refused }
+    req = req.header("Authorization", auth);
     let mut resp = match req.call() {
         Ok(r) => r,
-        Err(ureq::Error::Timeout(_)) => return ProbeOutcome::TimedOut,
-        Err(_) => return ProbeOutcome::Unavailable,
+        Err(ureq::Error::Io(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => return ProbeOutcome::Unavailable,
+        Err(_) => return ProbeOutcome::Refused,
     };
     let status = resp.status().as_u16();
-    if status == 404 {
-        return ProbeOutcome::Service(Box::new(LocalService {
-            info: info.clone(),
-            endpoint,
-            version: info.version.clone(),
-            state: ServiceState::Ready,
-            compatible: false,
-            tls_ca_mode: None,
-        }));
+    if !matches!(status, 200 | 500 | 503) {
+        return ProbeOutcome::Refused;
     }
-    if status == 401 && sent_auth.is_some() {
-        return ProbeOutcome::AuthRejected;
-    }
-    let invalid_body = || {
-        if status == 500 || status == 401 { ProbeOutcome::NonOpenCodeError } else { ProbeOutcome::Unavailable }
-    };
     let Ok(bytes) = net_trust::read_body_bytes_limited(resp.body_mut(), 256 << 10) else {
-        return invalid_body();
+        return ProbeOutcome::Refused;
     };
     let Ok(body) = serde_json::from_slice::<Value>(&bytes) else {
-        return invalid_body();
+        return ProbeOutcome::Refused;
     };
     let Some(version) = body.get("version").and_then(Value::as_str).map(str::to_owned) else {
-        return invalid_body();
+        return ProbeOutcome::Refused;
     };
     let Some(pid) = body.get("pid").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok()) else {
-        return invalid_body();
+        return ProbeOutcome::Refused;
     };
     if pid != info.pid {
-        return ProbeOutcome::Unavailable;
+        return ProbeOutcome::Refused;
     }
     if let Some(expected) = &info.version
         && *expected != version
     {
-        return ProbeOutcome::Unavailable;
+        return ProbeOutcome::Refused;
     }
     let state = match status {
         200..=299 => ServiceState::Ready,

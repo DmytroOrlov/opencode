@@ -17,8 +17,8 @@ pub(super) use super::probe::{
     ERR_INCOMPATIBLE_PROTOCOL, ERR_START_FAILED, Endpoint, Info, PtyMode, auth_header, normalize_origin, read_info,
 };
 use super::probe::{
-    Decision, EnsureError, ProbeAgent, ProbeOutcome, ServiceState, decide, matches_version, probe_result,
-    same_info, same_registration,
+    Decision, EnsureError, ProbeAgent, ProbeOutcome, decide, probe_result,
+    registered,
 };
 use opencode_kit::servers::probe::TlsCaMode;
 use super::{process, pty_handoff};
@@ -27,6 +27,7 @@ use super::{process, pty_handoff};
 /// and whether this call adopted an already-running process it did not spawn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Discovered {
+    pub(super) owner: Info,
     pub(super) endpoint: Endpoint,
     pub(super) pid: u32,
     pub(super) version: Option<String>,
@@ -121,30 +122,6 @@ pub(super) fn state_dir_with(var: impl Fn(&str) -> Option<std::ffi::OsString>) -
 
 /// Cap on poll sleep while waiting in `SpawnClock::Cooldown` (`25ms -> 50ms -> 100ms -> 200ms -> 250ms`).
 const MAX_COOLDOWN_POLL_INTERVAL: Duration = Duration::from_millis(250);
-/// Consecutive non-OpenCode HTTP `500` / unauthenticated `401` responses before treating a live
-/// registration as dangling and recruiting a fresh service without waiting out the cooldown.
-const NON_OPENCODE_REJECT_ATTEMPTS: u32 = 3;
-/// Minimum interval between re-probes of a rejected `service.json` registration so a transiently
-/// failing incumbent that recovers without rewriting `service.json` is still adopted without
-/// hammering loopback while a contender boots.
-const REJECTED_REPROBE_INTERVAL: Duration = Duration::from_secs(1);
-
-/// Service.discover() (packages/client/src/promise/service.ts:16-22).
-pub(super) fn discover(file: &Path, required_version: Option<&str>) -> Option<Discovered> {
-    let info = read_info(file)?;
-    let mut agent = ProbeAgent::new(DEFAULT_TIMING.request_timeout);
-    let ProbeOutcome::Service(found) = probe_result(&info, &mut agent) else {
-        return None;
-    };
-    if found.state != ServiceState::Ready || !found.compatible || found.tls_ca_mode != Some(TlsCaMode::Bundled) {
-        return None;
-    }
-    if !matches_version(found.version.as_deref(), required_version) {
-        return None;
-    }
-    Some(Discovered { endpoint: found.endpoint, pid: found.info.pid, version: found.version, adopted_existing: true })
-}
-
 const STDERR_LIMIT: usize = 8 * 1024;
 /// A process the server started can inherit its stderr and keep the pipe open after the server
 /// exits, so EOF may never arrive. Wait up to this long after a failed exit for the reader thread
@@ -445,9 +422,7 @@ impl ContenderPool {
         matches!(self.clock, SpawnClock::Cooldown(_))
     }
 
-    fn has_contenders(&self) -> bool {
-        !self.contenders.is_empty()
-    }
+
 }
 
 impl Drop for ContenderPool {
@@ -506,14 +481,6 @@ enum RetryReport {
     Reported,
 }
 
-/// Consecutive abnormal probe responses observed for the same `service.json` registration.
-enum ProbeStreak {
-    None,
-    TimedOut { info: Box<Info>, count: u32 },
-    NonOpenCode { info: Box<Info>, count: u32 },
-    Rejected { info: Box<Info>, last_probe: Instant },
-}
-
 /// Exponential poll sleep backoff while waiting on `SpawnClock::Cooldown` (`25ms -> 250ms`),
 /// resetting to `base` when leaving cooldown, spawning/replacing/terminating a service, or
 /// leaving `ProbeStreak::Rejected`.
@@ -545,8 +512,6 @@ pub(super) fn ensure(opts: &EnsureOptions<'_>, disposed: &AtomicBool) -> Result<
     let mut pool = ContenderPool::new(opts.timing);
     let mut agent = ProbeAgent::new(opts.timing.request_timeout);
     let mut backoff = PollBackoff::new(opts.timing.poll_interval);
-    let mut streak = ProbeStreak::None;
-    let mut immediate_recruit_for: Option<Box<Info>> = None;
     let mut spawns: u32 = 0;
     let mut replaces: u32 = 0;
     let mut reported = RetryReport::Quiet;
@@ -563,110 +528,24 @@ pub(super) fn ensure(opts: &EnsureOptions<'_>, disposed: &AtomicBool) -> Result<
         }
 
         let info = read_info(opts.file);
-        if immediate_recruit_for
-            .as_deref()
-            .is_some_and(|prev| info.as_ref().is_none_or(|current| !same_registration(prev, current)))
-        {
-            immediate_recruit_for = None;
-        }
-        let (outcome, probed_now) = match (&streak, &info) {
-            (ProbeStreak::Rejected { info: rejected, last_probe }, Some(current))
-                if same_registration(rejected, current) && last_probe.elapsed() < REJECTED_REPROBE_INTERVAL =>
-            {
-                (ProbeOutcome::AuthRejected, false)
-            }
-            (_, Some(current)) => (probe_result(current, &mut agent), true),
-            (_, None) => (ProbeOutcome::Unavailable, false),
+        let refused = || EnsureError::Denied { required: opts.required_tls_ca_mode, observed: None };
+        let outcome = match &info {
+            Some(owner) => probe_result(owner, &mut agent),
+            None if matches!(opts.file.try_exists(), Ok(false)) => ProbeOutcome::Unavailable,
+            None => return Err(refused()),
         };
-        // interpretCompletedProbe: a registration replaced mid-probe makes the whole
-        // observation stale — discard it with zero effects and re-probe the owner.
-        if probed_now
-            && let Some(before) = &info
-            && read_info(opts.file).as_ref().is_none_or(|now| !same_registration(now, before))
-        {
-            let wait = backoff.next_sleep(pool.in_cooldown(), deadline.saturating_duration_since(Instant::now()));
-            if !wait.is_zero() { std::thread::sleep(wait); }
+        if disposed.load(Ordering::Acquire) || read_info(opts.file) != info {
             continue;
         }
-
-        let mut dangling = false;
-        match (&outcome, &info) {
-            (ProbeOutcome::TimedOut, Some(current)) => {
-                let count = match &streak {
-                    ProbeStreak::TimedOut { info: prev, count } if same_info(prev, current) => count + 1,
-                    _ => 1,
-                };
-                if count >= 3 {
-                    eprintln!("opencode-rune: background service (pid {}) is unresponsive; replacing it", current.pid);
-                    pty_handoff::clear(opts.file);
-                    // Evict first so if `current.pid` is a contender of ours, its reaper reaps it immediately
-                    // on exit instead of `wait_until_stopped` stalling on a Unix zombie.
-                    pool.evict(current.pid);
-                    terminate(opts.file, current, opts.timing)?;
-                    pool.recruit_now();
-                    backoff.reset();
-                    streak = ProbeStreak::None;
-                } else {
-                    streak = ProbeStreak::TimedOut { info: Box::new(current.clone()), count };
-                }
+        // Only a missing registration or a refused connection to a dead owner
+        // establishes absence. No HTTP response or timeout authorizes recruitment.
+        match &outcome {
+            ProbeOutcome::Refused => return Err(refused()),
+            ProbeOutcome::Unavailable if info.as_ref().is_some_and(|i| process::is_alive(i.pid)) => {
+                std::thread::sleep(opts.timing.poll_interval);
+                continue;
             }
-            (ProbeOutcome::AuthRejected, Some(current)) => {
-                dangling = true;
-                if let ProbeStreak::Rejected { info: prev, last_probe } = &mut streak
-                    && same_registration(prev, current)
-                {
-                    if probed_now {
-                        *last_probe = Instant::now();
-                    }
-                } else {
-                    eprintln!(
-                        "opencode-rune: registered background service (pid {}) rejected credentials; starting a fresh service",
-                        current.pid
-                    );
-                    streak = ProbeStreak::Rejected { info: Box::new(current.clone()), last_probe: Instant::now() };
-                    if !pool.has_contenders()
-                        && immediate_recruit_for.as_deref().is_none_or(|prev| !same_registration(prev, current))
-                    {
-                        immediate_recruit_for = Some(Box::new(current.clone()));
-                        pool.recruit_now();
-                    }
-                }
-            }
-            (ProbeOutcome::NonOpenCodeError, Some(current)) => {
-                if let ProbeStreak::Rejected { info: prev, last_probe } = &mut streak
-                    && same_registration(prev, current)
-                {
-                    dangling = true;
-                    *last_probe = Instant::now();
-                } else {
-                    let count = match &streak {
-                        ProbeStreak::NonOpenCode { info: prev, count } if same_registration(prev, current) => count + 1,
-                        _ => 1,
-                    };
-                    if count >= NON_OPENCODE_REJECT_ATTEMPTS {
-                        dangling = true;
-                        eprintln!(
-                            "opencode-rune: registered background service (pid {}) returned non-OpenCode errors; starting a fresh service",
-                            current.pid
-                        );
-                        streak = ProbeStreak::Rejected { info: Box::new(current.clone()), last_probe: Instant::now() };
-                        if !pool.has_contenders()
-                            && immediate_recruit_for.as_deref().is_none_or(|prev| !same_registration(prev, current))
-                        {
-                            immediate_recruit_for = Some(Box::new(current.clone()));
-                            pool.recruit_now();
-                        }
-                    } else {
-                        streak = ProbeStreak::NonOpenCode { info: Box::new(current.clone()), count };
-                    }
-                }
-            }
-            _ => {
-                if matches!(streak, ProbeStreak::Rejected { .. }) {
-                    backoff.reset();
-                }
-                streak = ProbeStreak::None;
-            }
+            _ => {}
         }
 
         let reaped_error = pool.reap();
@@ -679,7 +558,7 @@ pub(super) fn ensure(opts: &EnsureOptions<'_>, disposed: &AtomicBool) -> Result<
                 Decision::Reuse => {
                     pty_handoff::complete(opts.file, &svc.info);
                     let adopted_existing = !pool.owns_pid(svc.info.pid);
-                    return Ok(Discovered { endpoint: svc.endpoint, pid: svc.info.pid, version: svc.version, adopted_existing });
+                    return Ok(Discovered { owner: svc.info, endpoint: svc.endpoint, pid: svc.info.pid, version: svc.version, adopted_existing });
                 }
                 Decision::Replace { pty } => {
                     replaces = replaces.saturating_add(1);
@@ -692,36 +571,25 @@ pub(super) fn ensure(opts: &EnsureOptions<'_>, disposed: &AtomicBool) -> Result<
                         (opts.on_retry)(RetryNotice::Competing);
                     }
                     pool.evict(svc.info.pid);
-                    let _ = stop(opts.file, pty, opts.timing);
+                    stop_owner(opts.file, &svc.info, pty, opts.timing)?;
+                    pool.recruit_now();
                     backoff.reset();
                 }
                 Decision::Wait => {}
             }
         } else {
             if let Some(failed) = reaped_error {
-                if probed_now || info.is_none() {
-                    return Err(EnsureError::Message(failed));
-                }
-                let current = info.as_ref().expect("checked above");
-                match probe_result(current, &mut agent) {
-                    // Stale observation: re-probe the current owner next iteration,
-                    // with no recruit/spawn/handoff effect from the superseded read.
-                    ProbeOutcome::Service(svc)
-                        if read_info(opts.file).as_ref().is_none_or(|now| !same_registration(now, &svc.info)) => continue,
-                    ProbeOutcome::Service(svc) if decide(&svc, opts.version, opts.required_tls_ca_mode) == Decision::Reuse => {
-                        pty_handoff::complete(opts.file, &svc.info);
-                        let adopted_existing = !pool.owns_pid(svc.info.pid);
-                        return Ok(Discovered { endpoint: svc.endpoint, pid: svc.info.pid, version: svc.version, adopted_existing });
-                    }
-                    _ => return Err(EnsureError::Message(failed)),
-                }
+                return Err(EnsureError::Message(failed));
             }
-            // Match service-contender.ts:100-108: give a live booting registration one spawn
-            // delay before competing, while a stale or rejected registration recruits at once.
-            let live_reg = !dangling && info.as_ref().is_some_and(|i| process::is_alive(i.pid));
-            if pool.should_recruit(live_reg) {
+            if pool.should_recruit(false) {
                 spawns = spawns.saturating_add(1);
                 let child_env = pty_handoff::environment(opts.file, opts.env);
+                if disposed.load(Ordering::Acquire) || read_info(opts.file) != info
+                    || (info.is_none() && !matches!(opts.file.try_exists(), Ok(false)))
+                    || info.as_ref().is_some_and(|i| process::is_alive(i.pid))
+                {
+                    continue;
+                }
                 let contender = Contender::spawn(opts.command, &child_env)?;
                 if spawns == 1 {
                     eprintln!("opencode-rune: starting local OpenCode background service (pid {})", contender.pid);
@@ -746,18 +614,19 @@ pub(super) fn ensure(opts: &EnsureOptions<'_>, disposed: &AtomicBool) -> Result<
 
 /// Service.stop() (packages/client/src/promise/service.ts:98-107).
 pub(super) fn stop(file: &Path, pty: PtyMode, timing: EnsureTiming) -> Result<(), String> {
-    let info = read_info(file);
-    // PTY effects first prove the checked registration still identifies the owner.
-    match (pty, &info) {
-        (PtyMode::Handoff, Some(info)) if read_info(file).as_ref().is_some_and(|now| same_info(now, info)) => {
-            pty_handoff::prepare(file, info, DEFAULT_TIMING.request_timeout)
-        }
-        _ => pty_handoff::clear(file),
-    }
-    if let Some(info) = info {
-        terminate(file, &info, timing)?;
+    if let Some(info) = read_info(file) {
+        return stop_owner(file, &info, pty, timing);
     }
     Ok(())
+}
+
+pub(super) fn stop_owner(file: &Path, info: &Info, pty: PtyMode, timing: EnsureTiming) -> Result<(), String> {
+    if !registered(file, info) { return Ok(()) }
+    match pty {
+        PtyMode::Handoff => pty_handoff::prepare(file, info, timing.request_timeout),
+        PtyMode::Clear => pty_handoff::clear(file),
+    }
+    terminate(file, info, timing)
 }
 
 /// 50ms cadence bounded by `attempts`, for stop escalation
@@ -777,13 +646,14 @@ fn wait_until_stopped(pid: u32, interval: Duration, attempts: u32) -> bool {
 /// terminate() (packages/client/src/promise/service.ts:145-158).
 fn terminate(file: &Path, info: &Info, timing: EnsureTiming) -> Result<(), String> {
     let Some(current) = read_info(file) else { return Ok(()) };
-    if !same_info(&current, info) {
+    if &current != info {
         return Ok(());
     }
     let signaled = process::terminate_graceful(info.pid);
     if !(signaled && wait_until_stopped(info.pid, timing.stop_poll_interval, timing.stop_poll_attempts))
         && process::is_alive(info.pid)
     {
+        if !registered(file, info) { return Ok(()) }
         process::terminate_force(info.pid);
         let force_attempts = timing.stop_poll_attempts.min(FORCE_STOP_POLL_ATTEMPTS);
         if !wait_until_stopped(info.pid, timing.stop_poll_interval, force_attempts) {
@@ -791,7 +661,7 @@ fn terminate(file: &Path, info: &Info, timing: EnsureTiming) -> Result<(), Strin
         }
     }
     if let Some(latest) = read_info(file)
-        && same_info(&latest, info)
+        && &latest == info
     {
         let _ = std::fs::remove_file(file);
     }

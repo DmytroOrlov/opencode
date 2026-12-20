@@ -1,13 +1,5 @@
-//! The certificate check of every HTTPS request and `wss://` socket the app makes: webpki
-//! against the union of the roots compiled into the app (Mozilla's, `webpki-roots`) and the
-//! roots in the operating system's store (`rustls-native-certs`: Windows' ROOT store, macOS'
-//! keychain trust settings, the distribution's bundle on Linux).
-//!
-//! A network that inspects TLS with its own root installed in the system store (a company's)
-//! then works, as it does in Desktop's Chromium, where the compiled-in list alone refused it as an
-//! unknown issuer. Nothing the compiled-in list accepts is refused (the union contains it), and
-//! no revocation is fetched online (as before), so no first connection waits on a revocation
-//! server that a network drops.
+//! Native HTTPS and WSS share compiled-in Mozilla roots by default.
+//! Explicit system mode also trusts the platform store.
 //!
 //! The store is read once per process into a single `Arc<rustls::ClientConfig>` shared by both
 //! `ureq` HTTPS connections (via [`build_agent`] / [`connector_for`]) and `tungstenite` WebSockets
@@ -19,6 +11,40 @@
 //! anywhere else), and a WebSocket's TLS takes [`rustls_client_config`].
 
 #![forbid(unsafe_code)]
+
+/// Use one immutable selection for the native connectors and managed child.
+/// Environment markers are not evidence of effective trust.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn system_ca() -> bool {
+    static SYSTEM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SYSTEM.get_or_init(|| {
+        let mut args = std::env::args_os().skip(1);
+        let mut selected = None;
+        while let Some(arg) = args.next() {
+            if arg == "--" { break }
+            let value = if arg == "--tls-ca-mode" {
+                args.next().and_then(|v| v.into_string().ok())
+            } else if let Some(value) = arg.to_str().and_then(|s| s.strip_prefix("--tls-ca-mode=")) {
+                Some(value.to_owned())
+            } else {
+                continue;
+            };
+            let system = match value.as_deref() {
+                Some("system") => true,
+                Some("bundled") => false,
+                _ => panic!("Expected --tls-ca-mode bundled or system"),
+            };
+            assert!(selected.is_none_or(|old| old == system), "Conflicting TLS CA modes");
+            selected = Some(system);
+        }
+        selected.unwrap_or(false)
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod guarded;
+#[cfg(not(target_arch = "wasm32"))]
+pub use guarded::guarded_agent;
 
 mod body;
 pub use body::{
@@ -263,6 +289,7 @@ mod native {
     /// smaller-stack worker threads never execute OS CryptoAPI / Security.framework or X.509
     /// parsing on their own stack. Temporary OS DER buffers are dropped immediately after parsing.
     fn shared_rustls_config() -> Arc<rustls::ClientConfig> {
+        if !crate::system_ca() { return builtin_rustls_config() }
         SHARED_RUSTLS
             .get_or_init(|| {
                 match std::thread::Builder::new()

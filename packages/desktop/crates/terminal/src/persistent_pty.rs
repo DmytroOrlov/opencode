@@ -146,7 +146,7 @@ pub(crate) fn run_persistent_worker(
         return finish(&shared, &waker, failed(Failure::Disconnected));
     }
     let Some(mut worker) = Worker::new(&config, &snapshot, &shared, &waker, &id, admission) else { return };
-    let ws = match connect(&url) {
+    let ws = match connect(&url, &server) {
         Ok(socket) => socket,
         // Setting the socket up failed (`socket.errored`).
         Err(_) => return worker.errored(),
@@ -156,6 +156,7 @@ pub(crate) fn run_persistent_worker(
     let Ok(mut ws) = wait.watch(ws) else {
         return finish(&shared, &waker, failed(Failure::Failed));
     };
+    if server.admission_retired() { return finish(&shared, &waker, failed(Failure::Disconnected)) }
     finish(&shared, &waker, (SessionStatus::Connected, false));
     let end = loop {
         // Asleep in the kernel until the socket has data (or room, while a frame waits to go
@@ -173,6 +174,7 @@ pub(crate) fn run_persistent_worker(
             drop(ws);
             finish(&shared, &waker, status);
         }
+        None if server.admission_retired() => drop(ws),
         None => ws.close_blocking(),
     }
 }
@@ -213,7 +215,7 @@ fn interleave_addrs(addrs: Vec<std::net::SocketAddr>) -> Vec<std::net::SocketAdd
 /// [`CONNECT_TIMEOUT`] deadline, then clears socket timeouts before switching to non-blocking mode
 /// for [`SocketWait::watch`].
 #[cfg(not(target_arch = "wasm32"))]
-fn connect(url: &str) -> tungstenite::Result<Socket> {
+fn connect(url: &str, server: &Server) -> tungstenite::Result<Socket> {
     use std::net::ToSocketAddrs as _;
     use tungstenite::client::IntoClientRequest as _;
     let request = url.into_client_request()?;
@@ -264,6 +266,7 @@ fn connect(url: &str) -> tungstenite::Result<Socket> {
     }
     tcp_stream.set_read_timeout(Some(handshake_remaining))?;
     tcp_stream.set_write_timeout(Some(handshake_remaining))?;
+    if server.admission_retired() { return Err(tungstenite::Error::ConnectionClosed) }
     let socket = match tungstenite::client_tls_with_config(request, tcp_stream, None, tls.then(net_trust::rustls_client_config).flatten().map(tungstenite::Connector::Rustls)) {
         Ok((socket, _)) => socket,
         Err(tungstenite::HandshakeError::Failure(e)) => return Err(e),
