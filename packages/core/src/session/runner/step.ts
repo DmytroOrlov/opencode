@@ -42,9 +42,7 @@ export type Outcome = Data.TaggedEnum<{
   TrimMedia: {}
   RequireSignature: {}
   OutputLimit: { readonly needsContinuation: boolean }
-<<<<<<< 9b31adad77abef9b98e00ac0453dd05cc91c4e41
   EmptyResponse: {}
-=======
   /**
    * An ordinary retry was declined or exhausted, yet the failed attempt settled durably and left no call
    * with an unknown external effect, so a DIFFERENT provider/model identity may serve the next generation
@@ -56,7 +54,6 @@ export type Outcome = Data.TaggedEnum<{
   }
   /** The prepared generation was no longer the newest accepted intent when the provider was about to run. */
   Superseded: {}
->>>>>>> a19d5e2ca252ca51a1f1afb653d2ed9327329e69
 }>
 export const Outcome = Data.taggedEnum<Outcome>()
 

@@ -26,7 +26,7 @@ import {
 } from "./route/client.js"
 import { RequestExecutor } from "./route/executor.js"
 import { WebSocketPool } from "./route/transport/websocket-pool.js"
-import { CurrentSseRequest, type SseTransportSummary } from "./route/transport/http.js"
+import { CurrentSseRequest } from "./route/transport/http.js"
 import {
   AIError,
   type LanguageModel,
@@ -72,8 +72,12 @@ import { Video, type VideoModel, type VideoRequest, type VideoRequestInput } fro
  * so importing this module does not.
  */
 export interface ClientOptions {
-  /** Hosts the client over this layer instead of the fetch/middleware layer; inject a recorder or sink here. */
-  readonly layer?: Layer.Layer<Services>
+  /**
+   * Hosts the client over this layer instead of the fetch/middleware layer; inject a recorder or sink here.
+   * Internal host/test injection point: typed `unknown` at this Promise boundary and cast to the
+   * client's service layer inside `make`, so the Promise surface names no Effect type.
+   */
+  readonly layer?: unknown
   /** Sends every provider request and download; defaults to `globalThis.fetch`. */
   readonly fetch?: typeof globalThis.fetch
   /** Runs on every request the client makes, outside any per-call `middleware`. */
@@ -100,7 +104,7 @@ export type AssetRunOptions = Omit<RunOptions, "middleware">
 
 /** Options of an Effect API call, without its Effect-typed `http` and with `webSocket` times in milliseconds, plus `RunOptions`. */
 type PromiseOptions<Options> = Options extends unknown
-  ? Omit<Options, "http" | "webSocket"> &
+  ? Omit<Options, "http" | "webSocket" | "dispatch"> &
       RunOptions &
       (Options extends { readonly webSocket?: never } ? unknown : { readonly webSocket?: WebSocket.Options })
   : never
@@ -212,7 +216,8 @@ const make = (options: ClientOptions = {}) => {
   let disposed = false
   let disposing: Promise<void> | undefined
   const disposedError = () => new AIError({ reason: new AIError.InvalidRequest({ message: "client is disposed" }) })
-  const runtime = () => (made ??= ManagedRuntime.make(options.layer ?? clientLayer(options)))
+  const runtime = () =>
+    (made ??= ManagedRuntime.make((options.layer as Layer.Layer<Services> | undefined) ?? clientLayer(options)))
 
   const dispose = () => {
     disposed = true
@@ -536,19 +541,6 @@ const scoped = <Self extends Effect.Effect<unknown, unknown, unknown> | Stream.S
   self: Self,
   middleware: FetchMiddleware | undefined,
 ) => (middleware === undefined ? self : withMiddleware(fromFetch(middleware))(self))
-
-/** @internal — adapts host/test diagnostic delivery without retaining an Effect waiter. */
-export const adaptSseDiagnosticSink =
-  (callback: (summary: SseTransportSummary) => void | PromiseLike<void>) => (summary: SseTransportSummary) =>
-    Effect.sync(() => {
-      try {
-        const delivery = callback(summary)
-        // Attach rejection handling in the same synchronous handoff. Never await or adopt delivery into Effect.
-        void Promise.resolve(delivery).catch(() => undefined)
-      } catch {
-        // Observational delivery cannot fail the request.
-      }
-    })
 
 const fileError = (message: string, cause: unknown) =>
   new AIError({ reason: new AIError.InvalidRequest({ message, cause }) })

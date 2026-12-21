@@ -21,13 +21,8 @@ fn picker_ime_ops(s: &mut dyn ops::HostOps, ime: &Ime, tx: &mut Tx) -> bool {
     let (model_open, was_composing, has_flyout_option) = {
         let pk = s.pickers();
         let has_opt = pk.hover.option().is_some()
-<<<<<<< 9b31adad77abef9b98e00ac0453dd05cc91c4e41
             && pk.hover.flyout_model().is_some_and(|id| pk.catalog.models.find_first_key(id).is_some());
-        (pk.open() == Some(Kind::Model), pk.hover.is_composing(), has_opt)
-=======
-            && pk.hover.flyout_model().is_some_and(|id| pk.catalog.models.iter().any(|m| m.key.as_ref() == id));
         (pk.open().is_some_and(Kind::is_model), pk.hover.is_composing(), has_opt)
->>>>>>> a19d5e2ca252ca51a1f1afb653d2ed9327329e69
     };
     let flyout_active =
         model_open && has_flyout_option && !s.picker_uses_presets() && !s.picker_uses_drawer(Kind::Model);

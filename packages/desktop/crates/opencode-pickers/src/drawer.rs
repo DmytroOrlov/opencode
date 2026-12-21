@@ -101,6 +101,8 @@ mod provider_ops {
         fn provider_mark(&self, p: &Pal, provider: &str) -> Option<El>;
         fn wire_toggle(&self, header: El, fold: String) -> El;
         fn wire_pick(&self, opt: El, pick: String) -> El;
+        fn model_effort(&self, key: &str) -> Option<String>;
+        fn wire_step_effort(&self, el: El, key: String) -> El;
     }
 
     const _: Option<&dyn ProviderOps> = None;
@@ -116,6 +118,13 @@ mod provider_ops {
         }
         fn wire_pick(&self, opt: El, pick: String) -> El {
             opt.on_press(move |s: &mut S, tx: &mut Tx| s.choose_picker_tx(&pick, tx))
+        }
+        fn model_effort(&self, key: &str) -> Option<String> { <S as PickerHost>::model_effort(self, key) }
+        fn wire_step_effort(&self, el: El, key: String) -> El {
+            el.on_press(move |s: &mut S, tx: &mut Tx| {
+                s.step_effort(&key, 1);
+                tx.instant();
+            })
         }
     }
 }
@@ -202,13 +211,9 @@ fn provider_inner(s: &dyn provider_ops::ProviderOps, p: &Pal, items: &[Item], se
                 if let Some(level) = s.model_effort(&item.key) {
                     let key = item.key.clone();
                     let name = opencode_kit::model::effort_label(&level);
-                    opt = opt.child(el().key("variant").role("button").label(Kind::Effort.choose_label())
+                    opt = opt.child(s.wire_step_effort(el().key("variant").role("button").label(Kind::Effort.choose_label())
                         .h(40.0).center().px(6.0)
-                        .child(text(name).font(ROW).color(p.muted).truncate())
-                        .on_press(move |s: &mut S, tx: &mut Tx| {
-                            s.step_effort(&key, 1);
-                            tx.instant();
-                        }));
+                        .child(text(name).font(ROW).color(p.muted).truncate()), key));
                 }
                 if starred {
                     opt = opt.description_static(opencode_i18n::t!("rune.model.favorited"));

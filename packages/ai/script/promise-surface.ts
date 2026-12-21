@@ -8,13 +8,24 @@ import manifest from "../package.json" with { type: "json" }
  * - `./effect`: the Effect runtime entry point itself
  * - `./testing`: Effect test layers and streams (`TestLLM`, `TestAI.layer`, `compileRequest`)
  * - `./experimental`: Effect-only experimental APIs (`Extraction.generate`, `Realtime.connect`)
+ * - `./route`: the fork's internal Effect route surface for Core (request executor, generation
+ *   dispatch claim, SSE diagnostic sink); never a Promise entry point
+ * - `./telemetry/mlx`, `./telemetry/splash`: the fork's internal provider telemetry adapters,
+ *   consumed by Core's Effect session layer; never Promise entry points
  *
  * Every other entry point in `package.json#exports` — `@opencode/ai`, `@opencode/ai/apis`, `@opencode/ai/providers`,
  * `@opencode/ai/providers/*`, and any future export — is checked with zero allowlist. Shared entry points
  * (`/apis`, `/providers`, `/providers/*`) keep their public surface Effect-free; Effect-only extensions live on
  * `@opencode/ai/effect`.
  */
-export const EFFECT_ONLY_ENTRIES = new Set(["./effect", "./testing", "./experimental"])
+export const EFFECT_ONLY_ENTRIES = new Set([
+  "./effect",
+  "./testing",
+  "./experimental",
+  "./route",
+  "./telemetry/mlx",
+  "./telemetry/splash",
+])
 
 /**
  * Package-internal modules (relative to `src/`, POSIX-normalized) that belong exclusively to the Effect

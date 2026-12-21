@@ -13,7 +13,13 @@ import {
 } from "../sse.js"
 import type { HttpMiddleware, Transport, TransportPrepareInput } from "./index.js"
 
-export { adaptiveTimeout, CurrentSseDiagnosticSink, CurrentSseRequest, sameLoopbackOrigin } from "../sse.js"
+export {
+  adaptiveTimeout,
+  adaptSseDiagnosticSink,
+  CurrentSseDiagnosticSink,
+  CurrentSseRequest,
+  sameLoopbackOrigin,
+} from "../sse.js"
 export type { ReadDeadlineSource, SseTransportSummary, TerminalOutcome, TimeoutSource } from "../sse.js"
 
 export type JsonRequestInput<Body> = TransportPrepareInput<Body>

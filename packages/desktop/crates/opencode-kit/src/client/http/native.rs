@@ -208,6 +208,7 @@ impl Server {
             // bound the decoded reader on native so gzip responses cannot exceed `limit`.
             net_trust::read_body_bytes_limited(resp.body_mut(), limit).map_err(|e| match e {
                 net_trust::BodyReadError::TooLarge(limit) => fail(WireKind::TooLarge { limit, length: None }),
+                net_trust::BodyReadError::Io(_) if path == "/api/info" && self.admission.is_some() => fail(WireKind::Dropped("Incomplete managed health response".into())),
                 net_trust::BodyReadError::Io(err) => fail(read_failure(err)),
             })?
         };

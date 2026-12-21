@@ -129,17 +129,9 @@ impl RawEncoded {
     /// without running compression, remaining 100% backwards-compatible with [`decode`] and [`count`].
     pub fn into_raw(self) -> Vec<u8> { self.raw }
 
-<<<<<<< 9b31adad77abef9b98e00ac0453dd05cc91c4e41
-    /// Finalizes into valid `v7` wire bytes within `max_bytes`: returns `CODEC_RAW` when already
-    /// in budget, otherwise compresses (returning `[VERSION, 0, CODEC_RAW]` if still oversized).
-=======
-    /// Finalizes into valid `v7` wire bytes bounded by `max_bytes`:
-    /// - When `self.raw.len() <= max_bytes`, returns `CODEC_RAW` directly with zero compression cost.
-    /// - When a single oversized final message exceeds `max_bytes`, attempts compression so
-    ///   compressible giant messages stay within budget; if the compressed payload still exceeds
-    ///   `max_bytes`, returns a valid empty `v8` payload (`[VERSION, 0, CODEC_RAW]`) so persisted
-    ///   previews/copies never grow unbounded.
->>>>>>> a19d5e2ca252ca51a1f1afb653d2ed9327329e69
+    /// Finalizes into valid `v8` wire bytes within `max_bytes`: returns `CODEC_RAW` when already
+    /// in budget, otherwise compresses (returning `[VERSION, 0, CODEC_RAW]` if still oversized so
+    /// persisted previews/copies never grow unbounded).
     pub fn finish_raw_or_compress_within(self, max_bytes: usize) -> Vec<u8> {
         if self.raw.len() <= max_bytes {
             return self.raw;

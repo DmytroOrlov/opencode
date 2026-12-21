@@ -412,19 +412,13 @@ pub trait PickerHost: Sized + 'static {
             Kind::Agent => PickerItems::from_vec(
                 pk.catalog.agents.iter().map(|a| Item::new(a.clone(), capitalize(a))).collect(),
             ),
-<<<<<<< 9b31adad77abef9b98e00ac0453dd05cc91c4e41
-            Kind::Effort => {
-                let variants = pk.catalog.models.find_first_ref(&selection.model.provider, &selection.model.id);
-                if self.picker_uses_presets() {
-=======
             Kind::Effort | Kind::FallbackEffort => {
                 let model = if kind == Kind::FallbackEffort {
                     let opencode_kit::client::ConfigFallback::Model(model) = pk.fallback_displayed() else { return PickerItems::empty() };
                     model
                 } else { selection.model };
-                let variants = pk.catalog.models.find_ref(&model.provider, &model.id);
+                let variants = pk.catalog.models.find_first_ref(&model.provider, &model.id);
                 if kind == Kind::Effort && self.picker_uses_presets() && !self.picker_fallback_supported() {
->>>>>>> a19d5e2ca252ca51a1f1afb653d2ed9327329e69
                     let levels = variants.into_iter().flat_map(|m| m.effort_levels());
                     return PickerItems::from_vec(levels.map(|v| Item::new(v.to_owned(), effort_label(v))).collect());
                 }
@@ -492,11 +486,7 @@ pub trait PickerHost: Sized + 'static {
     /// when it has no efforts to choose.
     fn model_effort(&self, key: &str) -> Option<String> {
         let pk = self.pickers();
-<<<<<<< 9b31adad77abef9b98e00ac0453dd05cc91c4e41
-        let m = pk.catalog.models.find_first_key(key).filter(|m| !m.variants.is_empty())?;
-=======
-        pk.catalog.models.iter().find(|m| m.key.as_ref() == key).filter(|m| !m.variants.is_empty())?;
->>>>>>> a19d5e2ca252ca51a1f1afb653d2ed9327329e69
+        pk.catalog.models.find_first_key(key).filter(|m| !m.variants.is_empty())?;
         let s = self.selection();
         let effort = pk.staged.get(key).cloned().unwrap_or_else(|| {
             if let opencode_kit::client::ConfigFallback::Model(other) = pk.fallback_displayed()

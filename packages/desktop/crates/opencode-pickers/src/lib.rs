@@ -23,6 +23,8 @@ pub mod go_meter;
 mod host;
 pub mod hover;
 mod items_cache;
+mod intern;
+pub(crate) use intern::{intern_group, intern_model_groups, tight_string};
 pub mod knobs;
 pub mod manage;
 pub use opencode_ui::provider_mark as mark;
@@ -39,7 +41,6 @@ pub mod view;
 pub mod workspace;
 
 use std::collections::{HashMap, HashSet};
-use std::hash::BuildHasher;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
@@ -775,29 +776,3 @@ impl Pickers {
     }
 }
 
-pub(crate) fn tight_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    out.push_str(s);
-    out
-}
-
-pub(crate) fn intern_group<S: BuildHasher>(
-    cache: &mut HashMap<String, opencode_kit::model::ModelGroupName, S>,
-    label: &str,
-) -> opencode_kit::model::ModelGroupName {
-    if let Some(shared) = cache.get(label) {
-        return shared.clone();
-    }
-    let shared = opencode_kit::model::ModelGroupName::new(label);
-    cache.insert(label.to_owned(), shared.clone());
-    shared
-}
-
-fn intern_model_groups(models: &mut [Model], names: &HashMap<String, String>) {
-    let mut cache: FxHashMap<String, opencode_kit::model::ModelGroupName> =
-        FxHashMap::with_capacity_and_hasher(names.len().max(8), Default::default());
-    for m in models {
-        let label = names.get(m.provider()).map_or(m.provider(), String::as_str);
-        m.group = intern_group(&mut cache, label);
-    }
-}

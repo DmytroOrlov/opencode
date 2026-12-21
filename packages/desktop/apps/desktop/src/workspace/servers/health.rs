@@ -25,6 +25,10 @@ pub use super::adapter::{
     health_nudge as nudge, health_on_visibility as on_visibility, health_poll as poll,
     health_retry as retry, health_retry_quiet as retry_quiet, health_streaming as streaming,
 };
+mod probe;
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use probe::{probe_builtin, probe_http};
+
 use super::host::ServerRuntimeHost;
 
 /// The poll's timer (`TimerStart` / `TimerStop`), stored in the shared monotonic clock domain.
@@ -457,12 +461,8 @@ pub(super) fn poll_host(host: &mut dyn ServerRuntimeHost, tx: &mut Tx) -> bool {
             continue;
         }
         if key.is_sidecar()
-<<<<<<< 9b31adad77abef9b98e00ac0453dd05cc91c4e41
             && fresh_sidecar
             && let ProbeResult::Healthy { version, .. } = &result
-=======
-            && let ProbeResult::Healthy { version: Some(version), .. } = &result
->>>>>>> a19d5e2ca252ca51a1f1afb653d2ed9327329e69
         {
             if let Some(version) = version {
                 host.observe_sidecar_healthy(pid, version, notice_gen);
@@ -658,71 +658,6 @@ fn infer_home_dir(dir: Option<&str>, project_dir: Option<&str>) -> String {
         .unwrap_or_else(|| opencode_kit::path::infer_home(project_dir.unwrap_or_default()))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) fn probe_http(server: &opencode_kit::client::Server, conn: &ServerConn) -> (ProbeResult, Option<u32>) {
-    if let Some(http) = conn.http().filter(|_| !conn.builtin()) {
-        return (
-            opencode_kit::async_task::block_on_fast(opencode_kit::servers::probe::probe_with(
-                http,
-                HEALTH_PROBE_TIMEOUT,
-                opencode_kit::servers::probe::PROBE_RETRIES,
-                opencode_kit::servers::probe::PROBE_RETRY_DELAY,
-            )),
-            None,
-        );
-    }
-    probe_builtin(server).unwrap_or((ProbeResult::Unreachable, None))
-}
-
-/// None means no response before the deadline. Once headers arrive, even an
-/// incomplete body is evidence of a responder and cannot take the retry path.
-#[cfg(not(target_arch = "wasm32"))]
-pub(super) fn probe_builtin(server: &opencode_kit::client::Server) -> Option<(ProbeResult, Option<u32>)> {
-    let managed = server.admission_epoch().is_some();
-    // Sidecar carries its resolved Basic auth header on `server`, so probe with the same
-    // 2-retry / 100 ms linear backoff policy on transport errors as `checkServerHealth`.
-    let deadline = rune::time::Instant::now() + HEALTH_PROBE_TIMEOUT;
-    let mut count = 0u32;
-    loop {
-        let remaining = deadline.saturating_duration_since(rune::time::Instant::now());
-        if remaining.is_zero() {
-            return None;
-        }
-        match opencode_kit::async_task::block_on_fast(server.get_within("/api/info", if managed { remaining.min(std::time::Duration::from_secs(2)) } else { remaining })) {
-            Ok(v) => match opencode_kit::servers::probe::ServerInfo::from_json(&v) {
-                Some(info) => {
-                    let pid = info.pid.and_then(|p| u32::try_from(p).ok());
-                    return Some((
-                        ProbeResult::Healthy {
-                            version: Some(info.version),
-                            hostname: info.hostname.filter(|h| !h.is_empty()),
-                            tls_ca_mode: info.tls_ca_mode,
-                        },
-                        pid,
-                    ));
-                }
-                None => return Some((ProbeResult::Unreachable, None)),
-            },
-            Err(e) if matches!(e.status(), Some(401 | 403)) => return Some((ProbeResult::Unauthorized, None)),
-            Err(e) if managed && matches!(e.kind, opencode_kit::wire_error::WireKind::TimedOut) => {
-                if count >= opencode_kit::servers::probe::PROBE_RETRIES { return None }
-                count += 1;
-                rune::task::sleep(opencode_kit::servers::probe::PROBE_RETRY_DELAY * count);
-            }
-            Err(e) if !managed && count < opencode_kit::servers::probe::PROBE_RETRIES
-                && matches!(e.kind, opencode_kit::wire_error::WireKind::Unreachable(_) | opencode_kit::wire_error::WireKind::Dropped(_) | opencode_kit::wire_error::WireKind::Tls(_)) =>
-            {
-                count += 1;
-                let wait = opencode_kit::servers::probe::PROBE_RETRY_DELAY * count;
-                if rune::time::Instant::now() + wait >= deadline {
-                    return None;
-                }
-                rune::task::sleep(wait);
-            }
-            Err(_) => return Some((ProbeResult::Unreachable, None)),
-        }
-    }
-}
 
 /// On `wasm32`, runs `/api/info` through `opencode_kit::client::web::probe_info_cached` (shared
 /// single-flight + 750 ms cache with `client::web::lifecycle` resume probes, using zero JSPI

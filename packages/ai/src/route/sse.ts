@@ -38,6 +38,19 @@ export const CurrentSseDiagnosticSink = Context.Reference<SseDiagnosticSink>("@o
   defaultValue: () => (summary) => Effect.logDebug("provider SSE transport summary", summary),
 })
 
+/** @internal — adapts host/test diagnostic delivery without retaining an Effect waiter. */
+export const adaptSseDiagnosticSink =
+  (callback: (summary: SseTransportSummary) => void | PromiseLike<void>) => (summary: SseTransportSummary) =>
+    Effect.sync(() => {
+      try {
+        const delivery = callback(summary)
+        // Attach rejection handling in the same synchronous handoff. Never await or adopt delivery into Effect.
+        void Promise.resolve(delivery).catch(() => undefined)
+      } catch {
+        // Observational delivery cannot fail the request.
+      }
+    })
+
 /** Request-level cancellation evidence, never inferred from a byte-pull interruption. */
 export const CurrentSseRequest = Context.Reference<{
   readonly signal?: AbortSignal

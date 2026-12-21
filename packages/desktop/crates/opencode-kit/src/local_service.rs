@@ -80,12 +80,8 @@ pub fn registration_filename(var: impl Fn(&str) -> Option<OsString>) -> &'static
 }
 
 /// The files to try, in order, from an environment lookup (see the module docs).
-<<<<<<< 9b31adad77abef9b98e00ac0453dd05cc91c4e41
 #[cfg(not(target_arch = "wasm32"))]
-fn candidate_paths(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
-=======
 fn candidate_paths(var: impl Fn(&str) -> Option<OsString>, registered: bool) -> Vec<PathBuf> {
->>>>>>> a19d5e2ca252ca51a1f1afb653d2ed9327329e69
     let set = |k: &str| var(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let home = rune_core::dirs::home_from(&var);
     let xdg = |k: &str, fallback: &[&str]| set(k).or_else(|| Some(fallback.iter().fold(home.clone()?, |p, part| p.join(part))));

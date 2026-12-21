@@ -6,11 +6,15 @@ import { Effect, Layer, Schema } from "effect"
 import { HttpClientRequest } from "effect/http"
 import { AI as EffectAI, AIError, Media, Message } from "../src/effect.js"
 import { SpeechEvent } from "../src/speech.js"
-import { AI, type RunOptions, tool, ai, adaptSseDiagnosticSink } from "../src/index.js"
+import { AI, type RunOptions, tool, ai } from "../src/index.js"
 import { AssemblyAI } from "../src/providers/assemblyai.js"
 import { OpenAI } from "../src/providers/openai.js"
 import { XAI } from "../src/providers/xai.js"
-import { CurrentSseDiagnosticSink, type SseTransportSummary } from "../src/route/transport/http.js"
+import {
+  adaptSseDiagnosticSink,
+  CurrentSseDiagnosticSink,
+  type SseTransportSummary,
+} from "../src/route/transport/http.js"
 import { handlerFetch, handlerLayer, json } from "./lib/http.js"
 import { finishChunk, toolCallChunk } from "./lib/openai-chunks.js"
 import { sseEvents } from "./lib/sse.js"

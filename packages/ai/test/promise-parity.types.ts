@@ -50,7 +50,7 @@ type Options<P> = P extends readonly [unknown, ...infer Rest]
 type Keyed<T> = [keyof T, T]
 // The Promise side swaps the Effect-typed `http` middleware for `RunOptions.middleware`, and takes `webSocket` times in
 // milliseconds (`test/durations.types.ts` checks them).
-type WithoutRunOptions<T> = T extends object ? Omit<T, keyof RunOptions | "http" | "webSocket"> : T
+type WithoutRunOptions<T> = T extends object ? Omit<T, keyof RunOptions | "http" | "webSocket" | "dispatch"> : T
 // The Promise side polls in milliseconds.
 type Polled<T> = "poll" extends keyof T ? Omit<T, "poll"> & { readonly poll?: Poll } : T
 

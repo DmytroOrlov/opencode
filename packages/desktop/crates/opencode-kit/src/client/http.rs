@@ -282,7 +282,14 @@ impl Server {
     pub(crate) async fn exchange(&self, method: &'static str, path: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)]) -> Result<Answer, WireError> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.exchange_with_limit_sync(method, path, body, timeout, headers, inline_limit(path))
+            if self.admission_retired() {
+                return Err(WireError::new(method, path, WireKind::AuthorityRetired));
+            }
+            let result = self.exchange_with_limit_sync(method, path, body, timeout, headers, inline_limit(path));
+            if self.admission_retired() {
+                return Err(WireError::new(method, path, WireKind::AuthorityRetired));
+            }
+            result
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -291,8 +298,6 @@ impl Server {
     }
 
     pub(crate) async fn exchange_with_limit(&self, method: &'static str, path: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)], limit: u64) -> Result<Answer, WireError> {
-<<<<<<< 9b31adad77abef9b98e00ac0453dd05cc91c4e41
-=======
         // Every gated send owner funnels through here: a retired admission generation
         // never reaches the wire — no request, ticket, upgrade, hydration or queued
         // work inherits its authority (denied generations are permanently retired).
@@ -307,8 +312,6 @@ impl Server {
     }
 
     async fn exchange_admitted(&self, method: &'static str, path: &str, body: Option<&[u8]>, timeout: Option<Duration>, headers: &[(&str, &str)], limit: u64) -> Result<Answer, WireError> {
-        let url = self.endpoint_url(path);
->>>>>>> a19d5e2ca252ca51a1f1afb653d2ed9327329e69
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.exchange_with_limit_sync(method, path, body, timeout, headers, limit)
@@ -394,24 +397,7 @@ impl Server {
             if length.is_some_and(|n| n > limit) {
                 return Err(fail(WireKind::TooLarge { limit, length }));
             }
-<<<<<<< 9b31adad77abef9b98e00ac0453dd05cc91c4e41
             resp.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| fail(transport(e)))?
-=======
-            // ureq 3.5's `with_config().limit` caps compressed wire bytes before decompression;
-            // bound the decoded reader on native so gzip responses cannot exceed `limit`.
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                net_trust::read_body_bytes_limited(resp.body_mut(), limit).map_err(|e| match e {
-                    net_trust::BodyReadError::TooLarge(limit) => fail(WireKind::TooLarge { limit, length: None }),
-                    net_trust::BodyReadError::Io(_) if path == "/api/info" && self.admission.is_some() => fail(WireKind::Dropped("Incomplete managed health response".into())),
-                    net_trust::BodyReadError::Io(err) => fail(crate::wire_error::read_failure(err)),
-                })?
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                resp.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| fail(transport(e)))?
-            }
->>>>>>> a19d5e2ca252ca51a1f1afb653d2ed9327329e69
         };
         if matches!(status, 401 | 403)
             && super::web::handle_auth_response(

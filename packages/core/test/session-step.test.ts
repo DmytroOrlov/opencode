@@ -1056,7 +1056,6 @@ for (const finish of ["stop", "content-filter"] as const) {
   )
 
 }
-<<<<<<< 9b31adad77abef9b98e00ac0453dd05cc91c4e41
 
 it.effect("returns Outcome.EmptyResponse for a stop response without visible text or tool calls", () =>
   Effect.gen(function* () {
@@ -1143,7 +1142,9 @@ it.effect("returns Outcome.EmptyResponse for a stop response without visible tex
         ),
       ),
     ).toMatchObject({ _tag: "Completed", needsContinuation: false })
-=======
+  }),
+)
+
 type TelemetryData = {
   readonly phase: string
   readonly generationState?: string
@@ -1468,6 +1469,5 @@ it.effect("does not publish a discarded attempt's observations into its same-ass
       s.telemetry.some((event) => event.measurements.some((measurement) => measurement.tokensPerSecond === 999)),
     ).toBe(false)
     expect(s.telemetry.filter((event) => discardedIDs.has(event.attemptID))).toHaveLength(discardedEventCount)
->>>>>>> a19d5e2ca252ca51a1f1afb653d2ed9327329e69
   }),
 )

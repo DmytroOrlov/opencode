@@ -8183,7 +8183,9 @@ describe("SessionRunnerLLM", () => {
         }
         yield* Fiber.join(run)
 
-        expect(scopes).toEqual([primary, fallback, primary])
+        // The tool-driven continuation consumes the queued empty `stop`, which upstream now
+        // continues as an empty response on the primary; the harness fallback then ends it.
+        expect(scopes).toEqual([primary, fallback, primary, primary])
         expect(s.requests.map((request) => String(request.model.id))).toEqual(scopes)
         expect(yield* recordedStepStartedModels(sessionID)).toEqual([saved, fakeRef(fallback, "high"), saved])
         expect((yield* s.session.get(sessionID)).model).toEqual(saved)
@@ -8192,17 +8194,17 @@ describe("SessionRunnerLLM", () => {
           request.tools.map((t) => t.name).filter((name) => edits.includes(name)),
         )
         if (catalog) {
-          expect(direct).toEqual([[], [], []])
+          expect(direct).toEqual([[], [], [], []])
           expect(s.requests[0].system.map((part) => part.text).join("\n")).toContain("tools.patch")
           const update = systemTexts(s.requests[1]).join("\n")
           expect(update).toContain("tools.edit")
           expect(update).toContain("tools.write")
           expect(update).not.toContain("tools.blocked")
         } else {
-          expect(direct).toEqual([offered(primary), offered(fallback), offered(primary)])
+          expect(direct).toEqual([offered(primary), offered(fallback), offered(primary), offered(primary)])
         }
         expect(ran).toEqual([tool])
-        expect(resolutions).toBe(3)
+        expect(resolutions).toBe(4)
       },
     )
   }
@@ -8489,10 +8491,11 @@ describe("SessionRunnerLLM", () => {
       } else expect(direct).toEqual(mode === "stable" ? ["patch"] : ["edit", "write"])
       expect(ran).toEqual([tool])
       expect(String(retry.model.id)).toBe(mode === "stable" ? "gpt-5" : "replacement")
-      // One fresh resolution on reload and one for the tool-driven continuation.
-      expect(resolutions - beforeReload).toBe(2)
+      // One fresh resolution on reload, one for the tool-driven continuation, and one for
+      // upstream's empty-response continuation of the queued empty `stop` that follows it.
+      expect(resolutions - beforeReload).toBe(3)
       expect(yield* recordedStepStartedModels(sessionID)).toEqual([primary, alias, primary])
-      expect(acceptedAttemptSpans(s)).toHaveLength(3)
+      expect(acceptedAttemptSpans(s)).toHaveLength(4)
     })
   }
 
