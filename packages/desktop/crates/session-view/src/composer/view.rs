@@ -319,6 +319,7 @@ fn toolbar_frame(
     flight: Option<&str>,
     items: Vec<El>,
     trailing_items: Vec<El>,
+    telemetry: Option<El>,
     submit: Option<El>,
 ) -> El {
     let slot = submit.map(|b| {
@@ -331,13 +332,14 @@ fn toolbar_frame(
             None => s,
         }
     });
-    let trailing = (!trailing_items.is_empty() || slot.is_some()).then(|| {
+    let trailing = (!trailing_items.is_empty() || telemetry.is_some() || slot.is_some()).then(|| {
         let cluster = row()
             .key("toolbar-trailing")
             .h(28.0)
             .center_y()
             .shrink()
             .children(trailing_items)
+            .children(telemetry)
             .children(slot);
         match flight {
             Some(f) => cluster
@@ -608,9 +610,84 @@ fn composer_build<S: ComposerHost>(
         Some(f) => f(s, p, scope),
         None => col(),
     };
+<<<<<<< 9b31adad77abef9b98e00ac0453dd05cc91c4e41
     let mut submit_fn = |p: &Pal, scope: &str, shell: bool| match make_submit.take() {
         Some(f) => f(s, p, scope, shell),
         None => col(),
     };
     build::composer_build_inner(s, p, scope, multiline_fade, &mut pad_fn, &mut submit_fn)
+=======
+    let min_editor_h = editor_min_h(prompt_font);
+    let busy = s.composer_busy();
+    let face = s.composer_face(p);
+    let flight = (scope.is_empty() && opencode_i18n::direction() != opencode_i18n::Direction::Rtl)
+        .then(|| s.composer_flight_key())
+        .flatten();
+    let flight_dest = s.composer_flight_destination();
+    let held = s.composer_held_height();
+    let box_el = composer_box_shell(
+        p,
+        ComposerBoxSpec {
+            scope,
+            docked,
+            shell,
+            min_editor_h,
+            has_face: face.is_some(),
+            face_bare: s.composer_face_bare(),
+            border_underlay: s.composer_border_underlay(),
+            flight: flight.as_deref(),
+            held,
+        },
+    )
+    .on_hover_change(|s: &mut S, inside, _: &mut rune::Tx| {
+        s.composer_set_hovered(inside);
+    });
+    match face {
+        Some(face) => box_el.children(face),
+        None => {
+            let multiline = prompt_multiline(s.composer_edit(), scope, min_editor_h);
+            if let Some(cell) = multiline_fade {
+                cell.set(multiline);
+            }
+            let fade = held.is_some() || multiline;
+            let pad = make_pad(s, p, scope);
+            let scrolled = crate::scroller::scroller("editor-scroll")
+                .bar(crate::scroller::Bar::Styled(crate::scroller::native_bar(p)))
+                .build::<S>(p, prompt_viewport_face(fade, held.is_some()), pad);
+            let face_tr = s.composer_face_transition();
+            let editor = editor_frame(
+                face_tr,
+                held.is_some(),
+                flight.as_deref(),
+                flight_dest,
+                min_editor_h,
+                scrolled,
+            );
+            let toolbar = (!docked || !shell).then(|| {
+                // `trailing` hands its resolved model/agent meta to `items` through a one-shot
+                // thread-local, so it must run first within this build.
+                let trailing_items = s.composer_toolbar_trailing(p, scope);
+                let items = s.composer_toolbar_items(p, scope, busy && ready(s));
+                let submit = (!docked).then(|| make_submit(s, p, scope, shell));
+                // One live telemetry slot in normal (non-shell) mode, inline before the
+                // submit button; absent without reserved space when nothing is live.
+                let telemetry = (!shell).then(|| s.composer_telemetry(p)).flatten();
+                toolbar_frame(face_tr, flight.as_deref(), items, trailing_items, telemetry, submit)
+            });
+            let secret = (!shell).then(|| s.composer_secret_editor(p)).flatten();
+            let chips = (!shell).then(|| attachments::chips(s, p)).flatten();
+            finish_composer_box(box_el, secret, chips, s.composer_before_editor(p), editor, toolbar).on_press(
+                |s: &mut S, tx: &mut rune::Tx| {
+                    if !s.composer_edit().focused {
+                        let end = s.composer_edit().text.len();
+                        let e = s.composer_edit_mut();
+                        e.set_selection(end, end);
+                        e.focused = true;
+                    }
+                    tx.focus("prompt", false);
+                },
+            )
+        }
+    }
+>>>>>>> a19d5e2ca252ca51a1f1afb653d2ed9327329e69
 }

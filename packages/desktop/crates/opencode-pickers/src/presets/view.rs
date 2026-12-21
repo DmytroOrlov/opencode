@@ -110,6 +110,7 @@ pub fn trigger<S: PickerHost>(s: &S, p: &Pal, chevron: bool) -> El {
     let has_trailing = variant.is_some() || speed.is_some() || (chevron && account.is_some());
     let mut current = name.trim().to_owned();
     let mut words = row().key("preset-trigger-words").shrink().min_w(0.0).gap(6.0).center_y();
+<<<<<<< 9b31adad77abef9b98e00ac0453dd05cc91c4e41
     let name_el = text(name).key("model-name").font(BUTTON).color(p.text).shrink().truncate_fade();
     // Wrap without a gap so `words`'s 6 pt gap does not double `go_badge::BEFORE`.
     let name_el = if show_go {
@@ -125,6 +126,10 @@ pub fn trigger<S: PickerHost>(s: &S, p: &Pal, chevron: bool) -> El {
     };
     words = words.child(name_el);
     if let Some(variant) = variant {
+=======
+    words = words.child(text(name).key("model-name").font(BUTTON).color(p.text).shrink().truncate_fade());
+    if !s.picker_fallback_supported() && let Some(variant) = cur.as_ref().and_then(|c| c.variant.as_deref()) {
+>>>>>>> a19d5e2ca252ca51a1f1afb653d2ed9327329e69
         let label = effort_label(variant);
         crate::view::push_label_part(&mut current, &label);
         words = words.child(text(label).key("preset-variant").font(BUTTON).color(effort_ink(p)));

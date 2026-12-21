@@ -26,6 +26,8 @@ export interface WebSocketChannelExchange {
   readonly driver: WebSocketChannelDriver
   /** The request being sent, with its model's options merged. */
   readonly request?: LLMRequest
+  /** The owning physical generation, asked immediately before the actual frame send. */
+  readonly dispatch?: import("../generation.js").GenerationDispatch
 }
 
 export interface WebSocketChannelDriver {

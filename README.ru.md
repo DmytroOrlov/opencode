@@ -39,6 +39,8 @@
   <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
+**При обновлении форка** начните с [контракта](docs/fork/contract.md). В нём указаны приоритет TLS CA policy, требования к Web и границы изменений нативного Desktop.
+
 [![OpenCode Terminal UI](services/site/public/v1/docs/assets/lander/screenshot.png)](https://opencode.ai)
 
 ---

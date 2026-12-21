@@ -8,6 +8,7 @@ import {
   type TransportOperation,
   withContext,
 } from "../../schema/index.js"
+import { generationSuperseded } from "../generation.js"
 import type { ChannelObservation, WebSocketChannelExecutor } from "./websocket-channel.js"
 
 /** Where a socket connects: the URL and handshake headers. */
@@ -320,7 +321,8 @@ export const fromWebSocket = (ws: Socket.WebSocketLike, input: Handshake): Effec
                 url: input.url,
                 operation: "write",
                 phase: "send",
-                delivery: "not-sent",
+                // `ws.send` threw after invocation; whether the frame left this process cannot be proven.
+                delivery: "ambiguous",
               }),
           })
         }),
@@ -362,6 +364,8 @@ export const makeDirect = (
           (connection) => connection.close,
         )
         const create = yield* exchange.driver.create(undefined)
+        if (exchange.dispatch !== undefined && !(yield* exchange.dispatch.accept))
+          return yield* Effect.fail(generationSuperseded("websocket"))
         yield* connection.send(create.message).pipe(
           Effect.mapError(
             (error) =>

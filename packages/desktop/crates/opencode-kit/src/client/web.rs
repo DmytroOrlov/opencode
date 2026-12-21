@@ -317,7 +317,7 @@ async fn events_inner(
             }
         }
         return Err(StreamFail {
-            error: WireError::new("GET", "/api/event", WireKind::Status { status, tag: None, message: None }),
+            error: WireError::new("GET", "/api/event", WireKind::Status { status, tag: None, message: None, code: None }),
             retry_after,
         });
     }
@@ -350,6 +350,11 @@ async fn events_inner(
         let chunk = with_idle(read_promise, read_timeout, guard.abort())
             .await
             .map_err(|e| down(e.unwrap_or_else(WireKind::Dropped)))?;
+        // An already-resolved read can resume after the lifecycle owner
+        // aborted this stream. Do not deliver its buffered frames on resync.
+        if is_closed(control) || guard.abort().signal().aborted() {
+            return Err(down(WireKind::Dropped("stream aborted".into())));
+        }
         if js_sys::Reflect::get(&chunk, &"done".into()).ok().and_then(|d| d.as_bool()).unwrap_or(true) {
             return Err(down(WireKind::Dropped("the stream ended".into())));
         }
@@ -665,7 +670,7 @@ async fn fetch_info_once(server: &Server, timeout: Duration) -> InfoAttempt {
             clear_intercepted(&server.base);
             notify_page_auth_confirmed(&server.base, server.auth.as_deref());
             let pid = info.pid.and_then(|p| u32::try_from(p).ok());
-            (ProbeResult::Healthy { version: Some(info.version), hostname: info.hostname.filter(|h| !h.is_empty()) }, pid)
+            (ProbeResult::Healthy { version: Some(info.version), hostname: info.hostname.filter(|h| !h.is_empty()), tls_ca_mode: info.tls_ca_mode }, pid)
         })
         .unwrap_or((ProbeResult::Unreachable, None));
     InfoAttempt::Settled(result, pid)
