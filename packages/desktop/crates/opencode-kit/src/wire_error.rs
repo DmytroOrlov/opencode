@@ -35,10 +35,15 @@ pub enum WireKind {
     /// An answer that isn't OpenCode's: a web page, another type, a body that doesn't parse.
     NotOpenCode { status: u16, what: String },
     /// OpenCode answered with an error status; `message` is its own explanation when it sent one,
-    /// `tag` its error's name (`SessionNotFoundError`).
-    Status { status: u16, tag: Option<String>, message: Option<String> },
+    /// `tag` its error's name (`SessionNotFoundError`), `code` its structured `code` field when it
+    /// sent one (the config writer's committed-state codes ride here and nowhere else).
+    Status { status: u16, tag: Option<String>, message: Option<String>, code: Option<String> },
     /// OpenCode's answer, without what the call needed from it.
     Shape(String),
+    /// This client's managed admission generation was permanently retired (denied or
+    /// superseded) before the call was sent: nothing reached the server, and no later
+    /// generation inherits this one's authority.
+    AuthorityRetired,
     /// The response exceeded its inline budget. Length is the declared transfer length when
     /// the headers alone established the refusal, not the size of a tool string inside JSON.
     TooLarge { limit: u64, length: Option<u64> },
@@ -76,6 +81,14 @@ impl WireError {
     /// `Content-Type`, rather than a proxy/captive-portal HTML, text, empty, or generic JSON 404.
     pub fn is_session_not_found(&self) -> bool {
         self.session_not_found && matches!(self.kind, WireKind::Status { status: 404, .. })
+    }
+
+    /// The structured `code` an OpenCode error body carried, when it sent one.
+    pub fn code(&self) -> Option<&str> {
+        match &self.kind {
+            WireKind::Status { code: Some(code), .. } => Some(code.trim()).filter(|c| !c.is_empty()),
+            _ => None,
+        }
     }
 
     /// The server's own explanation, when it sent one.
@@ -131,6 +144,12 @@ impl WireError {
             || self.is_html_login_wall()
             || self.status().is_some_and(|s| (400..500).contains(&s))
             || self.is_skill_load_error()
+    }
+
+    /// Whether this call was refused because its managed admission generation was
+    /// permanently retired before anything was sent.
+    pub fn is_authority_retired(&self) -> bool {
+        matches!(self.kind, WireKind::AuthorityRetired)
     }
 
     /// Whether the same call is worth asking again: the server may be rate-limiting (`429`), busy,
@@ -263,6 +282,7 @@ impl fmt::Display for WireKind {
                 None => write!(f, "http status: {status}"),
             },
             WireKind::Shape(e) | WireKind::Other(e) => write!(f, "{e}"),
+            WireKind::AuthorityRetired => write!(f, "MANAGED_CLIENT_AUTHORITY_RETIRED: managed client authority was retired by a newer accepted generation"),
         }
     }
 }
@@ -279,6 +299,8 @@ impl WireError {
         let method = ["GET", "POST", "PATCH", "PUT", "DELETE"].into_iter().find(|m| *m == method)?;
         let kind = if let Some(e) = rest.strip_prefix("connection failed: ") {
             WireKind::Unreachable(e.to_owned())
+        } else if rest.starts_with("MANAGED_CLIENT_AUTHORITY_RETIRED") {
+            WireKind::AuthorityRetired
         } else if rest == "timeout" {
             WireKind::TimedOut
         } else if let Some(e) = rest.strip_prefix("connection dropped: ") {
@@ -298,7 +320,7 @@ impl WireError {
             }
         } else if let Some((message, status)) = rest.rsplit_once("http status: ") {
             let message = message.trim_end_matches(": ").trim();
-            WireKind::Status { status: status.trim().parse().ok()?, tag: None, message: (!message.is_empty()).then(|| message.to_owned()) }
+            WireKind::Status { status: status.trim().parse().ok()?, tag: None, message: (!message.is_empty()).then(|| message.to_owned()), code: None }
         } else {
             WireKind::Other(rest.to_owned())
         };
@@ -371,7 +393,7 @@ pub(crate) fn transport(e: ureq::Error) -> WireKind {
     match e {
         ureq::Error::Timeout(_) => WireKind::TimedOut,
         ureq::Error::BodyExceedsLimit(limit) => WireKind::TooLarge { limit, length: None },
-        ureq::Error::StatusCode(status) => WireKind::Status { status, tag: None, message: None },
+        ureq::Error::StatusCode(status) => WireKind::Status { status, tag: None, message: None, code: None },
         ureq::Error::Io(e) if e.contains("connection failed") => WireKind::Unreachable(e),
         ureq::Error::Io(e) => WireKind::Other(e),
     }
@@ -390,10 +412,10 @@ fn is_session_not_found_json(v: &serde_json::Value) -> bool {
 /// OpenCode's `SessionNotFoundError` schema (`_tag`, `sessionID`, `message`).
 #[cold]
 #[inline(never)]
-pub(crate) fn explanation(content_type: &str, body: &[u8]) -> (Option<String>, Option<String>, bool) {
+pub(crate) fn explanation(content_type: &str, body: &[u8]) -> (Option<String>, Option<String>, bool, Option<String>) {
     let text = String::from_utf8_lossy(&body[..body.len().min(64 << 10)]);
     if is_json(content_type) {
-        let Ok(v) = crate::json::from_str::<serde_json::Value>(&text) else { return (None, None, false) };
+        let Ok(v) = crate::json::from_str::<serde_json::Value>(&text) else { return (None, None, false, None) };
         let session_not_found = is_session_not_found_json(&v);
         let tag = v["_tag"].as_str().or_else(|| v["name"].as_str()).or_else(|| v["error"]["code"].as_str()).map(str::to_owned);
         let mut message = [&v["message"], &v["error"]["message"], &v["data"]["message"], &v["error"]]
@@ -410,11 +432,12 @@ pub(crate) fn explanation(content_type: &str, body: &[u8]) -> (Option<String>, O
                 None => format!("Failed to load skill \"{skill}\""),
             });
         }
-        return (tag, message, session_not_found);
+        let code = v["code"].as_str().map(str::to_owned);
+        return (tag, message, session_not_found, code);
     }
     let plain = content_type.split(';').next().is_some_and(|t| t.trim().eq_ignore_ascii_case("text/plain"));
     let line = text.trim();
-    (None, (plain && !line.is_empty() && line.len() <= 300 && !line.contains('\n')).then(|| line.to_owned()), false)
+    (None, (plain && !line.is_empty() && line.len() <= 300 && !line.contains('\n')).then(|| line.to_owned()), false, None)
 }
 
 pub(crate) fn is_json(content_type: &str) -> bool {

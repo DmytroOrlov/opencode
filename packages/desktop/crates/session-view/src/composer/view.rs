@@ -317,6 +317,7 @@ fn toolbar_frame(
     flight: Option<&str>,
     items: Vec<El>,
     trailing_items: Vec<El>,
+    telemetry: Option<El>,
     submit: Option<El>,
 ) -> El {
     let slot = submit.map(|b| {
@@ -329,13 +330,14 @@ fn toolbar_frame(
             None => s,
         }
     });
-    let trailing = (!trailing_items.is_empty() || slot.is_some()).then(|| {
+    let trailing = (!trailing_items.is_empty() || telemetry.is_some() || slot.is_some()).then(|| {
         let cluster = row()
             .key("toolbar-trailing")
             .h(28.0)
             .center_y()
             .shrink()
             .children(trailing_items)
+            .children(telemetry)
             .children(slot);
         match flight {
             Some(f) => cluster

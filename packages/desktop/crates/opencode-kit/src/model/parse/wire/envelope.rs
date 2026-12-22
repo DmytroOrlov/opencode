@@ -226,6 +226,18 @@ fn visit_env_map<'de, A: MapAccess<'de>>(
                 ))
             }
             Some("compaction") => Some(Message::Compaction(Compaction {
+                checkpoint: {
+                    let mut evidence = Map::new();
+                    for (key, raw) in extra_raw {
+                        if matches!(&*key, "candidateID" | "summaryID" | "published") {
+                            evidence.insert(key.into_owned(), serde_json::from_str(raw.get()).map_err(de::Error::custom)?);
+                        }
+                    }
+                    if let Some(raw) = metadata_raw {
+                        evidence.insert("metadata".into(), serde_json::from_str(raw.get()).map_err(de::Error::custom)?);
+                    }
+                    crate::model::compaction::Checkpoint::project(id.as_deref().unwrap_or_default(), &Value::Object(evidence))
+                },
                 id: id.unwrap_or_default(),
                 status: match status.as_deref() {
                     Some("completed") => CompactionStatus::Completed,
@@ -236,7 +248,7 @@ fn visit_env_map<'de, A: MapAccess<'de>>(
                 summary: summary.unwrap_or_default(),
                 tokens,
                 native: comp_native,
-                error: error.map(|e| (e.kind, e.message.unwrap_or_default())),
+                error: error.map(|e| Box::new((e.kind, e.message.unwrap_or_default()))),
                 created: sort_created,
             })),
             Some(ty_str) => {

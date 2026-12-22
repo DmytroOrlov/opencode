@@ -324,7 +324,7 @@ fn flyout_event_ops(s: &mut dyn ops::HoverOps, event: Event<'_>, tx: &mut Tx) {
     if before_option.is_none() && after_option.is_some() {
         let enter = {
             let pk = s.pickers();
-            pk.open() == Some(Kind::Model)
+            pk.open().is_some_and(Kind::is_model)
                 && pk.hover.flyout_model().is_some_and(|id| {
                     pk.catalog.models.find_first_key(id).is_some()
                         && s.picker_items().iter().any(|it| it.key == id)
@@ -336,7 +336,7 @@ fn flyout_event_ops(s: &mut dyn ops::HoverOps, event: Event<'_>, tx: &mut Tx) {
         }
     } else if before_option.is_some()
         && after_option.is_none()
-        && s.pickers().open() == Some(Kind::Model)
+        && s.pickers().open().is_some_and(Kind::is_model)
         && matches!(tx.focused(), None | Some("effort-flyout" | "picker-search"))
     {
         s.pickers_mut().search.focused = true;
@@ -550,7 +550,7 @@ impl<S: PickerHost + 'static> ModelHover for S {}
 
 #[inline(never)]
 fn poll_ops(s: &mut dyn ops::HoverOps, now: f64, tx: &mut Tx) -> bool {
-    if s.pickers().open() != Some(Kind::Model) {
+    if !s.pickers().open().is_some_and(Kind::is_model) {
         return false;
     }
     // What the pointer did, it did in the input before this frame.

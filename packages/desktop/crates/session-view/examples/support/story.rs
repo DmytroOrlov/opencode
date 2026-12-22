@@ -103,6 +103,8 @@ impl Host {
     }
 }
 
+impl session_view::telemetry::TelemetryHost for Host {}
+
 impl TimelineHost for Host {
     fn knobs(&self) -> &Knobs {
         &self.knobs

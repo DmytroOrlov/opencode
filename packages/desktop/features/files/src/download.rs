@@ -530,6 +530,7 @@ fn skill_not_found(path: &str) -> DownloadError {
             status: 404,
             tag: None,
             message: None,
+            code: None,
         },
     ))
 }

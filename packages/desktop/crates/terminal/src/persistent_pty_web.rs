@@ -553,7 +553,7 @@ pub(crate) fn start(
                 }
             }
             socket.release_pre_worker_cap();
-            let Some(mut worker) = Worker::new(&config, &snapshot, &shared, &waker, &id) else {
+            let Some(mut worker) = Worker::new(&config, &snapshot, &shared, &waker, &id, server.admission_epoch()) else {
                 control.borrow_mut().clear_active_socket();
                 drop(socket);
                 return finish(&shared, &waker, (SessionStatus::Failed(ENGINE_LOAD_FAILED.into()), false));

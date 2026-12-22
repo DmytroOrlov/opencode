@@ -49,8 +49,7 @@ pub(crate) struct ViewRuns(pub(crate) std::cell::Cell<u64>);
 /// `TimelineHost::display_hz` to pace streaming text bursts with the display cadence.
 #[derive(Default)]
 pub(crate) struct DisplayHz(pub(crate) std::cell::Cell<Option<f64>>);
-/// Active renderer (`Cx::renderer_kind`) and settled rendering tier (`Cx::render_tier`)
-/// backing this window, updated on each root view pass.
+/// Active renderer (`Cx::renderer_kind`) and settled tier (`Cx::render_tier`), updated per root view pass.
 #[derive(Default)]
 pub(crate) struct ActiveRenderer {
     pub(crate) kind: std::cell::Cell<rune::RendererKind>,
@@ -63,8 +62,7 @@ pub(crate) static DISPLAY_HZ: Slot<DisplayHz> = Slot::new();
 pub(crate) static ACTIVE_RENDERER: Slot<ActiveRenderer> = Slot::new();
 /// Per-code-block soft-wrap overrides keyed by `"{row_key}:{block_index}"` (the timeline's Wrap button).
 pub(crate) static CODE_WRAP: Slot<crate::view::CodeWrapState> = Slot::new();
-/// This window's display math: its wake when an equation finishes, and its say in when cached
-/// bitmaps go (`rune_kit::math::Client`).
+/// This window's display math (`rune_kit::math::Client`): its wake when an equation finishes.
 pub(crate) static MATH: Slot<rune_kit::math::Client> = Slot::new();
 /// Whether AppKit is saving the main window frame yet (`rune_mac::remember_frame`).
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -75,6 +73,8 @@ pub(crate) static FIXTURE_SENDS: Slot<u32> = Slot::new();
 pub(crate) static AGENT_HOVER: Slot<Option<(String, String)>> = Slot::new();
 /// Hover preview card state for inline session chips (`session_chips::preview`).
 pub(crate) static CHIP_PREVIEW: Slot<session_view::session_chips::preview::ChipPreview> = Slot::new();
+/// Live physical-attempt telemetry retained for the composer slot and completed hover.
+pub(crate) static TELEMETRY: Slot<crate::session::events::telemetry::TelemetryStore> = Slot::new();
 
 #[derive(Default)]
 pub struct App {

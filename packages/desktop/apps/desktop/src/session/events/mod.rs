@@ -26,6 +26,7 @@ mod invalidate;
 mod lifecycle;
 mod react;
 pub mod stream;
+pub(crate) mod telemetry;
 mod tool_progress;
 
 pub(crate) use edits::TranscriptEdits;
@@ -254,6 +255,9 @@ impl App {
             // (crucial when deliberate lifecycle resyncs reopen at 0 ms without `Incoming::StreamDown`).
             Incoming::Reconnected => {
                 crate::reconnect::arm_stream_gaps(self);
+                // Connection epoch boundary for telemetry: sequences are process-local, so
+                // every retained attempt is stale after a reconnect (contract 42).
+                self.kernel.slots.get_mut(&crate::app::TELEMETRY).reset();
                 self.resync_shared();
                 Heard::Message(Box::new(Incoming::Reconnected))
             }
@@ -351,6 +355,7 @@ impl App {
                 self.stops.clear_idle_send(sid, None);
                 self.stops.forget(sid);
             }
+            self.kernel.slots.get_mut(&crate::app::TELEMETRY).remove(sid);
             let (removed, deleted, deleted_parent) = self.apply_deleted(sid);
             (done.info, done.deleted, done.deleted_parent) = (done.info | removed, deleted, deleted_parent);
         }
@@ -551,6 +556,13 @@ impl App {
                     }
                 }
                 changed
+            }
+            // Live physical-attempt measurements for the composer slot and completed
+            // hover. Observational only: a malformed payload changes nothing and can
+            // never fail the event application (contract 41).
+            "session.telemetry" => {
+                let Some(event) = session_view::telemetry::TelemetryEvent::from_wire(data) else { return false };
+                self.kernel.slots.get_mut(&crate::app::TELEMETRY).apply(&event)
             }
             "permission.asked" | "form.created" => {
                 let parsed = if ty == "form.created" { opencode_kit::model::parse_form(data) } else { opencode_kit::model::parse_permission(data) };

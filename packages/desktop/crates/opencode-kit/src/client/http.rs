@@ -180,7 +180,7 @@ pub(crate) fn loopback(base: &str) -> bool {
 
 /// The agent a server's requests share (connections kept alive between them). A plain `http://`
 /// base (the local server) reads no certificate store (`net_trust::agent_config_for`).
-pub(crate) fn agent_for(base: &str) -> ureq::Agent {
+fn agent_for(base: &str, _server: &Server) -> ureq::Agent {
     let config = net_trust::agent_config_for(base)
         .http_status_as_error(false)
         .max_redirects(0)
@@ -190,20 +190,28 @@ pub(crate) fn agent_for(base: &str) -> ureq::Agent {
         .max_idle_connections(MAX_IDLE_CONNECTIONS_PER_SERVER)
         .max_idle_connections_per_host(MAX_IDLE_CONNECTIONS_PER_SERVER);
     let config = if loopback(base) { config.proxy(None) } else { config };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(epoch) = _server.admission_epoch() {
+        let config = config.build();
+        let connector = net_trust::connector_for(&config);
+        return net_trust::guarded::guarded_agent(config, connector, move || !epoch.is_retired());
+    }
     net_trust::build_agent(config.build())
 }
+
+pub use super::admission::AdmissionEpoch;
 
 impl Server {
     /// The agent every request of this server shares, made on the first one: on a worker's
     /// thread, so an `https` server's first use reads the certificate store there, not where the
     /// server was named.
     pub(crate) fn agent(&self) -> std::borrow::Cow<'_, ureq::Agent> {
-        let (cached_base, agent) = self.agent.get_or_init(|| (self.base.clone(), agent_for(&self.base)));
+        let (cached_base, agent) = self.agent.get_or_init(|| (self.base.clone(), agent_for(&self.base, self)));
         if *cached_base == self.base {
             std::borrow::Cow::Borrowed(agent)
         } else {
             // Defensive fallback if an external embedder mutated `pub base` after construction.
-            std::borrow::Cow::Owned(agent_for(&self.base))
+            std::borrow::Cow::Owned(agent_for(&self.base, self))
         }
     }
 
@@ -265,10 +273,13 @@ impl Server {
     #[cfg(target_arch = "wasm32")] #[inline(never)]
     fn exchange_with_limit_boxed<'a>(&'a self, method: &'static str, path: &'a str, body: Option<&'a [u8]>, timeout: Option<Duration>, headers: &'a [(&'a str, &'a str)], limit: u64) -> BoxFuture<'a, Result<Answer, WireError>> {
         Box::pin(async move {
+            if self.admission_retired() { return Err(WireError::new(method, path, crate::wire_error::WireKind::AuthorityRetired)); }
             let url = self.endpoint_url(path);
             let send = self.start_wasm_exchange(method, &url, body, timeout, headers, limit);
             drop(url);
-            self.finish_wasm_exchange(method, path, send.await, limit)
+            let result = self.finish_wasm_exchange(method, path, send.await, limit);
+            if self.admission_retired() { return Err(WireError::new(method, path, crate::wire_error::WireKind::AuthorityRetired)); }
+            result
         })
     }
 
@@ -653,9 +664,9 @@ impl Answer {
             200..=299 => return None,
             300..=399 => WireKind::Redirected { status: self.status, location: self.location.clone() },
             400.. => {
-                let (tag, message, is_snf) = explanation(&self.content_type, &self.body);
+                let (tag, message, is_snf, code) = explanation(&self.content_type, &self.body);
                 session_not_found = self.status == 404 && is_snf;
-                WireKind::Status { status: self.status, tag, message }
+                WireKind::Status { status: self.status, tag, message, code }
             }
             _ => WireKind::NotOpenCode { status: self.status, what: "an informational answer".into() },
         };

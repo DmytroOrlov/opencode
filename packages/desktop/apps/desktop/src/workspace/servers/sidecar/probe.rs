@@ -8,6 +8,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use base64::Engine as _;
+use opencode_kit::servers::probe::TlsCaMode;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -47,6 +48,9 @@ pub(super) struct LocalService {
     pub(super) version: Option<String>,
     pub(super) state: ServiceState,
     pub(super) compatible: bool,
+    /// The CA trust set this incumbent attested on `/api/info` (`tlsCaMode`), when it
+    /// answered with usable authenticated evidence. `None` is unattested (`"unknown"`).
+    pub(super) tls_ca_mode: Option<TlsCaMode>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +66,34 @@ pub(super) enum Decision {
     Wait,
     Replace { pty: PtyMode },
     Fail(String),
+    /// A classified policy refusal: the incumbent is never adopted, replaced, stopped
+    /// or handed off by policy refusal — zero automatic work follows it.
+    Deny { required: TlsCaMode, observed: Option<TlsCaMode> },
+}
+
+/// Why an ensure failed, keeping a policy refusal distinct from every other failure
+/// (`ManagedTlsPolicyError` classification, contract: refusal is never absence).
+#[derive(Debug)]
+pub(super) enum EnsureError {
+    Denied { required: TlsCaMode, observed: Option<TlsCaMode> },
+    Message(String),
+}
+
+impl std::fmt::Display for EnsureError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EnsureError::Denied { required, observed } => {
+                write!(f, "{}", opencode_servers::sidecar::Denial::new(*required, *observed).error)
+            }
+            EnsureError::Message(message) => write!(f, "{message}"),
+        }
+    }
+}
+
+impl From<String> for EnsureError {
+    fn from(message: String) -> Self {
+        EnsureError::Message(message)
+    }
 }
 
 /// Normalizes a local service URL to `<scheme>://<host>[:<port>]`, matching
@@ -93,15 +125,6 @@ pub(super) fn auth_header(password: Option<&str>) -> Option<String> {
     Some(format!("Basic {encoded}"))
 }
 
-/// same() (`packages/client/src/service-probe.ts:44-46`).
-pub(super) fn same_info(left: &Info, right: &Info) -> bool {
-    left.id == right.id && left.version == right.version && left.url == right.url && left.pid == right.pid
-}
-
-pub(super) fn same_registration(left: &Info, right: &Info) -> bool {
-    same_info(left, right) && left.password == right.password
-}
-
 /// matchesVersion() (`packages/client/src/service-version.ts:3-8`).
 pub(super) fn matches_version(version: Option<&str>, required: Option<&str>) -> bool {
     let Some(req) = required else { return true };
@@ -113,7 +136,12 @@ pub(super) const ERR_INCOMPATIBLE_PROTOCOL: &str =
 pub(super) const ERR_START_FAILED: &str = "Background service failed to start";
 
 /// decide() (`packages/client/src/service-probe.ts:22-32`).
-pub(super) fn decide(service: &LocalService, required_version: Option<&str>) -> Decision {
+pub(super) fn decide(service: &LocalService, required_version: Option<&str>, required_mode: TlsCaMode) -> Decision {
+    // Policy refusal first (`service-probe.ts` decide): an observed incumbent that does
+    // not attest the required mode is refused outright — never replaced, never handed off.
+    if service.tls_ca_mode != Some(required_mode) {
+        return Decision::Deny { required: required_mode, observed: service.tls_ca_mode };
+    }
     if !matches_version(service.version.as_deref(), required_version) {
         let pty = if service.state == ServiceState::Ready { PtyMode::Handoff } else { PtyMode::Clear };
         return Decision::Replace { pty };
@@ -128,28 +156,16 @@ pub(super) fn decide(service: &LocalService, required_version: Option<&str>) -> 
     }
 }
 
-/// Validates that `file` (`service.json`) registers the same local endpoint (`base`, `auth`)
-/// and exact `required_version`, so `launch::head_start` never adopts an outdated pre-update daemon.
-pub(super) fn registration_matches(
-    file: &Path,
-    base: &str,
-    auth: Option<&str>,
-    required_version: &str,
-) -> bool {
-    let Some(info) = read_info(file) else { return false };
-    if !matches_version(info.version.as_deref(), Some(required_version)) {
-        return false;
-    }
-    if auth_header(info.password.as_deref()).as_deref() != auth {
-        return false;
-    }
-    normalize_origin(&info.url).as_deref() == Some(base)
+pub(super) fn registered(file: &Path, info: &Info) -> bool {
+    read_info(file).as_ref() == Some(info)
 }
 
 /// Reads and parses `service.json`.
 pub(super) fn read_info(file: &Path) -> Option<Info> {
     let text = std::fs::read_to_string(file).ok()?;
-    serde_json::from_str::<Info>(&text).ok()
+    // Unix signal APIs interpret negative process IDs as process groups.
+    let info = serde_json::from_str::<Info>(&text).ok()?;
+    (info.pid != 0 && (!cfg!(unix) || i32::try_from(info.pid).is_ok())).then_some(info)
 }
 
 fn build_probe_agent(origin: &str, timeout: Duration) -> ureq::Agent {
@@ -184,66 +200,55 @@ impl ProbeAgent {
 
 pub(super) enum ProbeOutcome {
     Service(Box<LocalService>),
-    TimedOut,
-    AuthRejected,
-    NonOpenCodeError,
+    Refused,
     Unavailable,
+    TimedOut,
 }
 
 /// probeResult() (`packages/client/src/service-probe.ts:48-87`).
 pub(super) fn probe_result(info: &Info, agent: &mut ProbeAgent) -> ProbeOutcome {
     let Some(origin) = normalize_origin(&info.url) else {
-        return ProbeOutcome::Unavailable;
+        return ProbeOutcome::Refused;
     };
     let endpoint = Endpoint { url: origin.clone(), password: info.password.clone() };
     let mut req = agent.for_origin(&origin).get(format!("{origin}/api/info"));
     let sent_auth = auth_header(info.password.as_deref());
-    if let Some(auth) = &sent_auth {
-        req = req.header("Authorization", auth);
-    }
+    let Some(auth) = sent_auth else { return ProbeOutcome::Refused };
+    if info.pid == 0 { return ProbeOutcome::Refused }
+    req = req.header("Authorization", auth);
     let mut resp = match req.call() {
         Ok(r) => r,
         Err(ureq::Error::Timeout(_)) => return ProbeOutcome::TimedOut,
-        Err(_) => return ProbeOutcome::Unavailable,
+        Err(ureq::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => return ProbeOutcome::TimedOut,
+        Err(ureq::Error::Io(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => return ProbeOutcome::Unavailable,
+        Err(_) => return ProbeOutcome::Refused,
     };
     let status = resp.status().as_u16();
-    if status == 404 {
-        return ProbeOutcome::Service(Box::new(LocalService {
-            info: info.clone(),
-            endpoint,
-            version: info.version.clone(),
-            state: ServiceState::Ready,
-            compatible: false,
-        }));
+    if !matches!(status, 200 | 500 | 503) {
+        return ProbeOutcome::Refused;
     }
-    if status == 401 && sent_auth.is_some() {
-        return ProbeOutcome::AuthRejected;
-    }
-    let invalid_body = || {
-        if status == 500 || status == 401 { ProbeOutcome::NonOpenCodeError } else { ProbeOutcome::Unavailable }
-    };
     let Ok(bytes) = net_trust::read_body_bytes_limited(resp.body_mut(), 256 << 10) else {
-        return invalid_body();
+        return ProbeOutcome::Refused;
     };
     let Ok(text) = std::str::from_utf8(&bytes) else {
-        return invalid_body();
+        return ProbeOutcome::Refused;
     };
     let Ok(body) = serde_json::from_str::<Value>(text) else {
-        return invalid_body();
+        return ProbeOutcome::Refused;
     };
     let Some(version) = body.get("version").and_then(Value::as_str).map(str::to_owned) else {
-        return invalid_body();
+        return ProbeOutcome::Refused;
     };
     let Some(pid) = body.get("pid").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok()) else {
-        return invalid_body();
+        return ProbeOutcome::Refused;
     };
     if pid != info.pid {
-        return ProbeOutcome::Unavailable;
+        return ProbeOutcome::Refused;
     }
     if let Some(expected) = &info.version
         && *expected != version
     {
-        return ProbeOutcome::Unavailable;
+        return ProbeOutcome::Refused;
     }
     let state = match status {
         200..=299 => ServiceState::Ready,
@@ -256,5 +261,6 @@ pub(super) fn probe_result(info: &Info, agent: &mut ProbeAgent) -> ProbeOutcome 
         version: Some(version),
         state,
         compatible: true,
+        tls_ca_mode: body.get("tlsCaMode").and_then(Value::as_str).and_then(TlsCaMode::parse),
     }))
 }

@@ -135,6 +135,13 @@ impl Server {
             let req = req
                 .header("Content-Type", "application/octet-stream")
                 .header("Content-Length", size.to_string());
+            // Rechecked at send time: denial landing between the gated info GET above and
+            // this POST still sends zero bytes from the retired generation.
+            if self.admission_retired() {
+                return Err(UploadError::failed(
+                    "MANAGED_CLIENT_AUTHORITY_RETIRED: managed client authority was retired by a newer accepted generation",
+                ));
+            }
             let mut reader = Progress { body, sent: 0, report: sent, stopped: false };
             self.invalidate_inflight_gets();
             #[cfg(not(target_arch = "wasm32"))]

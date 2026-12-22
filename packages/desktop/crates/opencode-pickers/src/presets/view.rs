@@ -131,7 +131,7 @@ struct TriggerLabel<'a> {
 }
 
 // Toolbar folding must measure the same parts as the visible and accessible labels.
-fn trigger_label<'a>(pk: &'a Pickers, sel: &'a ModelRef) -> TriggerLabel<'a> {
+fn trigger_label<'a>(pk: &'a Pickers, sel: &'a ModelRef, show_effort: bool) -> TriggerLabel<'a> {
     let item = current_model_inner(pk, sel).filter(|_| pk.is_model_available(sel));
     let mut name = pk.model_name(sel);
     if pk.catalog.models.find_ref(&sel.provider, &sel.id).is_some_and(Model::free)
@@ -150,7 +150,7 @@ fn trigger_label<'a>(pk: &'a Pickers, sel: &'a ModelRef) -> TriggerLabel<'a> {
         provider: full.and_then(|name| visible_provider(pk, sel, name)),
         full,
         go: crate::go_badge::is_go(&sel.provider),
-        effort: (item.is_some() && !variant.is_empty()).then(|| effort_label(variant)),
+        effort: (show_effort && item.is_some() && !variant.is_empty()).then(|| effort_label(variant)),
         speed,
     }
 }
@@ -159,7 +159,7 @@ fn trigger_label<'a>(pk: &'a Pickers, sel: &'a ModelRef) -> TriggerLabel<'a> {
 #[inline]
 pub fn trigger<S: PickerHost>(s: &S, p: &Pal, chevron: bool) -> El {
     let sel = s.selection();
-    let label = trigger_label(s.pickers(), &sel.model);
+    let label = trigger_label(s.pickers(), &sel.model, !s.picker_fallback_supported());
     let open = s.pickers().open() == Some(Kind::Model);
     let button = trigger_inner(p, label, chevron, open, s.picker_uses_drawer(Kind::Model));
     button.on_press(|s: &mut S, tx: &mut Tx| {
@@ -227,7 +227,7 @@ fn trigger_inner(p: &Pal, label: TriggerLabel<'_>, chevron: bool, open: bool, dr
 /// Measured `[no_chevron, chevron]` width of the preset trigger for narrow toolbar folding.
 pub fn trigger_label_w<S: PickerHost>(s: &S, measure: impl Fn(&str) -> f32) -> [f32; 2] {
     let sel = s.selection();
-    trigger_width(trigger_label(s.pickers(), &sel.model), &measure)
+    trigger_width(trigger_label(s.pickers(), &sel.model, !s.picker_fallback_supported()), &measure)
 }
 
 fn trigger_width(label: TriggerLabel<'_>, measure: &dyn Fn(&str) -> f32) -> [f32; 2] {

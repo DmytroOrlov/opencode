@@ -87,7 +87,25 @@ pub(in super::super) fn entries(s: &dyn PresetOps) -> Vec<Entry<'_>> {
     let pk = s.pickers();
     let sel = s.selection();
     let valid = valid_presets_inner(pk, &sel.agent);
-    entries_inner(pk, &sel.agent, &sel.model, valid)
+    let mut entries = entries_inner(pk, &sel.agent, &sel.model, valid);
+    // A plain row previews the variant carried by the exchange. Explicit
+    // presets and edits made in this menu still own their own choice.
+    if let opencode_kit::client::ConfigFallback::Model(other) = pk.fallback_displayed()
+        && (other.provider != sel.model.provider || other.id != sel.model.id)
+    {
+        for entry in &mut entries {
+            if let Entry::Section { rows, .. } = entry {
+                for row in rows.iter_mut() {
+                    if row.kind == RowKind::Model && crate::model_key_eq(&other, &row.model.key)
+                        && !pk.preset_menu.tweak.contains_key(row.tweak_id())
+                    {
+                        row.preset.variant = row.model.effort_levels().find(|v| *v == other.variant).map(str::to_owned);
+                    }
+                }
+            }
+        }
+    }
+    entries
 }
 
 #[inline(never)]
@@ -136,10 +154,18 @@ fn prepare_apply_preset(pk: &mut Pickers, preset: &Preset, selected: &mut Select
     let Some(m) = pk.catalog.models.find_key(&target_key) else {
         return false;
     };
-    let variant = m
-        .resolve_effort(preset.variant.as_deref())
-        .unwrap_or_default()
-        .to_owned();
+    // A preset writes preferences before the primary commit. Check the
+    // exchange here too, before it can change recents, speed or effort.
+    let variant = if let opencode_kit::client::ConfigFallback::Model(other) = pk.fallback_displayed()
+        && crate::model_key_eq(&other, &target_key)
+        && !crate::model_key_eq(&selected.model, &target_key)
+    {
+        if !pk.is_model_available(&other) || !pk.is_model_available(&selected.model) { return false }
+        // A model-only choice must not turn into the provider's starting effort.
+        preset.variant.as_deref().filter(|v| m.effort_levels().any(|offered| offered == *v))
+    } else {
+        m.resolve_effort(preset.variant.as_deref())
+    }.unwrap_or_default().to_owned();
     m.provider().clone_into(&mut selected.model.provider);
     m.id().clone_into(&mut selected.model.id);
     pk.prefs.set_speed(&std_key, preset.speed.as_deref());

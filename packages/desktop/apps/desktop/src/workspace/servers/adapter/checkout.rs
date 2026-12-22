@@ -74,6 +74,7 @@ pub(super) fn swap_half_fields(s: &mut App, half: &mut Half) {
     std::mem::swap(&mut data.pages, &mut s.pages);
     std::mem::swap(&mut data.opening, &mut s.opening);
     std::mem::swap(&mut data.store, &mut s.store);
+    s.kernel.slots.swap_tracked(&crate::app::TELEMETRY, &mut data.telemetry);
     s.jobs.swap_server(&mut data.jobs);
     std::mem::swap(&mut half.request_reads, &mut s.request_reads);
     std::mem::swap(&mut half.used, &mut s.project_state.used);
@@ -120,6 +121,7 @@ pub(super) fn build_new_half(
         pages: Tracked::default(),
         opening: Tracked::default(),
         store,
+        telemetry: Tracked::default(),
         jobs: Default::default(),
         new_worktree: Tracked::default(),
     });

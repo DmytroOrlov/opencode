@@ -16,6 +16,7 @@ import {
   TextPart,
   type StreamOptions,
 } from "@opencode/ai/effect"
+import { RequestExecutor } from "@opencode/ai/experimental"
 import type {
   SessionCompaction,
   SessionContext,
@@ -28,7 +29,7 @@ import type { Agent } from "@opencode/schema/agent"
 import type { Model } from "@opencode/schema/model"
 import type { Project } from "@opencode/schema/project"
 import type { Content } from "@opencode/schema/tool"
-import { Cause, Context, Effect, Layer, Option, Result, Stream } from "effect"
+import { Cause, Context, Effect, Layer, Option, Result, Scope, Stream } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { App } from "../app.js"
@@ -572,6 +573,23 @@ export const layer = Layer.effect(
       })
 
       const prepared = yield* provider(scope, session.projectID, base)
+      // Adaptive Splash timing is request-local: the resolved model opts in, and only primary
+      // and compaction requests carry it. The endpoint is the post-hook baseURL the provider
+      // actually selected, so a hook-supplied origin cannot inherit it.
+      const request =
+        (kind === "primary" || kind === "compaction") && model.splashAdaptiveSseTimeout === true
+          ? {
+              ...prepared.request,
+              http: {
+                ...prepared.request.http,
+                splashAdaptiveSseTimeout: true,
+                splashAdaptiveEndpoint:
+                  typeof prepared.request.model.api.baseURL === "string"
+                    ? prepared.request.model.api.baseURL
+                    : undefined,
+              },
+            }
+          : prepared.request
       // HTTP hooks wrap every HTTP request, including the WebSocket fallback path. The route decides
       // which transport actually carries the request, so both hook families are always offered.
       const interceptor: SessionModelTransport.Interceptor | undefined =
@@ -598,7 +616,7 @@ export const layer = Layer.effect(
 
       return {
         event: system === shaped.system ? shaped : { ...shaped, system },
-        request: prepared.request,
+        request,
         options: {
           ...prepared.options,
           ...(interceptor
@@ -681,11 +699,38 @@ export const layer = Layer.effect(
                       )
                     : HttpClientRequest.fromWeb(before.request)
               const res = yield* handler(sent)
-              const response = new Response(
-                [204, 205, 304].includes(res.status) ? null : yield* Stream.toReadableStreamEffect(res.stream),
-                { status: res.status, headers: res.headers },
-              )
-              return yield* reply(sent, response)
+              const body = [204, 205, 304].includes(res.status)
+                ? null
+                : yield* Stream.toReadableStreamEffect(
+                    res.stream,
+                    res.headers["content-type"]?.includes("text/event-stream") === true
+                      ? { strategy: { highWaterMark: 0 } }
+                      : undefined,
+                  )
+              const response = new Response(body, { status: res.status, headers: res.headers })
+              const executionScope = Option.getOrUndefined(yield* Effect.serviceOption(Scope.Scope))
+              if (body !== null && executionScope !== undefined) {
+                yield* Scope.addFinalizer(
+                  executionScope,
+                  Effect.promise(async () => {
+                    try {
+                      await body.cancel()
+                    } catch {
+                      // The response hook or its consumer already released the bridge.
+                    }
+                  }),
+                )
+              }
+              const after = yield* hooks.trigger("session", "http.response", {
+                ...scope,
+                request: before.request,
+                response,
+              })
+              const reconstructed = HttpClientResponse.fromWeb(sent, after.response)
+              // Keep provenance only when the hook preserved this bridge's body (or returned it unchanged), so an
+              // unrelated replacement body cannot inherit an adaptive origin from the discarded response.
+              const attributable = after.response === response || (body !== null && after.response.body === body)
+              return attributable ? RequestExecutor.preserveResponseProvenance(res, reconstructed) : reconstructed
             })
         : undefined
       return { request, options: http ? { http } : {} }

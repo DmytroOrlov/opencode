@@ -10,6 +10,13 @@ pub struct ServerInfoPaths {
     pub tmp: String,
 }
 
+literal_enum! {
+ServerInfoTlsCaMode {
+    Bundled => "bundled",
+    System => "system",
+}
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ServerInfoCapabilities {
     #[serde(rename = "persistentPty", default, skip_serializing_if = "Option::is_none")]
@@ -24,6 +31,8 @@ pub struct ServerInfo {
     pub hostname: Option<String>,
     pub urls: Vec<String>,
     pub paths: ServerInfoPaths,
+    #[serde(rename = "tlsCaMode", default, skip_serializing_if = "Option::is_none")]
+    pub tls_ca_mode: Option<ServerInfoTlsCaMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capabilities: Option<ServerInfoCapabilities>,
 }
@@ -263,6 +272,12 @@ pub struct ProviderSettings {
     pub header_timeout: Option<ProviderSettingsTimeout>,
     #[serde(rename = "chunkTimeout", default, skip_serializing_if = "Option::is_none")]
     pub chunk_timeout: Option<ProviderSettingsTimeout>,
+    #[serde(rename = "mlxTelemetry", default, skip_serializing_if = "Option::is_none")]
+    pub mlx_telemetry: Option<bool>,
+    #[serde(rename = "splashTelemetry", default, skip_serializing_if = "Option::is_none")]
+    pub splash_telemetry: Option<bool>,
+    #[serde(rename = "splashAdaptiveSseTimeout", default, skip_serializing_if = "Option::is_none")]
+    pub splash_adaptive_sse_timeout: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction: Option<ProviderCompaction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1694,6 +1709,12 @@ pub struct SessionMessageCompactionRunning {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
     pub time: SessionInboxUserTime,
+    #[serde(rename = "candidateID", default, skip_serializing_if = "Option::is_none")]
+    pub candidate_id: Option<SessionMessageID>,
+    #[serde(rename = "summaryID", default, skip_serializing_if = "Option::is_none")]
+    pub summary_id: Option<SessionMessageID>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published: Option<bool>,
     pub status: tag::Running,
     pub reason: SessionMessageCompactionRunningReason,
     pub summary: String,
@@ -1706,6 +1727,12 @@ pub struct SessionMessageCompactionCompleted {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
     pub time: SessionInboxUserTime,
+    #[serde(rename = "candidateID", default, skip_serializing_if = "Option::is_none")]
+    pub candidate_id: Option<SessionMessageID>,
+    #[serde(rename = "summaryID", default, skip_serializing_if = "Option::is_none")]
+    pub summary_id: Option<SessionMessageID>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published: Option<bool>,
     pub status: tag::Completed,
     pub reason: SessionMessageCompactionRunningReason,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1728,6 +1755,12 @@ pub struct SessionMessageCompactionFailed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<IndexMap<String, serde_json::Value>>,
     pub time: SessionInboxUserTime,
+    #[serde(rename = "candidateID", default, skip_serializing_if = "Option::is_none")]
+    pub candidate_id: Option<SessionMessageID>,
+    #[serde(rename = "summaryID", default, skip_serializing_if = "Option::is_none")]
+    pub summary_id: Option<SessionMessageID>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published: Option<bool>,
     pub status: tag::Failed,
     pub reason: SessionMessageCompactionRunningReason,
     pub error: SessionStructuredError,
@@ -1825,6 +1858,36 @@ impl SessionMessageCompaction {
             Self::Unknown(value) => {
                 value.pointer("/time/created").and_then(serde_json::Value::as_f64).unwrap_or_default()
             }
+        }
+    }
+
+    /// The `candidateID` field, of the members that have it.
+    pub fn candidate_id(&self) -> Option<&str> {
+        match self {
+            Self::Running(value) => value.candidate_id.as_ref().map(SessionMessageID::as_str),
+            Self::Completed(value) => value.candidate_id.as_ref().map(SessionMessageID::as_str),
+            Self::Failed(value) => value.candidate_id.as_ref().map(SessionMessageID::as_str),
+            Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `summaryID` field, of the members that have it.
+    pub fn summary_id(&self) -> Option<&str> {
+        match self {
+            Self::Running(value) => value.summary_id.as_ref().map(SessionMessageID::as_str),
+            Self::Completed(value) => value.summary_id.as_ref().map(SessionMessageID::as_str),
+            Self::Failed(value) => value.summary_id.as_ref().map(SessionMessageID::as_str),
+            Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `published` field, of the members that have it.
+    pub fn published(&self) -> Option<bool> {
+        match self {
+            Self::Running(value) => value.published,
+            Self::Completed(value) => value.published,
+            Self::Failed(value) => value.published,
+            Self::Unknown(_) => None,
         }
     }
 
@@ -4698,6 +4761,8 @@ pub struct SessionCompactionStartedData {
     pub reason: SessionMessageCompactionRunningReason,
     #[serde(rename = "inputID", default, skip_serializing_if = "Option::is_none")]
     pub input_id: Option<SessionMessageID>,
+    #[serde(rename = "candidateID", default, skip_serializing_if = "Option::is_none")]
+    pub candidate_id: Option<SessionMessageID>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4730,6 +4795,12 @@ pub struct SessionCompactionEndedData {
     pub cost: Option<MoneyUSD>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<TokenUsageInfo>,
+    #[serde(rename = "candidateID", default, skip_serializing_if = "Option::is_none")]
+    pub candidate_id: Option<SessionMessageID>,
+    #[serde(rename = "summaryID", default, skip_serializing_if = "Option::is_none")]
+    pub summary_id: Option<SessionMessageID>,
+    #[serde(rename = "checkpointMetadata", default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_metadata: Option<IndexMap<String, serde_json::Value>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4746,6 +4817,30 @@ pub struct SessionCompactionEnded {
     pub data: SessionCompactionEndedData,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionCompactionPublishedData {
+    #[serde(rename = "sessionID")]
+    pub session_id: SessionID,
+    #[serde(rename = "candidateID")]
+    pub candidate_id: SessionMessageID,
+    #[serde(rename = "summaryID")]
+    pub summary_id: SessionMessageID,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct SessionCompactionPublished {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: tag::SessionCompactionPublished,
+    pub durable: SessionCreatedDurable,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: SessionCompactionPublishedData,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionCompactionFailedData {
     #[serde(rename = "sessionID")]
@@ -4754,6 +4849,8 @@ pub struct SessionCompactionFailedData {
     pub error: SessionStructuredError,
     #[serde(rename = "inputID", default, skip_serializing_if = "Option::is_none")]
     pub input_id: Option<SessionMessageID>,
+    #[serde(rename = "candidateID", default, skip_serializing_if = "Option::is_none")]
+    pub candidate_id: Option<SessionMessageID>,
     #[serde(default, serialize_with = "crate::ser::option_number", skip_serializing_if = "Option::is_none")]
     pub cost: Option<MoneyUSD>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4991,6 +5088,7 @@ pub enum SessionEventDurable {
     SessionRetryScheduled(SessionRetryScheduled),
     SessionCompactionStarted(SessionCompactionStarted),
     SessionCompactionEnded(SessionCompactionEnded),
+    SessionCompactionPublished(SessionCompactionPublished),
     SessionCompactionFailed(SessionCompactionFailed),
     SessionRevertStaged(SessionRevertStaged),
     SessionRevertCleared(SessionRevertCleared),
@@ -5053,6 +5151,7 @@ impl SessionEventDurable {
             Some("session.retry.scheduled") => raw.variant().map(Self::SessionRetryScheduled),
             Some("session.compaction.started") => raw.variant().map(Self::SessionCompactionStarted),
             Some("session.compaction.ended") => raw.variant().map(Self::SessionCompactionEnded),
+            Some("session.compaction.published") => raw.variant().map(Self::SessionCompactionPublished),
             Some("session.compaction.failed") => raw.variant().map(Self::SessionCompactionFailed),
             Some("session.revert.staged") => raw.variant().map(Self::SessionRevertStaged),
             Some("session.revert.cleared") => raw.variant().map(Self::SessionRevertCleared),
@@ -5111,6 +5210,7 @@ impl SessionEventDurable {
             Self::SessionRetryScheduled(value) => value.r#type.as_str(),
             Self::SessionCompactionStarted(value) => value.r#type.as_str(),
             Self::SessionCompactionEnded(value) => value.r#type.as_str(),
+            Self::SessionCompactionPublished(value) => value.r#type.as_str(),
             Self::SessionCompactionFailed(value) => value.r#type.as_str(),
             Self::SessionRevertStaged(value) => value.r#type.as_str(),
             Self::SessionRevertCleared(value) => value.r#type.as_str(),
@@ -5167,6 +5267,7 @@ impl SessionEventDurable {
             Self::SessionRetryScheduled(value) => value.id.as_str(),
             Self::SessionCompactionStarted(value) => value.id.as_str(),
             Self::SessionCompactionEnded(value) => value.id.as_str(),
+            Self::SessionCompactionPublished(value) => value.id.as_str(),
             Self::SessionCompactionFailed(value) => value.id.as_str(),
             Self::SessionRevertStaged(value) => value.id.as_str(),
             Self::SessionRevertCleared(value) => value.id.as_str(),
@@ -5223,6 +5324,7 @@ impl SessionEventDurable {
             Self::SessionRetryScheduled(value) => value.created,
             Self::SessionCompactionStarted(value) => value.created,
             Self::SessionCompactionEnded(value) => value.created,
+            Self::SessionCompactionPublished(value) => value.created,
             Self::SessionCompactionFailed(value) => value.created,
             Self::SessionRevertStaged(value) => value.created,
             Self::SessionRevertCleared(value) => value.created,
@@ -5279,6 +5381,7 @@ impl SessionEventDurable {
             Self::SessionRetryScheduled(value) => value.metadata.as_ref(),
             Self::SessionCompactionStarted(value) => value.metadata.as_ref(),
             Self::SessionCompactionEnded(value) => value.metadata.as_ref(),
+            Self::SessionCompactionPublished(value) => value.metadata.as_ref(),
             Self::SessionCompactionFailed(value) => value.metadata.as_ref(),
             Self::SessionRevertStaged(value) => value.metadata.as_ref(),
             Self::SessionRevertCleared(value) => value.metadata.as_ref(),
@@ -5335,6 +5438,7 @@ impl SessionEventDurable {
             Self::SessionRetryScheduled(value) => value.durable.aggregate_id.as_str(),
             Self::SessionCompactionStarted(value) => value.durable.aggregate_id.as_str(),
             Self::SessionCompactionEnded(value) => value.durable.aggregate_id.as_str(),
+            Self::SessionCompactionPublished(value) => value.durable.aggregate_id.as_str(),
             Self::SessionCompactionFailed(value) => value.durable.aggregate_id.as_str(),
             Self::SessionRevertStaged(value) => value.durable.aggregate_id.as_str(),
             Self::SessionRevertCleared(value) => value.durable.aggregate_id.as_str(),
@@ -5393,6 +5497,7 @@ impl SessionEventDurable {
             Self::SessionRetryScheduled(value) => value.durable.seq,
             Self::SessionCompactionStarted(value) => value.durable.seq,
             Self::SessionCompactionEnded(value) => value.durable.seq,
+            Self::SessionCompactionPublished(value) => value.durable.seq,
             Self::SessionCompactionFailed(value) => value.durable.seq,
             Self::SessionRevertStaged(value) => value.durable.seq,
             Self::SessionRevertCleared(value) => value.durable.seq,
@@ -5451,6 +5556,7 @@ impl SessionEventDurable {
             Self::SessionRetryScheduled(value) => value.durable.version,
             Self::SessionCompactionStarted(value) => value.durable.version,
             Self::SessionCompactionEnded(value) => value.durable.version,
+            Self::SessionCompactionPublished(value) => value.durable.version,
             Self::SessionCompactionFailed(value) => value.durable.version,
             Self::SessionRevertStaged(value) => value.durable.version,
             Self::SessionRevertCleared(value) => value.durable.version,
@@ -5509,6 +5615,7 @@ impl SessionEventDurable {
             Self::SessionRetryScheduled(value) => value.location.as_ref(),
             Self::SessionCompactionStarted(value) => value.location.as_ref(),
             Self::SessionCompactionEnded(value) => value.location.as_ref(),
+            Self::SessionCompactionPublished(value) => value.location.as_ref(),
             Self::SessionCompactionFailed(value) => value.location.as_ref(),
             Self::SessionRevertStaged(value) => value.location.as_ref(),
             Self::SessionRevertCleared(value) => value.location.as_ref(),
@@ -5565,6 +5672,7 @@ impl SessionEventDurable {
             Self::SessionRetryScheduled(value) => value.data.session_id.as_str(),
             Self::SessionCompactionStarted(value) => value.data.session_id.as_str(),
             Self::SessionCompactionEnded(value) => value.data.session_id.as_str(),
+            Self::SessionCompactionPublished(value) => value.data.session_id.as_str(),
             Self::SessionCompactionFailed(value) => value.data.session_id.as_str(),
             Self::SessionRevertStaged(value) => value.data.session_id.as_str(),
             Self::SessionRevertCleared(value) => value.data.session_id.as_str(),
@@ -5649,6 +5757,7 @@ impl SessionLogItem {
             | Some("session.retry.scheduled")
             | Some("session.compaction.started")
             | Some("session.compaction.ended")
+            | Some("session.compaction.published")
             | Some("session.compaction.failed")
             | Some("session.revert.staged")
             | Some("session.revert.cleared")
@@ -8830,6 +8939,134 @@ pub struct SessionUsageUpdated {
     pub data: SessionUsageUpdatedData,
 }
 
+literal_enum! {
+SessionTelemetryDataPhase {
+    Start => "start",
+    Prefill => "prefill",
+    Decode => "decode",
+    Complete => "complete",
+    Discard => "discard",
+}
+}
+
+literal_enum! {
+SessionTelemetryDataGenerationState {
+    AwaitingOutput => "awaiting-output",
+    OutputStarted => "output-started",
+    StreamEnded => "stream-ended",
+}
+}
+
+literal_enum! {
+SessionTelemetryDataMeasurementsItemPrefillProgressSource {
+    ProviderNative => "provider-native",
+    Estimated => "estimated",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionTelemetryDataMeasurementsItemPrefillProgress {
+    pub metric: tag::PrefillProgress,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub processed: f64,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub total: f64,
+    pub source: SessionTelemetryDataMeasurementsItemPrefillProgressSource,
+    pub approximate: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionTelemetryDataMeasurementsItemDecodeRate {
+    pub metric: tag::DecodeRate,
+    #[serde(rename = "tokensPerSecond", serialize_with = "crate::ser::number")]
+    pub tokens_per_second: f64,
+    pub source: SessionTelemetryDataMeasurementsItemPrefillProgressSource,
+    pub approximate: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SessionTelemetryDataMeasurementsItem {
+    PrefillProgress(SessionTelemetryDataMeasurementsItemPrefillProgress),
+    DecodeRate(SessionTelemetryDataMeasurementsItemDecodeRate),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for SessionTelemetryDataMeasurementsItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl SessionTelemetryDataMeasurementsItem {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("metric").as_str() {
+            Some("prefill-progress") => raw.variant().map(Self::PrefillProgress),
+            Some("decode-rate") => raw.variant().map(Self::DecodeRate),
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl SessionTelemetryDataMeasurementsItem {
+    /// The `metric` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::PrefillProgress(value) => value.metric.as_str(),
+            Self::DecodeRate(value) => value.metric.as_str(),
+            Self::Unknown(value) => value.get("metric").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+
+    /// The `source` field, of the members that have it.
+    pub fn source(&self) -> Option<&SessionTelemetryDataMeasurementsItemPrefillProgressSource> {
+        match self {
+            Self::PrefillProgress(value) => Some(&value.source),
+            Self::DecodeRate(value) => Some(&value.source),
+            Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `approximate` field, also of an unknown member.
+    pub fn approximate(&self) -> bool {
+        match self {
+            Self::PrefillProgress(value) => value.approximate,
+            Self::DecodeRate(value) => value.approximate,
+            Self::Unknown(value) => value.get("approximate").and_then(serde_json::Value::as_bool).unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionTelemetryData {
+    #[serde(rename = "sessionID")]
+    pub session_id: SessionID,
+    #[serde(rename = "assistantMessageID")]
+    pub assistant_message_id: SessionMessageID,
+    #[serde(rename = "attemptID")]
+    pub attempt_id: EventID,
+    #[serde(rename = "attemptSequence")]
+    pub attempt_sequence: i64,
+    pub phase: SessionTelemetryDataPhase,
+    #[serde(rename = "generationState", default, skip_serializing_if = "Option::is_none")]
+    pub generation_state: Option<SessionTelemetryDataGenerationState>,
+    pub measurements: Vec<SessionTelemetryDataMeasurementsItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionTelemetry {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: tag::SessionTelemetry,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: SessionTelemetryData,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SessionTextDeltaData {
     #[serde(rename = "sessionID")]
@@ -10265,6 +10502,7 @@ pub enum V2Event {
     SessionArchived(SessionArchived),
     SessionUnarchived(SessionUnarchived),
     SessionUsageUpdated(SessionUsageUpdated),
+    SessionTelemetry(SessionTelemetry),
     SessionDeleted(SessionDeleted),
     SessionForked(SessionForked),
     SessionInboxDelivered(SessionInboxDelivered),
@@ -10303,6 +10541,7 @@ pub enum V2Event {
     SessionCompactionStarted(SessionCompactionStarted),
     SessionCompactionDelta(SessionCompactionDelta),
     SessionCompactionEnded(SessionCompactionEnded),
+    SessionCompactionPublished(SessionCompactionPublished),
     SessionCompactionFailed(SessionCompactionFailed),
     SessionRevertStaged(SessionRevertStaged),
     SessionRevertCleared(SessionRevertCleared),
@@ -10387,6 +10626,7 @@ impl V2Event {
             Some("session.archived") => raw.variant().map(Self::SessionArchived),
             Some("session.unarchived") => raw.variant().map(Self::SessionUnarchived),
             Some("session.usage.updated") => raw.variant().map(Self::SessionUsageUpdated),
+            Some("session.telemetry") => raw.variant().map(Self::SessionTelemetry),
             Some("session.deleted") => raw.variant().map(Self::SessionDeleted),
             Some("session.forked") => raw.variant().map(Self::SessionForked),
             Some("session.inbox.delivered") => raw.variant().map(Self::SessionInboxDelivered),
@@ -10425,6 +10665,7 @@ impl V2Event {
             Some("session.compaction.started") => raw.variant().map(Self::SessionCompactionStarted),
             Some("session.compaction.delta") => raw.variant().map(Self::SessionCompactionDelta),
             Some("session.compaction.ended") => raw.variant().map(Self::SessionCompactionEnded),
+            Some("session.compaction.published") => raw.variant().map(Self::SessionCompactionPublished),
             Some("session.compaction.failed") => raw.variant().map(Self::SessionCompactionFailed),
             Some("session.revert.staged") => raw.variant().map(Self::SessionRevertStaged),
             Some("session.revert.cleared") => raw.variant().map(Self::SessionRevertCleared),
@@ -10505,6 +10746,7 @@ impl V2Event {
             Self::SessionArchived(value) => value.r#type.as_str(),
             Self::SessionUnarchived(value) => value.r#type.as_str(),
             Self::SessionUsageUpdated(value) => value.r#type.as_str(),
+            Self::SessionTelemetry(value) => value.r#type.as_str(),
             Self::SessionDeleted(value) => value.r#type.as_str(),
             Self::SessionForked(value) => value.r#type.as_str(),
             Self::SessionInboxDelivered(value) => value.r#type.as_str(),
@@ -10543,6 +10785,7 @@ impl V2Event {
             Self::SessionCompactionStarted(value) => value.r#type.as_str(),
             Self::SessionCompactionDelta(value) => value.r#type.as_str(),
             Self::SessionCompactionEnded(value) => value.r#type.as_str(),
+            Self::SessionCompactionPublished(value) => value.r#type.as_str(),
             Self::SessionCompactionFailed(value) => value.r#type.as_str(),
             Self::SessionRevertStaged(value) => value.r#type.as_str(),
             Self::SessionRevertCleared(value) => value.r#type.as_str(),
@@ -10621,6 +10864,7 @@ impl V2Event {
             Self::SessionArchived(value) => value.id.as_str(),
             Self::SessionUnarchived(value) => value.id.as_str(),
             Self::SessionUsageUpdated(value) => value.id.as_str(),
+            Self::SessionTelemetry(value) => value.id.as_str(),
             Self::SessionDeleted(value) => value.id.as_str(),
             Self::SessionForked(value) => value.id.as_str(),
             Self::SessionInboxDelivered(value) => value.id.as_str(),
@@ -10659,6 +10903,7 @@ impl V2Event {
             Self::SessionCompactionStarted(value) => value.id.as_str(),
             Self::SessionCompactionDelta(value) => value.id.as_str(),
             Self::SessionCompactionEnded(value) => value.id.as_str(),
+            Self::SessionCompactionPublished(value) => value.id.as_str(),
             Self::SessionCompactionFailed(value) => value.id.as_str(),
             Self::SessionRevertStaged(value) => value.id.as_str(),
             Self::SessionRevertCleared(value) => value.id.as_str(),
@@ -10737,6 +10982,7 @@ impl V2Event {
             Self::SessionArchived(value) => Some(value.created),
             Self::SessionUnarchived(value) => Some(value.created),
             Self::SessionUsageUpdated(value) => Some(value.created),
+            Self::SessionTelemetry(value) => Some(value.created),
             Self::SessionDeleted(value) => Some(value.created),
             Self::SessionForked(value) => Some(value.created),
             Self::SessionInboxDelivered(value) => Some(value.created),
@@ -10775,6 +11021,7 @@ impl V2Event {
             Self::SessionCompactionStarted(value) => Some(value.created),
             Self::SessionCompactionDelta(value) => Some(value.created),
             Self::SessionCompactionEnded(value) => Some(value.created),
+            Self::SessionCompactionPublished(value) => Some(value.created),
             Self::SessionCompactionFailed(value) => Some(value.created),
             Self::SessionRevertStaged(value) => Some(value.created),
             Self::SessionRevertCleared(value) => Some(value.created),
@@ -10852,6 +11099,7 @@ impl V2Event {
             Self::SessionArchived(value) => value.metadata.as_ref(),
             Self::SessionUnarchived(value) => value.metadata.as_ref(),
             Self::SessionUsageUpdated(value) => value.metadata.as_ref(),
+            Self::SessionTelemetry(value) => value.metadata.as_ref(),
             Self::SessionDeleted(value) => value.metadata.as_ref(),
             Self::SessionForked(value) => value.metadata.as_ref(),
             Self::SessionInboxDelivered(value) => value.metadata.as_ref(),
@@ -10890,6 +11138,7 @@ impl V2Event {
             Self::SessionCompactionStarted(value) => value.metadata.as_ref(),
             Self::SessionCompactionDelta(value) => value.metadata.as_ref(),
             Self::SessionCompactionEnded(value) => value.metadata.as_ref(),
+            Self::SessionCompactionPublished(value) => value.metadata.as_ref(),
             Self::SessionCompactionFailed(value) => value.metadata.as_ref(),
             Self::SessionRevertStaged(value) => value.metadata.as_ref(),
             Self::SessionRevertCleared(value) => value.metadata.as_ref(),
@@ -10992,6 +11241,7 @@ impl V2Event {
             Self::SessionRetryScheduled(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionCompactionStarted(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionCompactionEnded(value) => Some(value.durable.aggregate_id.as_str()),
+            Self::SessionCompactionPublished(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionCompactionFailed(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionRevertStaged(value) => Some(value.durable.aggregate_id.as_str()),
             Self::SessionRevertCleared(value) => Some(value.durable.aggregate_id.as_str()),
@@ -11006,6 +11256,7 @@ impl V2Event {
             | Self::ModelUpdated(_)
             | Self::AgentUpdated(_)
             | Self::SessionUsageUpdated(_)
+            | Self::SessionTelemetry(_)
             | Self::SessionTextDelta(_)
             | Self::SessionReasoningDelta(_)
             | Self::SessionToolInputDelta(_)
@@ -11108,6 +11359,7 @@ impl V2Event {
             Self::SessionRetryScheduled(value) => Some(value.durable.seq),
             Self::SessionCompactionStarted(value) => Some(value.durable.seq),
             Self::SessionCompactionEnded(value) => Some(value.durable.seq),
+            Self::SessionCompactionPublished(value) => Some(value.durable.seq),
             Self::SessionCompactionFailed(value) => Some(value.durable.seq),
             Self::SessionRevertStaged(value) => Some(value.durable.seq),
             Self::SessionRevertCleared(value) => Some(value.durable.seq),
@@ -11122,6 +11374,7 @@ impl V2Event {
             | Self::ModelUpdated(_)
             | Self::AgentUpdated(_)
             | Self::SessionUsageUpdated(_)
+            | Self::SessionTelemetry(_)
             | Self::SessionTextDelta(_)
             | Self::SessionReasoningDelta(_)
             | Self::SessionToolInputDelta(_)
@@ -11224,6 +11477,7 @@ impl V2Event {
             Self::SessionRetryScheduled(value) => Some(value.durable.version),
             Self::SessionCompactionStarted(value) => Some(value.durable.version),
             Self::SessionCompactionEnded(value) => Some(value.durable.version),
+            Self::SessionCompactionPublished(value) => Some(value.durable.version),
             Self::SessionCompactionFailed(value) => Some(value.durable.version),
             Self::SessionRevertStaged(value) => Some(value.durable.version),
             Self::SessionRevertCleared(value) => Some(value.durable.version),
@@ -11238,6 +11492,7 @@ impl V2Event {
             | Self::ModelUpdated(_)
             | Self::AgentUpdated(_)
             | Self::SessionUsageUpdated(_)
+            | Self::SessionTelemetry(_)
             | Self::SessionTextDelta(_)
             | Self::SessionReasoningDelta(_)
             | Self::SessionToolInputDelta(_)
@@ -11318,6 +11573,7 @@ pub enum EventKind {
     SessionArchived,
     SessionUnarchived,
     SessionUsageUpdated,
+    SessionTelemetry,
     SessionDeleted,
     SessionForked,
     SessionInboxDelivered,
@@ -11356,6 +11612,7 @@ pub enum EventKind {
     SessionCompactionStarted,
     SessionCompactionDelta,
     SessionCompactionEnded,
+    SessionCompactionPublished,
     SessionCompactionFailed,
     SessionRevertStaged,
     SessionRevertCleared,
@@ -11413,7 +11670,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// How many kinds there are, `Unknown` included.
-    pub const COUNT: usize = 110;
+    pub const COUNT: usize = 112;
 
     /// The kind an event whose `type` is `tag` decodes to.
     pub fn from_tag(tag: &str) -> Self {
@@ -11437,6 +11694,7 @@ impl EventKind {
             "session.archived" => Self::SessionArchived,
             "session.unarchived" => Self::SessionUnarchived,
             "session.usage.updated" => Self::SessionUsageUpdated,
+            "session.telemetry" => Self::SessionTelemetry,
             "session.deleted" => Self::SessionDeleted,
             "session.forked" => Self::SessionForked,
             "session.inbox.delivered" => Self::SessionInboxDelivered,
@@ -11475,6 +11733,7 @@ impl EventKind {
             "session.compaction.started" => Self::SessionCompactionStarted,
             "session.compaction.delta" => Self::SessionCompactionDelta,
             "session.compaction.ended" => Self::SessionCompactionEnded,
+            "session.compaction.published" => Self::SessionCompactionPublished,
             "session.compaction.failed" => Self::SessionCompactionFailed,
             "session.revert.staged" => Self::SessionRevertStaged,
             "session.revert.cleared" => Self::SessionRevertCleared,
@@ -11560,6 +11819,7 @@ impl V2Event {
             Self::SessionArchived(_) => EventKind::SessionArchived,
             Self::SessionUnarchived(_) => EventKind::SessionUnarchived,
             Self::SessionUsageUpdated(_) => EventKind::SessionUsageUpdated,
+            Self::SessionTelemetry(_) => EventKind::SessionTelemetry,
             Self::SessionDeleted(_) => EventKind::SessionDeleted,
             Self::SessionForked(_) => EventKind::SessionForked,
             Self::SessionInboxDelivered(_) => EventKind::SessionInboxDelivered,
@@ -11598,6 +11858,7 @@ impl V2Event {
             Self::SessionCompactionStarted(_) => EventKind::SessionCompactionStarted,
             Self::SessionCompactionDelta(_) => EventKind::SessionCompactionDelta,
             Self::SessionCompactionEnded(_) => EventKind::SessionCompactionEnded,
+            Self::SessionCompactionPublished(_) => EventKind::SessionCompactionPublished,
             Self::SessionCompactionFailed(_) => EventKind::SessionCompactionFailed,
             Self::SessionRevertStaged(_) => EventKind::SessionRevertStaged,
             Self::SessionRevertCleared(_) => EventKind::SessionRevertCleared,
@@ -14407,6 +14668,12 @@ pub struct ConfigProviderSettings {
     pub header_timeout: Option<ProviderSettingsTimeout>,
     #[serde(rename = "chunkTimeout", default, skip_serializing_if = "Option::is_none")]
     pub chunk_timeout: Option<ProviderSettingsTimeout>,
+    #[serde(rename = "mlxTelemetry", default, skip_serializing_if = "Option::is_none")]
+    pub mlx_telemetry: Option<bool>,
+    #[serde(rename = "splashTelemetry", default, skip_serializing_if = "Option::is_none")]
+    pub splash_telemetry: Option<bool>,
+    #[serde(rename = "splashAdaptiveSseTimeout", default, skip_serializing_if = "Option::is_none")]
+    pub splash_adaptive_sse_timeout: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction: Option<ProviderCompaction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -14939,6 +15206,8 @@ pub struct ConfigEntryDocumentInfo {
     pub shell: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ConfigEntryDocumentInfoModel>,
+    #[serde(default, deserialize_with = "crate::de::double_option", skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<Option<ConfigEntryDocumentInfoModel>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -15075,12 +15344,22 @@ pub struct ExperimentalConfigUpdateInputExperimental {
     pub mcp_apps: Option<Option<bool>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ExperimentalConfigUpdateInputFallback {
+    #[serde(rename = "providerID")]
+    pub provider_id: String,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
+}
+
 /// Input of `Client::experimental_config_update`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExperimentalConfigUpdateInput {
     pub shell: Option<Option<String>>,
     pub agents: Option<IndexMap<String, ExperimentalConfigUpdateInputAgentsValue>>,
     pub experimental: Option<ExperimentalConfigUpdateInputExperimental>,
+    pub fallback: Option<Option<ExperimentalConfigUpdateInputFallback>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -15889,8 +16168,8 @@ pub mod tag {
         CommandUpdated = "command.updated", Compaction = "compaction", Complete = "complete", Completed = "completed",
         ConfigUpdated = "config.updated", Connected = "connected", Credential = "credential",
         CredentialSwitched = "credential.switched", CredentialUpdated = "credential.updated", Cron = "cron",
-        Delta = "delta", Detail = "detail", Directory = "directory", Disabled = "disabled", Document = "document",
-        Env = "env", Error = "error", Event = "event", Every = "every",
+        DecodeRate = "decode-rate", Delta = "delta", Detail = "detail", Directory = "directory", Disabled = "disabled",
+        Document = "document", Env = "env", Error = "error", Event = "event", Every = "every",
         ExperimentalJobUpdated = "experimental.job.updated", ExperimentalMcpEvent = "experimental.mcp.event",
         ExperimentalPushUpdated = "experimental.push.updated", ExperimentalSpaceDeleted = "experimental.space.deleted",
         ExperimentalSpaceResync = "experimental.space.resync", ExperimentalSpaceUpdated = "experimental.space.updated",
@@ -15907,16 +16186,17 @@ pub mod tag {
         Online = "online", Package = "package", Pending = "pending", PermissionAsked = "permission.asked",
         PermissionReplied = "permission.replied", PersistentPtyAdded = "persistent-pty.added",
         PersistentPtyRemoved = "persistent-pty.removed", PersistentPtyUpdated = "persistent-pty.updated",
-        PluginUpdated = "plugin.updated", Predicate = "predicate", ProjectUpdated = "project.updated",
-        Prompt = "prompt", ProtocolError = "protocol-error", ProtocolMismatch = "protocol-mismatch",
-        ProviderUpdated = "provider.updated", PtyCreated = "pty.created", PtyDeleted = "pty.deleted",
-        PtyExited = "pty.exited", PtyUpdated = "pty.updated", Reasoning = "reasoning",
+        PluginUpdated = "plugin.updated", Predicate = "predicate", PrefillProgress = "prefill-progress",
+        ProjectUpdated = "project.updated", Prompt = "prompt", ProtocolError = "protocol-error",
+        ProtocolMismatch = "protocol-mismatch", ProviderUpdated = "provider.updated", PtyCreated = "pty.created",
+        PtyDeleted = "pty.deleted", PtyExited = "pty.exited", PtyUpdated = "pty.updated", Reasoning = "reasoning",
         ReferenceUpdated = "reference.updated", Remote = "remote", Retry = "retry", Running = "running",
         Score = "score", Sdk = "sdk", ServerConnected = "server.connected",
         SessionAgentSelected = "session.agent.selected", SessionArchived = "session.archived",
         SessionAssetAdded = "session.asset.added", SessionAssetRemoved = "session.asset.removed",
         SessionAssetUpdated = "session.asset.updated", SessionCompactionDelta = "session.compaction.delta",
         SessionCompactionEnded = "session.compaction.ended", SessionCompactionFailed = "session.compaction.failed",
+        SessionCompactionPublished = "session.compaction.published",
         SessionCompactionStarted = "session.compaction.started", SessionCreated = "session.created",
         SessionDeleted = "session.deleted", SessionExecutionFailed = "session.execution.failed",
         SessionExecutionInterrupted = "session.execution.interrupted",
@@ -15938,21 +16218,21 @@ pub mod tag {
         SessionStepEnded = "session.step.ended", SessionStepFailed = "session.step.failed",
         SessionStepFirstToken = "session.step.first-token", SessionStepStarted = "session.step.started",
         SessionStepStreamed = "session.step.streamed", SessionSynthetic = "session.synthetic",
-        SessionTextDelta = "session.text.delta", SessionTextEnded = "session.text.ended",
-        SessionTextStarted = "session.text.started", SessionToolCalled = "session.tool.called",
-        SessionToolDurable = "session.tool.durable", SessionToolFailed = "session.tool.failed",
-        SessionToolInputDelta = "session.tool.input.delta", SessionToolInputEnded = "session.tool.input.ended",
-        SessionToolInputStarted = "session.tool.input.started", SessionToolProgress = "session.tool.progress",
-        SessionToolSuccess = "session.tool.success", SessionUnarchived = "session.unarchived",
-        SessionUsageRecorded = "session.usage.recorded", SessionUsageUpdated = "session.usage.updated",
-        SessionViewed = "session.viewed", Shell = "shell", ShellCreated = "shell.created",
-        ShellDeleted = "shell.deleted", ShellExited = "shell.exited", Skill = "skill", SkillUpdated = "skill.updated",
-        Snapshot = "snapshot", Streaming = "streaming", String = "string", Subagent = "subagent", Summary = "summary",
-        Synthetic = "synthetic", System = "system", Text = "text", Through = "through", Tool = "tool",
-        TuiCommandExecute = "tui.command.execute", TuiPromptAppend = "tui.prompt.append",
-        TuiSessionSelect = "tui.session.select", TuiToastShow = "tui.toast.show", Unpaired = "unpaired", Uri = "uri",
-        Url = "url", User = "user", VcsBranchUpdated = "vcs.branch.updated", Video = "video", Webrtc = "webrtc",
-        WebsearchUpdated = "websearch.updated", Websocket = "websocket", WorktreeResolved = "worktree.resolved",
-        WorktreeUpdated = "worktree.updated",
+        SessionTelemetry = "session.telemetry", SessionTextDelta = "session.text.delta",
+        SessionTextEnded = "session.text.ended", SessionTextStarted = "session.text.started",
+        SessionToolCalled = "session.tool.called", SessionToolDurable = "session.tool.durable",
+        SessionToolFailed = "session.tool.failed", SessionToolInputDelta = "session.tool.input.delta",
+        SessionToolInputEnded = "session.tool.input.ended", SessionToolInputStarted = "session.tool.input.started",
+        SessionToolProgress = "session.tool.progress", SessionToolSuccess = "session.tool.success",
+        SessionUnarchived = "session.unarchived", SessionUsageRecorded = "session.usage.recorded",
+        SessionUsageUpdated = "session.usage.updated", SessionViewed = "session.viewed", Shell = "shell",
+        ShellCreated = "shell.created", ShellDeleted = "shell.deleted", ShellExited = "shell.exited", Skill = "skill",
+        SkillUpdated = "skill.updated", Snapshot = "snapshot", Streaming = "streaming", String = "string",
+        Subagent = "subagent", Summary = "summary", Synthetic = "synthetic", System = "system", Text = "text",
+        Through = "through", Tool = "tool", TuiCommandExecute = "tui.command.execute",
+        TuiPromptAppend = "tui.prompt.append", TuiSessionSelect = "tui.session.select", TuiToastShow = "tui.toast.show",
+        Unpaired = "unpaired", Uri = "uri", Url = "url", User = "user", VcsBranchUpdated = "vcs.branch.updated",
+        Video = "video", Webrtc = "webrtc", WebsearchUpdated = "websearch.updated", Websocket = "websocket",
+        WorktreeResolved = "worktree.resolved", WorktreeUpdated = "worktree.updated",
     }
 }

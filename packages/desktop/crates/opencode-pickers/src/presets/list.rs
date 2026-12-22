@@ -104,7 +104,15 @@ pub(super) fn entries<'a>(
     }
 
     // Keep account groups stable when starring a model. Offers appear on their own rows.
-    let mut listed = by_provider(pk, &[], listed_models(pk));
+    let mut models = listed_models(pk);
+    if let opencode_kit::client::ConfigFallback::Model(other) = pk.fallback_displayed()
+        && pk.is_model_available(&other)
+        && let Some(m) = pk.catalog.models.find_ref(&other.provider, &other.id)
+        && !pk.visible(m)
+    {
+        models.push(m);
+    }
+    let mut listed = by_provider(pk, &[], models);
     // OpenCode's free models last, as the model dialog lists them (`opencode#66847`): their
     // provider is the Console's own, whose first model by name would else decide which leads.
     listed.sort_by_key(|model| model.free());
