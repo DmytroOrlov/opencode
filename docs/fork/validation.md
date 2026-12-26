@@ -27,20 +27,20 @@ Set these public values for the approval, adapting absolute executable paths to 
 ```sh
 export FORKSYNC_FOCUSED_COMMANDS='[]'
 export FORKSYNC_TOOL_PATHS="{\"BASH_BIN\":\"/opt/homebrew/opt/bash/bin/bash\",\"BUN_BIN\":\"/opt/homebrew/bin/bun\",\"NODE_BIN\":\"$HOME/Library/Caches/ForkSync/opencode/node-v26.4.0-darwin-arm64/bin/node\"}"
-export FORKSYNC_RECIPE_CHECKS='[{"workdir":"packages/cli","argv":["--extended","bun","run","test","test/tls-ca-mode.test.ts","test/tls-ca-mode.integration.test.ts","test/tls-ca-mode.network-gates.test.ts"]}]'
+export FORKSYNC_RECIPE_CHECKS='[{"workdir":"packages/cli","argv":["--quick","bun","run","test","test/tls-ca-mode.test.ts","test/tls-ca-mode.integration.test.ts","test/tls-ca-mode.network-gates.test.ts"]}]'
 ```
 
-This grants one three-file command. For broader work select the relevant objects from this example JSON array instead. Each object is a separate permission. Preflight requires clean tracked HEAD and includes no runtime check.
+For broader work select the relevant objects below. Each grants one foreground command. Bare `--quick` requires clean tracked HEAD and checks the plan without running tests. With a command it allows 120 seconds. Use the approved shell wait with background mode off and allow time for cleanup. `--extended` allows 30 minutes and can outlast that wait. A shell ID or a timeout leaves the result unresolved.
 
 ```json
 [
   {"workdir":".","argv":["--quick"]},
-  {"workdir":"packages/cli","argv":["--extended","bun","run","test","test/tls-ca-mode.test.ts","test/tls-ca-mode.integration.test.ts","test/tls-ca-mode.network-gates.test.ts"]},
-  {"workdir":"packages/cli","argv":["--extended","bun","run","test","test/server-connection.test.ts","test/service-lifecycle.test.ts"]},
+  {"workdir":"packages/cli","argv":["--quick","bun","run","test","test/tls-ca-mode.test.ts","test/tls-ca-mode.integration.test.ts","test/tls-ca-mode.network-gates.test.ts"]},
+  {"workdir":"packages/cli","argv":["--quick","bun","run","test","test/server-connection.test.ts","test/service-lifecycle.test.ts"]},
   {"workdir":"packages/client","argv":["--quick","bun","run","test","test/service-decision.test.ts","test/service-reconnect.test.ts","test/solid-pty.test.ts"]},
   {"workdir":"packages/core","argv":["--quick","bun","run","test","test/config/fallback-runtime-intent.test.ts","test/session-generation-admission.test.ts"]},
-  {"workdir":"packages/core","argv":["--extended","bun","run","test","test/config/config.test.ts","test/effect/app-node-builder.test.ts"]},
-  {"workdir":"packages/core","argv":["--extended","bun","run","test","test/session-runner.test.ts","test/session-step.test.ts","test/session-runner-tool-events.test.ts"]},
+  {"workdir":"packages/core","argv":["--quick","bun","run","test","test/config/config.test.ts","test/effect/app-node-builder.test.ts"]},
+  {"workdir":"packages/core","argv":["--quick","bun","run","test","test/session-runner.test.ts","test/session-step.test.ts","test/session-runner-tool-events.test.ts"]},
   {"workdir":"packages/core","argv":["--quick","bun","run","test","test/session-model-request-hooks.test.ts","test/session-model-transport-live.test.ts"]},
   {"workdir":"packages/ai","argv":["--quick","bun","run","test","test/http-timeout.test.ts","test/executor.test.ts"]},
   {"workdir":"packages/core","argv":["--quick","bun","run","test","test/session-telemetry.test.ts"]},
@@ -283,14 +283,12 @@ For source qualification use an isolated checkout of the exact source tree, lock
 
 Compare every test diff against the selected upstream endpoint E, including inherited edits in the starting series, not only new changes. Never adapt an upstream test — setup, preconditions, fixtures, assertions, or selection — for macOS or another OS, a filesystem, toolchain, CI, local setup, or flakiness, and never obtain green with skips, failure-erasing retries, weaker equivalents, production workarounds, new exclusions or quarantine, or recipe changes (Constitution Principle IX). Keep legitimate upstream changes at E. Change a test only for a specific approved fork behavior, or a revert, that requires the difference, after reviewing positive and negative coverage and preserving unaffected assertions.
 
-An executed red check is FAIL. Retain the actual exit, platform, filesystem, toolchain and raw failure. Compare unmodified source under matching conditions before attributing a failure. NOT_RUN means the check did not run. Missing mandatory execution, an unknown exit, unresolved cleanup and lost required coverage block qualification.
-
 ## Qualification points
 
-- Start from the approved fork. Reuse an exact complete green predecessor receipt when supplied. Otherwise record F0 as unmeasured with unknown exit. Compare relevant F0 and endpoint behavior on matching premises for attribution. Earlier source and toolchain measurements remain [historical](history/validation-2026-12.md).
+- Reuse the exact accepted predecessor receipt and assessment when applicable. Otherwise follow the approved F0 measurement decision. Deferred means unknown. No routine full profile on the old fork or either upstream is needed to start engineering. Earlier measurements remain [historical](history/validation-2026-12.md).
 - During engineering check changed owners, dependents, generated outputs and affected controls. Changed assertions, fixtures, tools, inputs and runtime branches invalidate the corresponding evidence.
 - At readiness independently review all five parent diffs and the candidate recipe. Readiness PASS authorizes controller validation only. Scala refuses an unchanged failed tree even if a generic review instruction mentions a retry. Preserve the receipt. Diagnose the failure and report unresolved circumstances instead of manufacturing a tree change.
-- Require the complete green profile for the exact candidate and independent final ACCEPT. Scala supplies no inherited-red amendment. Separate release gates still apply.
+- Run the complete selected profile on the exact ready candidate. A green run still requires independent final ACCEPT. For a failure follow [the comparison rules](#exclusions-and-reference-failures). Separate release gates still apply.
 
 ## Executable native profile
 
@@ -392,7 +390,9 @@ Direct operator runs can set `BUN_CACHE_DIR` (an existing public install cache),
 
 Preserve only previously authorized exclusions and quarantine within their recorded scope and evidence requirements. Recheck test ownership, harness, toolchain, platform and source. A comparable pass or changed premise reopens the disposition. A modified diagnostic fixture does not establish a comparable pass. Keep original tests and native invocations available. Report excluded checks as NOT_RUN. The [historical observations](history/validation-2026-12.md) explain the original consistent failures and separate `openFileLauncher` quarantine. At the maintained base the historical baseline exclusions and quarantine are inactive. No permission transfers to successor Web owners.
 
-Never introduce, expand or repurpose an exception during migration. Keep intermittent results and raw failures. Retain source-bound comparisons and necessary observations in approved evidence. A reference failure supplies evidence for attribution only. See [the contract](contract.md#3-evidence-limits) for authority.
+Never introduce, expand or repurpose an exclusion during migration. After a complete failed profile, reuse applicable comparisons. If needed, the controller or operator runs only the affected check on clean E in an isolated checkout under the approved procedure. This grants no extra model permissions. Compare the unmodified test, selection, fixtures, dependencies, platform, filesystem and toolchain. Keep both source identities, commands, actual exits and raw failures, including intermittent results. Record **reproduced on upstream** only for the same failing assertion or equivalent failure under comparable conditions. A matching lane name, timeout or intermittent result is insufficient.
+
+Finish the remaining checks and investigate any additional fork regressions. Use the existing evidence for [operator review](contract.md#3-evidence-limits) without rerunning an unchanged profile. The current Scala CLI still requires a green receipt for promotion.
 
 ## Maintenance of the recipe
 
