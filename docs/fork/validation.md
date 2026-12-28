@@ -2,6 +2,27 @@
 
 Start with the [product priorities](contract.md#product-priorities). Match the changed behavior to its [runtime path](seams.md) and [decisive assertion](keepers.md). For execution costs and prerequisites see [the native profile](#executable-native-profile).
 
+## Running tests
+
+Use [`script/n.py`](../../script/n.py) for every local test, including one file.
+It supplies the project environment on macOS. Check the [current prerequisites](#execution-environment)
+and [remaining setup work](#preparing-macos-once) before using the local examples.
+
+**In ForkSync** leave the preparation skill out. Use only the exact
+[approved foreground commands](#focused-approvals-for-forksync-scala) supplied
+for this invocation. The controller runs the full profile. These examples
+grant no permissions.
+
+| Mode | Example from the repository root | What it establishes |
+|---|---|---|
+| Quick | `python3 script/n.py --quick` | Checks reviewed script definitions and inventory on clean tracked HEAD. No tests run. |
+| Quick, targeted | `(cd packages/core && python3 ../../script/n.py --quick bun run test test/session-step.test.ts)` | Focused check in the current package, 120 s command limit. |
+| Extended | `(cd packages/core && python3 ../../script/n.py --extended bun run test)` | Explicitly selected expensive command, 1,800 s limit. |
+| Full | `python3 script/n.py` or `python3 script/n.py --full` | Complete reviewed profile of committed HEAD and its evidence ZIP. |
+
+See [timeouts and exits](#choosing-the-cost-of-a-check), [native admission](#native-managed-service)
+and [served Web](#served-web). The last two have separate checks.
+
 ## What a result establishes
 
 | Question | Useful evidence | What remains open |
@@ -20,7 +41,7 @@ The six required committed files are regular files at `.specify/memory/constitut
 
 IMPLEMENT may maintain tracked Keepers, Seams and the candidate recipe. Record transferable knowledge in the two knowledge paths. Leave Git, dependencies, frozen inputs, root instructions, Constitution, Contract and this guide to their owners. Propose governance changes separately. ACCEPT reviews independently without editing. Neither role starts a full run. During either role use only the foreground operations actually approved for that invocation. A clarification is no shell grant.
 
-**Smallest useful TLS investigation.** Prepare locked dependencies from the repository root in an isolated checkout before the controlled turn (`python3 script/n.py --extended bun install --frozen-lockfile`). Check for blocked postinstalls and changed locks. The full run installs in its own checkout. It cannot supply the working installation. Leave the protected input directory alone. Missing or stale dependencies need operator provisioning outside the active invocation.
+**Smallest useful TLS investigation.** Prepare locked dependencies from the repository root in an isolated checkout before the controlled turn (`python3 script/n.py --extended bun install --frozen-lockfile`). Check for blocked postinstalls and changed locks. The full run installs in its own checkout. It cannot supply the working installation. Leave the protected input directory alone. **Current limitation.** Missing or stale dependencies need operator provisioning outside the active invocation.
 
 Set these public values for the approval, adapting absolute executable paths to the host. This example uses the standard Apple Silicon Homebrew tools and an existing Node installation. Use a real absolute checkout, workdir, interpreter and a PATH free of spaces and shell syntax. Scala resolves and binds tool identities outside the checkout. Its private HOME can hide the operator’s Node cache. Tool and recipe selections must be supplied for the new approval. An explicit empty direct list clears earlier direct permissions.
 
@@ -322,13 +343,6 @@ scope when a change crosses package boundaries, the fast check cannot resolve
 a material uncertainty or the affected suite is required. A timeout needs
 diagnosis before any repeat. Keep the original failure as evidence.
 
-| Mode | Example from the repository root | What it establishes |
-|---|---|---|
-| Quick | `python3 script/n.py --quick` | Checks reviewed script definitions and inventory on clean tracked HEAD. No tests run. |
-| Quick, targeted | `(cd packages/core && python3 ../../script/n.py --quick bun run test test/session-step.test.ts)` | Focused check in the current package, 120 s command limit. |
-| Extended | `(cd packages/core && python3 ../../script/n.py --extended bun run test)` | Explicitly selected expensive command, 1,800 s limit. |
-| Full | `python3 script/n.py` or `python3 script/n.py --full` | Complete reviewed profile of committed HEAD and its evidence ZIP. |
-
 During directed maintenance the controller alone owns both forms of full
 execution. The controller still requires the complete profile and independent
 final ACCEPT. Neither focused mode changes the reviewed inventory or grants
@@ -375,6 +389,37 @@ timing. Compare fresh versus rebuilt units and elapsed time only with the
 same toolchain, target, features, lockfile and source. Changed inputs can
 require new compilation. Never reuse a prior verdict solely because a build
 was fast. Focused Rust diagnostics do not extend the qualified profile.
+
+### Preparing macOS once
+
+**Preparation requirement.** Encode the relevant [CI jobs](../../.github/workflows/check-test.yml),
+[Bun setup](../../.github/actions/setup-bun/action.yml), manifests and locks once in
+`script/n.py`. Follow the specific job. The CLI Node build has its own pin.
+For Web use PowerShell, the project's Rust toolchain with the Wasm target,
+`wasm-bindgen` matching the Desktop lock and the Wasm Ghostty archive.
+A native archive cannot serve that target. Update these choices when the
+project changes them. A later engineer should be able to run the test
+without choosing versions or reading CI.
+
+On a supported Mac with empty project caches, obtain missing tools and
+locked dependencies from approved sources. Supply compatible versions privately
+when system tools are too old or too new. Preserve system tools, inherited
+tests and genuine failures. Keep installs isolated. Reuse verified downloads
+and compatible build outputs across fresh clones, including full runs.
+Invalidate work affected by changes to source, locks, tools or targets.
+Limit disk use and reclaim only inactive project-owned cache data.
+Preserve evidence, credentials, other projects and active builds.
+
+**Check the result once during preparation.** Try a fresh clone with an
+incompatible tool on PATH, a second clone and a changed dependency.
+Observe the actual tools, a failing assertion and its repair, downloads,
+rebuilds and retained space. A warm cache cannot replace a test result.
+
+**Current limitations.** The recipe can select installed tools and refuse
+mismatches. Provisioning is incomplete. [Focused Cargo reuse](#focused-cargo-checks)
+is tied to a checkout. The full profile and separate Web checks still need
+the prerequisites below. Cold setup, reuse across clones and automatic
+space recovery have yet to be demonstrated together.
 
 ### Execution environment
 

@@ -14,6 +14,8 @@ This scope decision (2026-12-20) supersedes older requirements only for the two 
 
 **When upstream replaces or adds a runtime**, carry the observable outcome to each applicable consumer. Use [Seams](seams.md) to find the route, [Keepers](keepers.md) to distinguish failure from success and [Validation](validation.md) to check what was observed. A limitation recorded during a migration does not amend approved scope.
 
+For any local test use [`script/n.py`](validation.md#running-tests). During migration use the frozen project inputs and the approved commands. Leave the one-time fork preparation skill out of both engineering and review.
+
 ## Topic index
 
 Use the rows that apply. The contract defines outcomes. Choose the implementation and the most direct evidence for the affected paths. Reuse evidence while its assumptions hold. Expand the review when a boundary moves or a result is uncertain.

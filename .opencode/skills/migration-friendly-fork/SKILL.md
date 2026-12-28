@@ -1,15 +1,20 @@
 ---
 name: migration-friendly-fork
-description: Use when porting OpenCode fork changes, reviewing a rebase, or designing a feature that must survive upstream changes. Find where the behavior runs and how to verify it.
+description: One-time preparation of this fork for future maintenance by a less capable model. Use only when explicitly preparing the fork, never during a migration, rebase or acceptance review.
 ---
 
-# Preserve fork behavior across upstream changes
+# Prepare the fork once
 
-Start with a user action and the result the [contract](../../../docs/fork/contract.md#product-priorities) promises. In a ForkSync Scala turn, use the frozen documents named by `node_modules/.forksync-inputs/batch-state.json`. Links here point into the checkout.
+A maintainer, coordinator or strong model does this work outside ForkSync.
+Leave a fork that someone with a smaller model can update without this skill,
+the previous chat or a hand-built environment. Never add a hook that loads
+this skill during migration.
+
+Start with a user action and the result the [contract](../../../docs/fork/contract.md#product-priorities) promises.
 
 ## What does upstream already provide?
 
-Use the [topic index](../../../docs/fork/contract.md#topic-index) to find the relevant obligations. Compare the starting fork with the selected upstream revision. Keep legitimate upstream changes and implement only the missing behavior. Before dropping redundant fork code, verify the guarantee on each affected runtime and preserve its regression coverage.
+Use the [topic index](../../../docs/fork/contract.md#topic-index) to find the relevant obligations. Compare the fork with its actual upstream base. Keep legitimate upstream changes and implement only the missing behavior. Before dropping redundant fork code, verify the guarantee on each affected runtime and preserve its regression coverage.
 
 Follow the action to the code that actually sends, persists or displays the result. [Seams](../../../docs/fork/seams.md#current-owners) gives starting points. Check the build target and callers when a boundary moves. Web, for example, runs shared code under `packages/desktop`. An old path can still pass its tests while a new caller bypasses it.
 
@@ -32,8 +37,17 @@ Use a barrier or controlled clock for ordering. Confirm the fault actually fired
 
 [Constitution IX](../../../.specify/memory/constitution.md#ix-preservation-of-existing-test-assertions) covers inherited test edits too. Never adapt upstream tests to the machine or retry away a failure. Change an upstream test only when a specific approved fork behavior or revert requires it. Preserve unaffected assertions, including exact identities, ordering and failure classes that callers rely on.
 
-## Working in a ForkSync turn
+## What can the next engineer do unaided?
 
-Run only the [commands approved for this turn](../../../docs/fork/validation.md#focused-approvals-for-forksync-scala), exactly as supplied. Verify which tests actually ran and what their assertions establish. Report missing evidence and the exact operation needed. The controller owns Git writes and full validation.
+Simplify the fork delta where it removes a decision or a conflict the next
+engineer would otherwise repeat. Keep the agreed [commit responsibilities](../../../docs/fork/contract.md#5-delivery-history).
+Leave the owner in Seams and the decisive check in Keepers. Reuse accurate
+entries. Link to the exact runnable command in [Validation](../../../docs/fork/validation.md#running-tests).
+Keep examples short enough to follow without reconstructing the design.
 
-IMPLEMENT updates Keepers when a new failure or decisive check is worth retaining, and Seams when ownership changes. Reuse accurate entries. ACCEPT reviews without editing. Check each parent-to-child diff against the [delivery rules](../../../docs/fork/contract.md#5-delivery-history) and preserve the original commit messages.
+Prepare [`script/n.py`](../../../script/n.py) for every test on macOS, including
+a single affected file. Follow the [CI and cache requirements](../../../docs/fork/validation.md#preparing-macos-once).
+Have another engineer use only the resulting project files. Can they find
+the owner, reproduce a plausible failure and verify the fix in a fresh clone?
+Record remaining gaps in the relevant guide. Do not send this skill along
+as an extra migration instruction.
