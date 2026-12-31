@@ -1,3 +1,4 @@
+import "./verified-tls"
 import { Effect } from "effect"
 import { HttpServer } from "effect/http"
 import { ServerProcess } from "../../src/process"

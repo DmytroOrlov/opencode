@@ -1,5 +1,7 @@
+import "./fixture/verified-tls"
 import { expect } from "bun:test"
 import {
+
   isConflictError,
   isForbiddenError,
   isInvalidRequestError,
@@ -24,6 +26,7 @@ import { it } from "../../core/test/lib/effect"
 import { ServerAuth } from "../src/auth"
 import { ServerProcess } from "../src/process"
 import { serveRoutes } from "./fixture/routes"
+
 
 // One turn of the event loop. Status polls check again after each one; a machine that never comes online hangs until
 // the test timeout.

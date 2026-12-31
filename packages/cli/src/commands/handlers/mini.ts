@@ -23,6 +23,7 @@ export default Runtime.handler(Commands.commands.mini, (input) =>
       runMini({
         server: {
           endpoint: server.endpoint,
+          requiredTlsCaMode: server.requiredTlsCaMode,
           reconnect: service ? (signal) => runServicePromise(service.reconnect(), { signal }) : undefined,
         },
         continue: input.continue,

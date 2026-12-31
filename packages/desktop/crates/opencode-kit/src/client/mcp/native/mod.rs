@@ -59,7 +59,14 @@ struct ConnContext {
 }
 
 impl ConnContext {
-    fn is_closed(&self) -> bool { lock(&self.shared.state).conn.closed() }
+    // The waker can re-enter the reactor. Only call this outside its mutex.
+    fn is_closed(&self) -> bool {
+        if self.server.admission_retired() {
+            transition(&self.shared, |_| Some(Conn::Closed), &self.waker);
+            return true;
+        }
+        lock(&self.shared.state).conn.closed()
+    }
 }
 
 struct PendingAttach {
@@ -172,18 +179,19 @@ fn schedule_retry(ctx: ConnContext) {
 }
 
 fn schedule_backoff(ctx: ConnContext, wait: Duration, unsupported: bool, next_delay: Duration) {
-    if transition(&ctx.shared, |_| Some(Conn::Waiting { unsupported }), &ctx.waker) {
+    if !ctx.is_closed() && transition(&ctx.shared, |_| Some(Conn::Waiting { unsupported }), &ctx.waker) {
         schedule_waiting(ctx, wait, next_delay);
     }
 }
 
 fn schedule_waiting(mut ctx: ConnContext, wait: Duration, next_delay: Duration) {
+    if ctx.is_closed() { return; }
     ctx.delay = next_delay;
     spawn_dial_task(ctx, Some(wait));
 }
 
 fn dial_once(ctx: ConnContext) {
-    if !transition(&ctx.shared, |_| Some(Conn::Dialing), &ctx.waker) { return; }
+    if ctx.is_closed() || !transition(&ctx.shared, |_| Some(Conn::Dialing), &ctx.waker) { return; }
     let outcome = dial(&ctx.server, &ctx.url);
     if ctx.is_closed() {
         if let ConnectOutcome::Connected(mut ws) = outcome { send_normal_close(&mut ws); }
@@ -243,7 +251,7 @@ fn attach_to_reactor(ws: Box<RawWebSocket>, ctx: ConnContext) {
                 Ok((item, wake)) => { incoming.push_back(item); Action::Notify(Some(poller.clone()), wake) }
                 Err(ws) => Action::Close(ws, None),
             },
-            ReactorState::Stopped if ctx.is_closed() => Action::Close(ws, None),
+            ReactorState::Stopped if lock(&ctx.shared.state).conn.closed() => Action::Close(ws, None),
             ReactorState::Stopped => match polling::Poller::new().map(Arc::new) {
                 Err(_) => Action::Close(ws, Some(ctx)),
                 Ok(poller) => match prepare_attach(&poller, ws, ctx) {

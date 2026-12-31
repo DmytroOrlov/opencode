@@ -40,9 +40,8 @@ test("run --archived archives the new session before subscribing to its prompt",
   const child = Bun.spawn(
     [
       process.execPath,
-      `--config=${path.join(import.meta.dir, "../../bunfig.toml")}`,
-      "run",
-      path.join(import.meta.dir, "../../src/index.ts"),
+      "--use-bundled-ca",
+      path.join(import.meta.dir, "../fixture/source-cli.ts"),
       "run",
       "--server",
       server.url.toString(),

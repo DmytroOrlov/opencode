@@ -1,15 +1,13 @@
 //! Single-writer non-blocking WebSocket I/O worker for [`super::ClientMux`].
 
 use std::io::ErrorKind;
-use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::Duration;
 
 use rune_core::time::Instant;
 use tungstenite::protocol::CloseFrame;
 use tungstenite::protocol::frame::coding::CloseCode;
-use tungstenite::stream::MaybeTlsStream;
-use tungstenite::{Error as WsError, Message, WebSocket};
+use tungstenite::{Error as WsError, Message};
 
 use super::super::stream_wire::{MAX_STREAM_WINDOW_BYTES, Frame, ResetCode, decode_frame, encode_frame};
 use super::super::types::{CLOSE_ATTACHMENT_CLOSED, CLOSE_ATTACHMENT_REPLACED, MuxCloseInfo};
@@ -21,7 +19,7 @@ const MAX_WRITES_PER_TURN: usize = 16;
 
 pub(super) fn run_mux_loop(
     mux: Arc<ClientMux>,
-    ws: WebSocket<MaybeTlsStream<TcpStream>>,
+    ws: crate::client::admission::Socket,
     on_closed: Box<dyn FnOnce(MuxCloseInfo) + Send + 'static>,
 ) {
     tcp_ref(&ws).set_nodelay(true).ok();

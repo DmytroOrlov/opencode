@@ -56,12 +56,28 @@ impl Server {
         Ok(MachineFileTicket { url, expires })
     }
 
+    /// Resolve and verify a URL that a native player can reuse for independent Range requests.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn machine_media_stream(&self, path: &str) -> Option<(MachineFileTicket, Option<u64>)> {
+        // The ticket and its HEAD probe are checked operations. Handing the URL to
+        // a player would let subsequent reads outlive that admission.
+        if self.admission.is_some() {
+            return None;
+        }
+        let ticket = self.machine_file_ticket(path).await.ok()?;
+        let server_now_ms = self.head_ticket(&ticket.url)?;
+        Some((ticket, server_now_ms))
+    }
+
     /// Probes a signed read URL with `HEAD` without `Authorization`, matching how a media
     /// element reads it (`headStreamedFile`, `packages/app/src/workspaces/files/model.tsx`).
     /// Returns `Some(server_now_ms)` on 2xx, parsing the HTTP `Date` header when exposed so
     /// expiry timing avoids client/server clock skew (`opencode#68381`).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn head_ticket(&self, url: &str) -> Option<Option<u64>> {
+        if self.admission_retired() {
+            return None;
+        }
         let agent = self.agent();
         let timeout = std::time::Duration::from_secs(10);
         let resp = super::http::call_idempotent(Some(timeout), || {
@@ -80,7 +96,7 @@ impl Server {
             .get("date")
             .and_then(|v| v.to_str().ok())
             .and_then(parse_http_date_ms);
-        Some(server_now_ms)
+        (!self.admission_retired()).then_some(server_now_ms)
     }
 
     /// Machine file `path`'s bytes.

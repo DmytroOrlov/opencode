@@ -10,7 +10,7 @@ import type {
   SessionMessageUser,
   SessionInboxInfo,
 } from "@opencode/client/promise"
-import { ClientError } from "@opencode/client/promise"
+import { ClientError, OpenCode } from "@opencode/client/promise"
 import { Event } from "@opencode/schema/event"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { blockerStatus, pickBlockerView } from "./session-data"
@@ -930,7 +930,8 @@ export async function createSessionTransport(input: StreamInput): Promise<Sessio
       try {
         await client.experimental.session.wait({ sessionID: input.sessionID }, { signal: controller.signal })
         return client
-      } catch (error) {
+      } catch (cause) {
+        const error = OpenCode.unwrapManagedError(cause)
         // session.wait is a long poll that only answers once the session settles, so a dropped
         // connection or a client-side request deadline ends this waiter, not the session.
         if (controller.signal.aborted || !(error instanceof ClientError) || error.reason !== "Transport") throw error

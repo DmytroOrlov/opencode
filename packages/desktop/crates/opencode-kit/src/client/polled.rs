@@ -8,17 +8,10 @@ use std::sync::Arc;
 use polling::{AsRawSource, AsSource, Event, Poller};
 use tungstenite::protocol::CloseFrame;
 use tungstenite::stream::MaybeTlsStream;
-use tungstenite::{Message, WebSocket};
+use tungstenite::Message;
 
-/// Returns the underlying [`TcpStream`] of a plain or rustls-wrapped WebSocket.
-pub(crate) fn tcp_ref(ws: &WebSocket<MaybeTlsStream<TcpStream>>) -> &TcpStream {
-    match ws.get_ref() {
-        MaybeTlsStream::Plain(s) => s,
-        MaybeTlsStream::Rustls(s) => s.get_ref(),
-        #[allow(unreachable_patterns)]
-        _ => unreachable!(),
-    }
-}
+use super::admission::{Socket, attachment};
+pub(crate) use super::admission::tcp_ref;
 
 /// Plain TCP or rustls-wrapped stream for native SSE connections registered in the shared
 /// `opencode-events-rune` poller.
@@ -86,9 +79,9 @@ pub(crate) trait PollSource: sealed::Sealed {
     fn poll_source(&self) -> &Self::Source;
 }
 
-impl sealed::Sealed for WebSocket<MaybeTlsStream<TcpStream>> {}
+impl sealed::Sealed for Socket {}
 
-impl PollSource for WebSocket<MaybeTlsStream<TcpStream>> {
+impl PollSource for Socket {
     type Source = TcpStream;
 
     fn poll_source(&self) -> &Self::Source {
@@ -117,7 +110,7 @@ impl PollSource for Arc<TcpStream> {
 }
 
 /// A WebSocket registered in a shared [`Poller`].
-pub(crate) type PolledWebSocket = PolledSocket<WebSocket<MaybeTlsStream<TcpStream>>, Arc<Poller>>;
+pub(crate) type PolledWebSocket = PolledSocket<Socket, Arc<Poller>>;
 
 /// An SSE transport registered in the shared `opencode-events-rune` [`Poller`].
 pub(crate) type PolledSseStream = PolledSocket<SseTransport, Arc<Poller>>;
@@ -141,7 +134,7 @@ impl<T: PollSource, P: Borrow<Poller>> PolledSocket<T, P> {
         for<'a> &'a T::Source: AsRawSource,
     {
         // SAFETY: `PollSource` is sealed to types with a stable OS handle
-        // (`WebSocket<MaybeTlsStream<TcpStream>>`, `SseTransport`, and `Arc<TcpStream>`). On
+        // (`Socket`, `SseTransport`, and `Arc<TcpStream>`). On
         // `Ok(())`, `poller` and `inner` move into `Self`, which withholds `&mut T` while
         // `self.poller` is `Some` and calls `poller.delete(inner.poll_source())` in `Drop` (before
         // `self.inner` drops) or in `delete()`/`deregister_mut()`. If `Self` is leaked via
@@ -197,7 +190,7 @@ impl<T: PollSource, P: Borrow<Poller>> PolledSocket<T, P> {
     }
 }
 
-impl<P: Borrow<Poller>> PolledSocket<WebSocket<MaybeTlsStream<TcpStream>>, P> {
+impl<P: Borrow<Poller>> PolledSocket<Socket, P> {
     /// True when the underlying TLS stream has encrypted records waiting to flush to the socket.
     pub(crate) fn tls_wants_write(&self) -> bool {
         match self.inner.get_ref() {
@@ -214,10 +207,14 @@ impl<P: Borrow<Poller>> PolledSocket<WebSocket<MaybeTlsStream<TcpStream>>, P> {
     }
 
     pub(crate) fn read(&mut self) -> tungstenite::Result<Message> {
-        self.inner.read()
+        attachment(&self.inner).check()?;
+        let result = self.inner.read();
+        attachment(&self.inner).check()?;
+        result
     }
 
     pub(crate) fn write(&mut self, message: Message) -> tungstenite::Result<()> {
+        attachment(&self.inner).check()?;
         self.inner.write(message)
     }
 

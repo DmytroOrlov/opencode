@@ -15,6 +15,7 @@ import { hasMcpClientTicketURL } from "@opencode/protocol/groups/mcp"
 import { hasMachineFileTicketURL, isMachineLinkUpgrade } from "@opencode/protocol/groups/machine"
 import { isPairingConnectURL } from "@opencode/protocol/groups/server"
 import { Global } from "@opencode/util/global"
+import { assertTlsCaAdmission, getVerifiedTlsCaMode } from "@opencode/util/tls-ca"
 import { Cause, Context, Effect, Exit, Latch, Layer, Option, Ref, Scope } from "effect"
 import { HttpBody, HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse, UrlParams } from "effect/http"
 import { NetAddress } from "effect/net"
@@ -121,6 +122,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
   transform?: Transform,
   remoteURLs?: () => ReadonlyArray<string>,
 ) {
+  yield* guardTlsCaAdmission(getVerifiedTlsCaMode)
   const password = options.password
   if (!password) return yield* Effect.fail(new Error("Missing server password"))
   const hostname = options.hostname ?? "127.0.0.1"
@@ -168,7 +170,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
       Effect.provideService(UrlParams.CurrentRedactedNames, REDACTED_URL_PARAMS),
       withoutParentSpan,
     )
-  if (lifecycle)
+  if (lifecycle) {
     yield* lifecycle.onListen(bound.http.address, shutdown.open.pipe(Effect.asVoid)).pipe(
       Effect.flatMap((cleanup) =>
         Effect.addFinalizer(() => Scope.close(bound.scope, Exit.void).pipe(Effect.andThen(cleanup))),
@@ -176,6 +178,10 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
       Effect.uninterruptible,
     )
 
+    // Registration can suspend. A policy refusal must release the listener
+    // and registration, outside the failed-background-boot wait below.
+    yield* guardTlsCaAdmission(assertTlsCaAdmission)
+  }
   const parentScope = yield* Scope.Scope
   const applicationScope = yield* Scope.fork(parentScope)
   yield* Effect.addFinalizer(() =>
@@ -263,6 +269,7 @@ function bind(hostname: string, port: number) {
     server.keepAliveTimeout = 60_000
     server.headersTimeout = 65_000
     return yield* Effect.gen(function* () {
+      yield* guardTlsCaAdmission(assertTlsCaAdmission)
       const http = yield* NodeHttpServer.make(() => server, { port, host: hostname })
       yield* Effect.addFinalizer(() => Effect.sync(() => server.closeAllConnections()))
       return { http, server, scope: serverScope }
@@ -270,6 +277,13 @@ function bind(hostname: string, port: number) {
       Effect.provideService(Scope.Scope, serverScope),
       Effect.onError((cause) => Scope.close(serverScope, Exit.failCause(cause))),
     )
+  })
+}
+
+function guardTlsCaAdmission(check: () => unknown) {
+  return Effect.try({
+    try: check,
+    catch: (cause) => new Error("Server cannot listen before effective TLS CA policy is verified", { cause }),
   })
 }
 
@@ -341,7 +355,7 @@ const infoResponse = Effect.fnUntraced(function* (
 ) {
   const state = yield* status.current
   return HttpServerResponse.jsonUnsafe(
-    { version, pid: process.pid, urls: urls(), paths: { tmp } },
+    { version, pid: process.pid, urls: urls(), paths: { tmp }, ...ServerInfo.reportTlsCaMode() },
     {
       status: state.type === "ready" ? 200 : state.type === "failed" ? 500 : 503,
       headers: state.type === "starting" || state.type === "stopping" ? { "retry-after": "1" } : undefined,

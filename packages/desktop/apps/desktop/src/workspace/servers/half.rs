@@ -43,6 +43,7 @@ pub(super) struct Meta {
     pub(super) listing: Listing,
     pub(super) base: String,
     pub(super) auth: Option<String>,
+    pub(super) sidecar_stamp: u64,
 }
 
 impl std::fmt::Debug for Meta {

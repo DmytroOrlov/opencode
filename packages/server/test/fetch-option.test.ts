@@ -1,3 +1,4 @@
+import "./fixture/verified-tls"
 import { expect } from "bun:test"
 import { Location } from "@opencode/core/location"
 import { LocationServiceMap } from "@opencode/core/location-service-map"

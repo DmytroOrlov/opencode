@@ -106,6 +106,83 @@ describe("SessionModelTransport local WebSocket server", () => {
     )
   })
 
+  test("production layer continues a real Responses connection over one socket", async () => {
+    const requests: Array<Record<string, unknown>> = []
+    await withServer(
+      {
+        message: (socket, message) => {
+          const request = JSON.parse(message.toString())
+          requests.push(request)
+          const index = requests.length
+          const id = `msg_${index}`
+          const text = index === 1 ? "Hello" : "Brief"
+          const reasoning = { type: "reasoning", id: `rs_${index}`, summary: [], encrypted_content: "stream-encrypted" }
+          const item = {
+            type: "message",
+            id,
+            status: "completed",
+            role: "assistant",
+            content: [{ type: "output_text", text, annotations: [], logprobs: [] }],
+          }
+          socket.send(JSON.stringify({ type: "response.created", response: { id: `resp_${index}` } }))
+          socket.send(JSON.stringify({ type: "response.output_item.done", item: reasoning }))
+          socket.send(JSON.stringify({ type: "response.output_item.added", item: { type: "message", id } }))
+          socket.send(JSON.stringify({ type: "response.output_text.delta", item_id: id, delta: text }))
+          socket.send(JSON.stringify({ type: "response.output_text.done", item_id: id, text }))
+          socket.send(JSON.stringify({ type: "response.output_item.done", item }))
+          socket.send(
+            JSON.stringify({
+              type: "response.completed",
+              response: {
+                id: `resp_${index}`,
+                output: [{ ...reasoning, encrypted_content: "terminal-encrypted" }, item],
+              },
+            }),
+          )
+        },
+      },
+      (server) =>
+        Effect.gen(function* () {
+          const transport = yield* SessionModelTransport.Service
+          const pooled = transport.context(undefined)
+          const model = openai("gpt-5.2", {
+            baseURL: server.url.replace(/^ws/, "http").replace(/responses$/, ""),
+            apiKey: "local",
+          })
+          const layer = AI.layer.pipe(
+            Layer.provide(
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die("Unexpected HTTP request")),
+              ),
+            ),
+          )
+
+          const first = yield* AI.Service.use((llm) =>
+            llm.generate(ai.request({ model, prompt: "First" }), { webSocket: { session: sessionID } }),
+          ).pipe(Effect.provide(layer), Effect.provideContext(pooled))
+          const second = yield* AI.Service.use((llm) =>
+            llm.generate(
+              ai.request({
+                model,
+                messages: [Message.user("First"), first.message, Message.user("Be brief")],
+              }),
+              { webSocket: { session: sessionID } },
+            ),
+          ).pipe(Effect.provide(layer), Effect.provideContext(pooled))
+
+          expect(Message.text(first.message)).toBe("Hello")
+          expect(Message.text(second.message)).toBe("Brief")
+          expect(server.state.opens).toBe(1)
+          expect(server.state.upgrades).toBe(1)
+          expect(requests[1]).toMatchObject({
+            previous_response_id: "resp_1",
+            input: [{ role: "user", content: [{ type: "input_text", text: "Be brief" }] }],
+          })
+        }),
+    )
+  })
+
   test("clears a rejected continuation and keeps one provider request per attempt", async () => {
     const requests: Array<Record<string, unknown>> = []
     await withServer(

@@ -420,7 +420,10 @@ impl Server {
         use std::io::Read as _;
         let is_loopback = http::loopback(&self.base);
         let is_http = self.base.as_bytes().get(..7).is_some_and(|p| p.eq_ignore_ascii_case(b"http://"));
-        let key = AgentKey { is_loopback, is_http, reuse };
+        let admitted = || self.check_admission("POST", path).map_err(RpcCallError::transport);
+        admitted()?;
+        let admission = self.admission.as_ref().map(|epoch| std::sync::Arc::as_ptr(epoch) as usize);
+        let key = AgentKey { admission, is_loopback, is_http, reuse };
         let Some(agent) = abort.acquire_agent(key, || {
             let max_idle = usize::from(reuse);
             let mut config_builder = net_trust::agent_config_for(&self.base)
@@ -438,7 +441,8 @@ impl Server {
             } else {
                 config_builder.build()
             };
-            net_trust::build_agent(config)
+            let connector = net_trust::connector_for(&config);
+            self.native_agent(config, connector)
         }) else {
             return Err(RpcCallError::aborted());
         };
@@ -480,6 +484,7 @@ impl Server {
         if !reuse {
             abort.clear_agent();
         }
+        admitted()?;
         outcome
     }
 

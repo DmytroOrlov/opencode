@@ -137,7 +137,7 @@ impl Stream {
 
     /// Whether `epoch` still speaks for the stream (false once superseded or closed).
     pub fn live(&self, epoch: u64) -> bool {
-        self.track.lock().unwrap_or_else(|e| e.into_inner()).is_live(epoch)
+        !self.server.admission_retired() && self.track.lock().unwrap_or_else(|e| e.into_inner()).is_live(epoch)
     }
 
     pub fn is_closed(&self) -> bool {
@@ -188,6 +188,9 @@ fn check(s: &Arc<Stream>, expected_epoch: u64, at: Instant, wall: SystemTime) {
         return;
     }
     let answer = answers(&s.server);
+    if !s.live(expected_epoch) {
+        return;
+    }
     let healthy = matches!(answer, Ok(true));
     let quiet_threshold = RECENT_HEARD.min(s.idle / 2);
     let TrackEffect::Replace { epoch } = s
@@ -227,7 +230,9 @@ fn answers(server: &Server) -> Result<bool, WireError> {
         .http_status_as_error(false)
         .max_redirects(0)
         .max_idle_connections(0);
-    let agent = net_trust::build_agent(if http::loopback(&server.base) { config.proxy(None) } else { config }.build());
+    let config = if http::loopback(&server.base) { config.proxy(None) } else { config }.build();
+    let connector = net_trust::connector_for(&config);
+    let agent = server.native_agent(config, connector);
     let mut req = agent.get(format!("{}/api/info", server.base));
     if let Some(a) = &server.auth {
         req = req.header("Authorization", a);

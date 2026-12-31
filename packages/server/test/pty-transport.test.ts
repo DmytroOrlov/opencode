@@ -1,3 +1,4 @@
+import "./fixture/verified-tls"
 import { expect } from "bun:test"
 import { Effect } from "effect"
 import { HttpServer } from "effect/http"

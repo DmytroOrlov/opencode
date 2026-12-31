@@ -34,9 +34,7 @@ use serde_json::Value;
 #[cfg(not(target_arch = "wasm32"))]
 use tungstenite::Message;
 #[cfg(not(target_arch = "wasm32"))]
-use tungstenite::WebSocket;
-#[cfg(not(target_arch = "wasm32"))]
-use tungstenite::stream::MaybeTlsStream;
+use opencode_kit::client::admission::AttachmentStream;
 
 use crate::connection::{Connection, Effect, Event, Failure, Size, Sizing};
 use crate::VtCore;
@@ -48,7 +46,7 @@ use crate::types::MouseInput;
 mod step;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+pub(crate) use opencode_kit::client::admission::{Socket, tcp_ref as tcp};
 
 // A page's attachment: its own WebSocket, on a task of the page's event loop.
 #[cfg(target_arch = "wasm32")]
@@ -137,12 +135,16 @@ pub(crate) fn run_persistent_worker(
     waker: Waker,
 ) {
     let id = attachment_id();
+    let admission = server.admission_epoch();
     let (snapshot, url) = match opencode_kit::async_task::block_on_fast(fetch(&server, &pty_id, &id, observer)) {
         Ok(start) => start,
         Err(status) => return finish(&shared, &waker, status),
     };
-    let Some(mut worker) = Worker::new(&config, &snapshot, &shared, &waker, &id) else { return };
-    let ws = match connect(&url) {
+    if admission.as_ref().is_some_and(|epoch| epoch.is_retired()) {
+        return finish(&shared, &waker, failed(Failure::Disconnected));
+    }
+    let Some(mut worker) = Worker::new(&config, &snapshot, &shared, &waker, &id, admission) else { return };
+    let ws = match connect(&url, &server) {
         Ok(socket) => socket,
         // Setting the socket up failed (`socket.errored`).
         Err(_) => return worker.errored(),
@@ -152,6 +154,7 @@ pub(crate) fn run_persistent_worker(
     let Ok(mut ws) = wait.watch(ws) else {
         return finish(&shared, &waker, failed(Failure::Failed));
     };
+    if server.admission_retired() { return finish(&shared, &waker, failed(Failure::Disconnected)) }
     finish(&shared, &waker, (SessionStatus::Connected, false));
     let end = loop {
         // Asleep in the kernel until the socket has data (or room, while a frame waits to go
@@ -169,6 +172,7 @@ pub(crate) fn run_persistent_worker(
             drop(ws);
             finish(&shared, &waker, status);
         }
+        None if server.admission_retired() => drop(ws),
         None => ws.close_blocking(),
     }
 }
@@ -209,7 +213,7 @@ fn interleave_addrs(addrs: Vec<std::net::SocketAddr>) -> Vec<std::net::SocketAdd
 /// [`CONNECT_TIMEOUT`] deadline, then clears socket timeouts before switching to non-blocking mode
 /// for [`SocketWait::watch`].
 #[cfg(not(target_arch = "wasm32"))]
-fn connect(url: &str) -> tungstenite::Result<Socket> {
+fn connect(url: &str, server: &Server) -> tungstenite::Result<Socket> {
     use std::net::ToSocketAddrs as _;
     use tungstenite::client::IntoClientRequest as _;
     let request = url.into_client_request()?;
@@ -260,6 +264,8 @@ fn connect(url: &str) -> tungstenite::Result<Socket> {
     }
     tcp_stream.set_read_timeout(Some(handshake_remaining))?;
     tcp_stream.set_write_timeout(Some(handshake_remaining))?;
+    if server.admission_retired() { return Err(tungstenite::Error::ConnectionClosed) }
+    let tcp_stream = AttachmentStream::new(tcp_stream, server);
     let socket = match tungstenite::client_tls_with_config(request, tcp_stream, None, tls.then(net_trust::rustls_client_config).flatten().map(tungstenite::Connector::Rustls)) {
         Ok((socket, _)) => socket,
         Err(tungstenite::HandshakeError::Failure(e)) => return Err(e),
@@ -372,6 +378,9 @@ struct Worker<'a> {
     unflushed: bool,
     /// Latest pointer move held until [`Self::next_move_at`] elapses or a non-move command arrives.
     paced_move: Option<MouseInput>,
+    /// The managed admission epoch this attachment was minted under: once retired, no
+    /// further frame is sent on this socket (retired attachments never inherit authority).
+    admission: Option<std::sync::Arc<opencode_kit::client::AdmissionEpoch>>,
     /// Earliest instant the next mouse motion report may be encoded and sent.
     next_move_at: Option<Instant>,
     /// Unencoded input held until `replay_complete` when `head == 0` skips the checkpoint.
@@ -381,7 +390,7 @@ struct Worker<'a> {
 impl<'a> Worker<'a> {
     /// Restores the emulator with the snapshot's checkpoint (unless the whole output replays) at
     /// the server's size, published and ready to attach a socket; `None` when the emulator can't start.
-    fn new(config: &TerminalConfig, snapshot: &PersistentPtySnapshot, shared: &'a SharedState, waker: &'a Waker, id: &'a str) -> Option<Self> {
+    fn new(config: &TerminalConfig, snapshot: &PersistentPtySnapshot, shared: &'a SharedState, waker: &'a Waker, id: &'a str, admission: Option<std::sync::Arc<opencode_kit::client::AdmissionEpoch>>) -> Option<Self> {
         let core = build_core(config, None).ok()?;
         let mut screen = Screen::new(core, false);
         let mut grid = Grid { cell_px: (config.cell_w_px.max(1), config.cell_h_px.max(1)), size: (config.cols.max(1), config.rows.max(1)) };
@@ -408,6 +417,7 @@ impl<'a> Worker<'a> {
             unflushed: false,
             paced_move: None,
             next_move_at: None,
+            admission,
             deferred: replays.then(DeferredInput::default),
         })
     }
@@ -487,6 +497,13 @@ impl<'a> Worker<'a> {
                     }
                     let _ = core.take_pty_writes();
                 }
+                Effect::Send { .. } if self.admission.as_ref().is_some_and(|epoch| epoch.is_retired()) => {
+                    // Denied authority ends this attachment at the next frame: nothing
+                    // further is sent, whatever the socket still holds.
+                    self.deferred = None;
+                    self.screen.last(self.shared, self.waker);
+                    return Some(Flow::End(Some(failed(Failure::Disconnected))));
+                }
                 Effect::Send { size, input } => match ws.send_binary(frame(size, input.as_deref())) {
                     Ok(()) => {}
                     // Queued in the socket; it goes out once there's room.
@@ -505,15 +522,6 @@ impl<'a> Worker<'a> {
             }
         }
         None
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn tcp(ws: &Socket) -> &TcpStream {
-    match ws.get_ref() {
-        MaybeTlsStream::Plain(tcp) => tcp,
-        MaybeTlsStream::Rustls(tls) => tls.get_ref(),
-        _ => unreachable!("tungstenite connects plain or rustls streams"),
     }
 }
 

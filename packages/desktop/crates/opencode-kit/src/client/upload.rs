@@ -120,13 +120,19 @@ impl Server {
         let req = req
             .header("Content-Type", "application/octet-stream")
             .header("Content-Length", size.to_string());
-        let mut reader = Progress { body, sent: 0, report: sent, stopped: false };
+        // Rechecked at send time: denial landing between the gated info GET above and
+        // this POST still sends zero bytes from the retired generation.
+        let admitted = || self.check_admission("POST", &path).map_err(|e| UploadError::failed(e.to_string()));
+        admitted()?;
+        let mut report = |n| !self.admission_retired() && sent(n) && !self.admission_retired();
+        let mut reader = Progress { body, sent: 0, report: &mut report, stopped: false };
         self.invalidate_inflight_gets();
         #[cfg(not(target_arch = "wasm32"))]
         let result = req.send(ureq::SendBody::from_reader(&mut reader));
         #[cfg(target_arch = "wasm32")]
         let result = req.send_async(ureq::SendBody::from_reader(&mut reader)).await;
         self.invalidate_inflight_gets();
+        admitted()?;
         if reader.stopped {
             return Err(UploadError::Aborted);
         }
@@ -180,7 +186,9 @@ impl Server {
         if content_type.split(';').next().is_some_and(|t| t.trim().eq_ignore_ascii_case("text/html")) {
             return Err(UploadError::Redirected(status));
         }
-        let text = read_response_bounded(resp.body_mut(), reader.sent, reader.report)?;
+        let text = read_response_bounded(resp.body_mut(), reader.sent, reader.report);
+        admitted()?;
+        let text = text?;
         let v: Value = crate::json::from_str(&text).map_err(|_| failed(None))?;
         let written = v["data"]["path"].as_str().map(str::to_owned).ok_or_else(|| failed(None))?;
         crate::servers::fs::invalidate_file(&self.base, directory, &target);
