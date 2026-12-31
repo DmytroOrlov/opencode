@@ -21,3 +21,10 @@ export type {
   RealtimeTransportInput,
   RealtimeTransportType,
 } from "./experimental/realtime.js"
+
+// Effect integrations used by Core at the provider boundary.
+export { Auth } from "./route/auth.js"
+export { resolve as resolveRequestAuth } from "./route/credential.js"
+export { RequestExecutor, type HttpMiddleware } from "./route/executor.js"
+export { CurrentGenerationDispatch, isGenerationSuperseded, type GenerationDispatch } from "./route/generation.js"
+export { CurrentSseDiagnosticSink, type SseTransportSummary } from "./route/sse.js"

@@ -5,8 +5,8 @@
 // neither reads the other. `bun run parity:machines` in packages/cli-rs covers each edge once and the seeded walks;
 // `bun run parity:machines:deep` adds every path to the file's depth and the fault trials, which take a few minutes. Both
 // run with parity/ as the working directory, whose bunfig.toml loads the TUI's preloads.
-import { CodeRenderable, InputRenderable, type Renderable } from "@opentui/core"
-import { expect, test } from "bun:test"
+import { BoxRenderable, CodeRenderable, InputRenderable, type Renderable, TextRenderable } from "@opentui/core"
+import { expect, spyOn, test } from "bun:test"
 import { existsSync } from "node:fs"
 import { mkdir, symlink } from "node:fs/promises"
 import path from "node:path"
@@ -590,6 +590,57 @@ test.if(deep)(
   },
   600_000,
 )
+
+// DialogSelect removes the selected row's background while locked. The status can
+// flip before plugin cleanup finishes, so wait for the highlight to return too.
+function lifeSelected(node: Renderable): boolean {
+  if (node instanceof TextRenderable && node.plainText === "parity.life")
+    return node.parent instanceof BoxRenderable && node.parent.backgroundColor.a > 0
+  return node.getChildren().some(lifeSelected)
+}
+
+// These controls exercise the real app after the manager opens. The negative control drops only
+// its first toggle key: a retrying reader would send another key and conceal that dropped input.
+test("one plugin-manager toggle sends one Enter", async () => {
+  await using app = await open()
+  await actManager(app, "open")
+  await focusedInput(app.setup)
+  expect(observeManager(app.setup)).toBe(managerKeys.states.listOn[0])
+  const pressEnter = app.setup.mockInput.pressEnter.bind(app.setup.mockInput)
+  const input = spyOn(app.setup.mockInput, "pressEnter").mockImplementation(pressEnter)
+  try {
+    await actManager(app, "toggle")
+    await until(
+      app.setup,
+      (frame) => row(frame)?.includes("inactive") === true && lifeSelected(app.setup.renderer.root),
+      "the disabled, selectable plugin",
+    )
+    expect(input).toHaveBeenCalledTimes(1)
+    expect(observeManager(app.setup)).toBe(managerKeys.states.listOff[0])
+  } finally {
+    input.mockRestore()
+  }
+}, 60_000)
+
+test("a plugin-manager toggle reports a dropped ready input", async () => {
+  await using app = await open()
+  await actManager(app, "open")
+  await focusedInput(app.setup)
+  expect(observeManager(app.setup)).toBe(managerKeys.states.listOn[0])
+  const pressEnter = app.setup.mockInput.pressEnter.bind(app.setup.mockInput)
+  let calls = 0
+  const input = spyOn(app.setup.mockInput, "pressEnter").mockImplementation(() => {
+    // Any later key reaches the app, so the accepted retry loop cannot pass this control.
+    if (++calls > 1) pressEnter()
+  })
+  try {
+    await expect(actManager(app, "toggle")).rejects.toThrow("the toggle's outcome never showed")
+    expect(input).toHaveBeenCalledTimes(1)
+    expect(observeManager(app.setup)).toBe(managerKeys.states.listOn[0])
+  } finally {
+    input.mockRestore()
+  }
+}, 60_000)
 
 test("the plugin manager's keys follow the shared fixture", async () => {
   const rows = known(managerKeys.xfail)

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { Effect, Stream } from "effect"
 import type { HttpClientError } from "effect/http"
 import type { DecisionModelCompatibility, DecisionOptions, DecisionRequest, DecisionResponse } from "./decision.js"
@@ -10,6 +11,7 @@ import type { BaseURL, EndpointPart } from "./route/endpoint.js"
 import { byModel } from "./api-internal.js"
 import { flattenRequest, wrapSystemUpdate } from "./protocols/shared.js"
 import { RequestExecutor } from "./route/executor.js"
+import { CurrentGenerationDispatch } from "./route/generation.js"
 import { Send } from "./route/send.js"
 import { httpError, responseHttp } from "./route/executor-service.js"
 import type { Framing } from "./route/framing.js"
@@ -308,6 +310,9 @@ export interface Embedding<Name extends string = string, Options extends Embeddi
   readonly with: <Next extends EmbeddingOptions = Options>(patch: EmbeddingPatch) => Embedding<Name, Next>
 }
 
+/** Marks execution inside a custom API's selected send; see the guard in `make`'s `run`. */
+const inSend = new AsyncLocalStorage<boolean>()
+
 /** A language API from one function (`Api.make`): no codec, endpoint or transport. */
 export interface Custom<Name extends string = string, Options extends NativeOptions = NativeOptions>
   extends LanguagePatch,
@@ -502,8 +507,26 @@ export const make = <const Name extends string>(input: {
   kind: input.kind,
   compact: undefined,
   run: (request, runtime, options) => {
-    const execute = Send.execute(runtime.http.execute, request.http)
+    const base = Send.execute(runtime.http.execute, request.http)
     const middleware = RequestExecutor.withFetch(request.http?.fetch, options?.http)
+    // Independent hook traffic reaches this execute boundary again through the caller's fetch (a Promise boundary
+    // where the executor's cleared context flags no longer apply). An async-local marker set for the duration of
+    // each send identifies that re-entry: it keeps the provider fetch but drops the hook middleware and the
+    // generation claim, so hook traffic neither re-enters the hook nor claims the model generation.
+    const execute: typeof base = (sent, next) =>
+      Effect.gen(function* () {
+        const context = yield* Effect.context<never>()
+        const inside = inSend.getStore() === true
+        const effective = inside
+          ? RequestExecutor.withFetch(request.http?.fetch, undefined)
+          : next
+        const effect = inside
+          ? base(sent, effective).pipe(Effect.provideService(CurrentGenerationDispatch, undefined))
+          : base(sent, effective)
+        return yield* Effect.promise(() =>
+          inSend.run(true, () => Effect.runPromiseExitWith(context)(effect)),
+        ).pipe(Effect.flatMap((exit) => exit))
+      })
     return Stream.unwrap(
       resolveApiKey(request.model.auth, request.apiKey).pipe(
         Effect.map((apiKey) =>

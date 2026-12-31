@@ -344,6 +344,7 @@ pub(crate) struct RawAgent<'a> {
 /// Shared slim-config entry fields (`model` + `PLUGIN_KEYS` with `preserve_order` intact).
 #[derive(Default)]
 pub(crate) struct RawConfigObj {
+    pub(crate) fallback: Option<Value>,
     pub(crate) model: Option<Value>,
     pub(crate) plugins: [Option<Value>; 4],
 }
@@ -362,7 +363,7 @@ fn encode_payload(list: PickerList, raw: &Value) -> Vec<u8> {
         PickerList::Providers => write_slim_providers(raw, &mut out),
         PickerList::Models => model::write_slim_models(raw, &mut out),
         PickerList::Agents => write_slim_agents(raw, &mut out),
-        // Keep only `model` + plugin option keys (preserving `preserve_order` inside plugin options).
+        // Keep only `model`, `fallback` + plugin option keys (preserving `preserve_order` inside plugin options).
         PickerList::Config => write_slim_config(raw, &mut out),
         PickerList::Integrations => Ok(()),
     };
@@ -370,12 +371,13 @@ fn encode_payload(list: PickerList, raw: &Value) -> Vec<u8> {
 }
 
 pub(crate) fn write_slim_config_item(arr: &mut ArrWriter<'_>, is_doc: bool, kept: &RawConfigObj) -> JsonResult {
-    if kept.model.is_none() && kept.plugins.iter().all(Option::is_none) {
+    if kept.model.is_none() && kept.fallback.is_none() && kept.plugins.iter().all(Option::is_none) {
         return Ok(());
     }
     let write_kept = |buf: &mut Vec<u8>| {
         write_obj(buf, |o| {
             o.opt_value("model", kept.model.as_ref())?;
+            o.opt_value("fallback", kept.fallback.as_ref())?;
             PLUGIN_KEYS.iter().zip(&kept.plugins).try_for_each(|(k, v)| o.opt_value(k, v.as_ref()))
         })
     };
@@ -391,7 +393,7 @@ pub(crate) fn write_slim_config_item(arr: &mut ArrWriter<'_>, is_doc: bool, kept
     }
 }
 
-/// Keeps only the fields read by `parse_config_value` (`type == "document"` -> `info.model`) and
+/// Keeps only the fields read by `parse_config_value` (`type == "document"` -> `info.model`, `info.fallback`) and
 /// `app_meta::update_from_config` (`plugin_options`, `pluginOptions`, `plugin`, `plugins`),
 /// preserving key insertion order inside plugin option values (`serde_json` `preserve_order`).
 fn write_slim_config(raw: &Value, out: &mut Vec<u8>) -> JsonResult {
@@ -404,6 +406,7 @@ fn write_slim_config(raw: &Value, out: &mut Vec<u8>) -> JsonResult {
         let src = if is_doc { &entry["info"] } else { entry };
         let Some(obj) = src.as_object() else { continue };
         let kept = RawConfigObj {
+            fallback: is_doc.then(|| obj.get("fallback").cloned()).flatten(),
             model: is_doc.then(|| obj.get("model").filter(|v| !v.is_null()).cloned()).flatten(),
             plugins: PLUGIN_KEYS.map(|k| obj.get(k).filter(|v| !v.is_null()).cloned()),
         };

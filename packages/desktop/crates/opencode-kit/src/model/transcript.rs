@@ -27,7 +27,7 @@ use self::streaming::{
 use self::eq::message_eq;
 use self::order::{all_unique_non_empty, merge_open_assistant_parts, restamp_message};
 use super::{
-    Assistant, CompactionStatus, Message, OptTimestamp, Part, Retry, StepError, Tokens, ToolStatus,
+    Assistant, Message, OptTimestamp, Part, Retry, StepError, Tokens, ToolStatus,
     compaction, intern_agent, model_of, notice, s, set_user_created, strings, tool,
 };
 
@@ -646,7 +646,7 @@ impl Transcript {
                 }
                 hit
             }
-            "session.compaction.started" | "session.compaction.delta" | "session.compaction.ended" | "session.compaction.failed" => {
+            "session.compaction.started" | "session.compaction.delta" | "session.compaction.ended" | "session.compaction.published" | "session.compaction.failed" => {
                 let (skip, unpacked) = if self.has_cold() { self.prepare_compaction_event(ty, d) } else { (false, false) };
                 if skip { return None; }
                 let was_synced = self.index.get_mut().is_synced(&self.messages, self.structural_rev);
@@ -755,7 +755,7 @@ fn replace_message(slot: &mut Message, mut m: Message, append_proofs: &mut TextA
         && new.completed.is_none() && !merge_open_assistant_parts(old, new, &mut keep_streaming) { return None; }
     // Nor rewind a compaction that ended to a copy read while it ran.
     if let (Message::Compaction(old), Message::Compaction(new)) = (&*slot, &m)
-        && old.status != CompactionStatus::Running && new.status == CompactionStatus::Running { return None; }
+        && old.would_rewind(new) { return None; }
     if is_assistant { retain_streaming_parts(m.id(), &keep_streaming); }
     if message_eq(slot, &m) { return None; }
     restamp_message(&mut m);

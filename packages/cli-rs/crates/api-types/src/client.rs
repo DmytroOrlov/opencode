@@ -2587,7 +2587,7 @@ pub fn config_shells() -> Call<ConfigShellsOutput> {
 
 /// `PATCH /api/experimental/config` (`update`)
 pub fn experimental_config_update(input: &ExperimentalConfigUpdateInput) -> Call<()> {
-    let mut call = Call::new("PATCH", "/api/experimental/config".to_owned(), Reply::Empty, 204, &[400, 401, 404]);
+    let mut call = Call::new("PATCH", "/api/experimental/config".to_owned(), Reply::Empty, 204, &[400, 401, 404, 500]);
     call.object();
     if let Some(value) = &input.shell {
         call.field("shell", value);
@@ -2597,6 +2597,9 @@ pub fn experimental_config_update(input: &ExperimentalConfigUpdateInput) -> Call
     }
     if let Some(value) = &input.experimental {
         call.field("experimental", value);
+    }
+    if let Some(value) = &input.fallback {
+        call.field("fallback", value);
     }
     call
 }
@@ -3906,6 +3909,7 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
                 shell: field(input, "shell")?,
                 agents: field(input, "agents")?,
                 experimental: field(input, "experimental")?,
+                fallback: field(input, "fallback")?,
             })
             .cast())
         })()),

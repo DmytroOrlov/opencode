@@ -26,6 +26,7 @@ type Entry =
 export function PluginsDialog(props: { context: Plugin.Context; plugins: ReturnType<typeof usePlugin> }) {
   const dialog = useDialog()
   const [locked, setLocked] = createSignal(false)
+  const [pendingToggle, setPendingToggle] = createSignal<string>()
   const [checking, setChecking] = createSignal(false)
   const [focused, setFocused] = createSignal<string>()
   const [detail, setDetail] = createSignal<Entry>()
@@ -122,7 +123,13 @@ export function PluginsDialog(props: { context: Plugin.Context; plugins: ReturnT
     return props.plugins.registered().find((plugin) => plugin.id === entry.id)?.active ? "disable" : "enable"
   })
   const toggle = (entry: Entry | undefined) => {
-    if (locked() || entry?.runtime !== "tui" || !entry.id) return
+    if (entry?.runtime !== "tui" || !entry.id) return
+    // A toggle pressed while one is in flight is not dropped: remember it and run it on unlock, so a
+    // fast double-toggle lands as two toggles instead of one.
+    if (locked()) {
+      setPendingToggle(entry.key)
+      return
+    }
     const current = props.plugins.registered().find((plugin) => plugin.id === entry.id)
     if (!current) return
     setLocked(true)
@@ -137,7 +144,13 @@ export function PluginsDialog(props: { context: Plugin.Context; plugins: ReturnT
           message: errorMessage(cause),
         })
       })
-      .finally(() => setLocked(false))
+      .finally(() => {
+        setLocked(false)
+        const pending = pendingToggle()
+        if (!pending) return
+        setPendingToggle(undefined)
+        toggle(entries().find((item) => item.key === pending))
+      })
   }
   const update = (entry: Entry | undefined) => {
     if (entry?.runtime !== "server" || entry.plugin.source.type !== "package" || !updatable(entry)) return

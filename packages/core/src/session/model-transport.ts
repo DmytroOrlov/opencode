@@ -1,6 +1,7 @@
 export * as SessionModelTransport from "./model-transport.js"
 
 import { WebSocket } from "@opencode/ai/effect"
+import { CurrentGenerationDispatch } from "@opencode/ai/experimental"
 import { Context, Effect, Layer, Metric } from "effect"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { SessionSchema } from "./schema.js"
@@ -35,6 +36,10 @@ const CurrentInterceptor = Context.Reference<Interceptor | undefined>("@opencode
   defaultValue: () => undefined,
 })
 
+// Hook traffic is independent. Restore the outer claim for the pool's frame send and any HTTP replacement.
+const runInterceptor = <A>(run: (interceptor: Interceptor | undefined) => Effect.Effect<A>) =>
+  Effect.flatMap(CurrentInterceptor, run).pipe(Effect.provideService(CurrentGenerationDispatch, undefined))
+
 export interface Interface {
   /** The pool and the call's interceptor, to provide around a call that passes `webSocket: { session }`. */
   readonly context: (interceptor: Interceptor | undefined) => Context.Context<never>
@@ -63,21 +68,14 @@ export const layer = Layer.effect(
           1,
         ),
       onHandshake: (input) =>
-        Effect.flatMap(CurrentInterceptor, (interceptor) =>
+        runInterceptor((interceptor) =>
           interceptor?.handshake
             ? interceptor.handshake({ url: input.url, headers: { ...input.headers } })
             : Effect.succeed(input),
         ),
-      onSend: (input) =>
-        Effect.flatMap(
-          CurrentInterceptor,
-          (interceptor) => interceptor?.send?.(input.frame) ?? Effect.succeed(input.frame),
-        ),
+      onSend: (input) => runInterceptor((interceptor) => interceptor?.send?.(input.frame) ?? Effect.succeed(input.frame)),
       onReceive: (input) =>
-        Effect.flatMap(
-          CurrentInterceptor,
-          (interceptor) => interceptor?.receive?.(input.frame) ?? Effect.succeed(input.frame),
-        ),
+        runInterceptor((interceptor) => interceptor?.receive?.(input.frame) ?? Effect.succeed(input.frame)),
     })
     return Service.of({
       context: (interceptor) =>
