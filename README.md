@@ -39,6 +39,8 @@
   <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
+**Maintaining this fork?** [Fork guide](docs/fork/README.md) · [Product priorities](docs/fork/contract.md#product-priorities) · [Run any local test through `script/n.py`](docs/fork/validation.md#running-tests).
+
 [![OpenCode Terminal UI](services/site/public/v1/docs/assets/lander/screenshot.png)](https://opencode.ai)
 
 ---
