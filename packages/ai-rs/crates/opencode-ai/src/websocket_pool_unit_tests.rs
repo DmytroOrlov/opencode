@@ -303,6 +303,7 @@ fn make_exchange(
             observe_override,
         }),
         request: None,
+        dispatch: None,
     }
 }
 
@@ -998,6 +999,7 @@ async fn live_loopback_reuses_connection_handles_ping_pong_binary_oversized_and_
                 observe_override: None,
             }),
             request: None,
+            dispatch: None,
         }
     };
 
@@ -1069,6 +1071,7 @@ async fn live_loopback_reuses_connection_handles_ping_pong_binary_oversized_and_
             observe_override: None,
         }),
         request: None,
+        dispatch: None,
     };
     let fb_res = run_pool(&fb_pool, "rej", fb_exchange, None).await.unwrap();
     assert_eq!(fb_res, vec!["http-fallback-ok"]);
@@ -1941,4 +1944,26 @@ async fn waiting_call_during_idle_close_keeps_session_so_close_reaches_its_socke
     }
     let err = second.await.unwrap().unwrap_err();
     assert_eq!(err.code(), Some("close"));
+}
+
+#[tokio::test]
+async fn rejects_stale_generation_before_pool_send() {
+    let conn = DuplexMockConnector::auto_reply();
+    let pool = WebSocketPool::new(WebSocketPoolSettings::new().connector(conn.clone())).unwrap();
+    let accepts = Arc::new(AtomicUsize::new(0));
+    let counter = accepts.clone();
+    let mut exchange = make_exchange("stale", None, None, None);
+    exchange.dispatch = Some(Arc::new(move || {
+        let counter = counter.clone();
+        Box::pin(async move {
+            counter.fetch_add(1, Ordering::SeqCst);
+            false
+        })
+    }));
+    let err = run_pool(&pool, "a", exchange, None).await.unwrap_err();
+    assert_eq!(err.code(), Some("generation-superseded"));
+    assert_eq!(accepts.load(Ordering::SeqCst), 1);
+    let opened = conn.opened.lock().unwrap();
+    assert_eq!(opened.len(), 1);
+    assert!(opened[0].sent.lock().unwrap().is_empty());
 }

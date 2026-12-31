@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+use crate::model::compaction::Checkpoint;
 use super::{COLD_CHUNK_MAX_MULTI_BYTES, COLD_CHUNK_TARGET_BYTES, COLD_VERSION};
 use crate::model::preview::{
     INLINE_MAX, R, W, outcome_byte, read_files, read_legacy_tool_payload, read_model, read_outcome,
@@ -105,22 +106,29 @@ fn read_message(r: &mut R<'_>) -> Option<Message> {
         0 => Message::User { id: r.s()?, text: ProseText::settled(r.str_slice()?) },
         1 => Message::Assistant(read_assistant_core(r, None, true)?),
         2 => Message::Note { id: r.s()?, text: r.s()?, failed: r.b()?, step: Box::new(read_assistant_core(r, None, true)?) },
-        3 => Message::Compaction(read_compaction(r, true)?),
+        3 => Message::Compaction(read_compaction(r, true, true)?),
         4 => Message::Notice(read_notice_core(r, true)?),
         _ => return None,
     })
 }
 
-pub(in crate::model) fn write_compaction(w: &mut W, Compaction { id, status, manual, summary, tokens, native, error, created }: &Compaction) {
+pub(in crate::model) fn write_compaction(w: &mut W, Compaction { id, status, checkpoint, manual, summary, tokens, native, error, created }: &Compaction) {
     w.s(id);
     w.push(match status { CompactionStatus::Running => 0, CompactionStatus::Completed => 1, CompactionStatus::Failed => 2 });
+    match checkpoint {
+        Checkpoint::Unproven => w.push(0),
+        Checkpoint::Legacy => w.push(1),
+        Checkpoint::Candidate => w.push(2),
+        Checkpoint::Pending(id) => { w.push(3); w.s(id); }
+        Checkpoint::Published(id) => { w.push(4); w.s(id); }
+    }
     w.b(*manual); w.s(summary); write_tokens(w, tokens.as_ref()); w.b(*native);
     w.b(error.is_some());
-    if let Some((kind, msg)) = error { w.s(kind); w.s(msg); }
+    if let Some((kind, msg)) = error.as_deref() { w.s(kind); w.s(msg); }
     w.i(*created);
 }
 
-pub(in crate::model) fn read_compaction(r: &mut R<'_>, strict: bool) -> Option<Compaction> {
+pub(in crate::model) fn read_compaction(r: &mut R<'_>, strict: bool, evidence: bool) -> Option<Compaction> {
     Some(Compaction {
         id: r.s()?,
         status: match r.u8()? {
@@ -130,8 +138,17 @@ pub(in crate::model) fn read_compaction(r: &mut R<'_>, strict: bool) -> Option<C
             _ if !strict => CompactionStatus::Failed,
             _ => return None,
         },
+        // Old previews discarded publication evidence, even for modern rows.
+        checkpoint: if !evidence { Checkpoint::Unproven } else { match r.u8()? {
+            0 => Checkpoint::Unproven,
+            1 => Checkpoint::Legacy,
+            2 => Checkpoint::Candidate,
+            3 => Checkpoint::Pending(r.s()?.into()),
+            4 => Checkpoint::Published(r.s()?.into()),
+            _ => return None,
+        }},
         manual: r.b()?, summary: r.s()?, tokens: read_tokens(r)?, native: r.b()?,
-        error: if r.b()? { Some((r.s()?, r.s()?)) } else { None },
+        error: if r.b()? { Some(Box::new((r.s()?, r.s()?))) } else { None },
         created: r.i()?,
     })
 }

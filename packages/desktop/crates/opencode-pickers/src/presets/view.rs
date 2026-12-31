@@ -124,7 +124,7 @@ pub fn trigger<S: PickerHost>(s: &S, p: &Pal, chevron: bool) -> El {
         name_el
     };
     words = words.child(name_el);
-    if let Some(variant) = variant {
+    if !s.picker_fallback_supported() && let Some(variant) = variant {
         let label = effort_label(variant);
         crate::view::push_label_part(&mut current, &label);
         words = words.child(text(label).key("preset-variant").font(BUTTON).color(effort_ink(p)));

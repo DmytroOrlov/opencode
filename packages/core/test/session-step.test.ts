@@ -1,5 +1,5 @@
 import { expect } from "bun:test"
-import { ai, StreamEvent } from "@opencode/ai/effect"
+import { AIError, ai, StreamEvent } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
 import { TestLLM } from "@opencode/ai/testing"
 import { Agent } from "@opencode/core/agent"
@@ -26,7 +26,7 @@ import { ToolOutput } from "@opencode/core/tool-output"
 import { Money } from "@opencode/schema/money"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { asc, eq } from "drizzle-orm"
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Option } from "effect"
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Stream } from "effect"
 import { testEffect } from "./lib/effect"
 import { languageModel } from "../../ai/test/lib/model"
 
@@ -40,11 +40,12 @@ const it = testEffect(
 )
 
 for (const fixture of [
-  { finish: "stop", lastStep: false },
-  { finish: "content-filter", lastStep: false },
-  { finish: "stop", lastStep: true },
+  { finish: "stop", lastStep: false, toolChoice: undefined },
+  { finish: "content-filter", lastStep: false, toolChoice: undefined },
+  { finish: "stop", lastStep: true, toolChoice: undefined },
+  { finish: "stop", lastStep: false, toolChoice: "none" },
 ] as const) {
-  it.effect(`settles ${fixture.finish} on ${fixture.lastStep ? "last" : "regular"} step`, () =>
+  it.effect(`settles ${fixture.finish} on ${fixture.lastStep ? "last" : "regular"} step with tool choice ${fixture.toolChoice ?? "default"}`, () =>
     Effect.gen(function* () {
       const db = (yield* Database.Service).db
       const llm = yield* TestLLM.Test
@@ -117,7 +118,7 @@ for (const fixture of [
           model,
           prepared: {
             retry: () => Effect.void,
-            request: ai.request({ model: model.model, prompt: "Run one tool" }),
+            request: ai.request({ model: model.model, prompt: "Run one tool", toolChoice: fixture.toolChoice }),
             options: {},
             executeTool: () =>
               Effect.sync(() => {
@@ -134,10 +135,13 @@ for (const fixture of [
         })
         .pipe(Effect.exit)
       expect(Exit.isSuccess(result)).toBe(fixture.finish === "stop")
-      expect(executions).toBe(fixture.lastStep ? 0 : 1)
+      expect(executions).toBe(fixture.lastStep || fixture.toolChoice === "none" ? 0 : 1)
       if (Exit.isSuccess(result))
         expect(result.value).toEqual(
-          SessionStep.Outcome.Completed({ needsContinuation: !fixture.lastStep, cache: { started: 0, ttl: undefined } }),
+          SessionStep.Outcome.Completed({
+            needsContinuation: !fixture.lastStep && fixture.toolChoice !== "none",
+            cache: { started: 0, ttl: undefined },
+          }),
         )
       expect(yield* llm.requests()).toHaveLength(1)
       expect(captures).toBe(2)
@@ -149,7 +153,7 @@ for (const fixture of [
         finish: fixture.finish,
         tokens: { input: 10, output: 4, reasoning: 2, cache: { read: 3, write: 2 } },
         snapshot: { start, end, files },
-        content: [{ type: "tool", state: { status: fixture.lastStep ? "error" : "completed" } }],
+        content: [{ type: "tool", state: { status: fixture.lastStep || fixture.toolChoice === "none" ? "error" : "completed" } }],
       })
       expect(message?.data).toHaveProperty("cost", expect.closeTo(0.0000233, 10))
       const events = yield* db
@@ -163,7 +167,7 @@ for (const fixture of [
       expect(types.filter((type) => type === "session.step.streamed.1")).toHaveLength(1)
       expect(types.filter((type) => type === terminal)).toHaveLength(1)
       expect(types.indexOf("session.step.streamed.1")).toBeLessThan(types.indexOf(terminal))
-      expect(types.indexOf(fixture.lastStep ? "session.tool.failed.2" : "session.tool.success.2")).toBeLessThan(
+      expect(types.indexOf(fixture.lastStep || fixture.toolChoice === "none" ? "session.tool.failed.2" : "session.tool.success.2")).toBeLessThan(
         types.indexOf(terminal),
       )
     }),
@@ -223,7 +227,7 @@ it.effect("records the cost the endpoint reports instead of the catalog price", 
       agent: Agent.defaultID,
       model,
       prepared: {
-        retry: () => Effect.void,
+        retry: () => Effect.succeed({ retry: false as const }),
         request: ai.request({ model: model.model, prompt: "Hello" }),
         options: {},
         executeTool: () => Effect.die("no tools"),
@@ -309,7 +313,7 @@ const stopTwoTools = (how: {
         agent: Agent.defaultID,
         model,
         prepared: {
-          retry: () => Effect.void,
+          retry: () => Effect.succeed({ retry: false as const }),
           request: ai.request({ model: model.model, prompt: "Run two tools" }),
           options: {},
           executeTool: (input) =>

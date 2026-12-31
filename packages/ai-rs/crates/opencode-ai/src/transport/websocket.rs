@@ -303,6 +303,8 @@ pub struct WebSocketChannelExchange {
     pub fallback: FallbackFactory,
     pub driver: Box<dyn WebSocketChannelDriver>,
     pub request: Option<Request>,
+    /// Physical-generation claim asked immediately before the actual frame send.
+    pub dispatch: Option<crate::transport::GenerationDispatch>,
 }
 
 /// Active WebSocket exchange returned by a pool or direct executor.
@@ -423,6 +425,16 @@ async fn execute_direct(
             return Err(err);
         }
     };
+    if let Some(dispatch) = &exchange.dispatch
+        && !dispatch().await
+    {
+        let _ = channel.close().await;
+        return Err(crate::transport::generation_superseded_error(
+            crate::error::TransportType::Websocket,
+            crate::error::TransportOperation::Write,
+            Some(&url),
+        ));
+    }
     if let Err(err) = channel
         .send(WebSocketFrame::Text(create.message.clone()))
         .await
@@ -1867,13 +1879,6 @@ impl WebSocketPool {
                 return Err(err);
             }
         };
-        if create.mode == ChannelMode::Full {
-            socket
-                .lifecycle
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clear_checkpoint();
-        }
         guard.retire_on_drop(socket.clone());
 
         let outbound = if let Some(hook) = &self.settings.on_send {
@@ -1892,6 +1897,26 @@ impl WebSocketPool {
         } else {
             create.message.clone()
         };
+        // The checkpoint clears only after the send tap has converted the frame: a hook failure keeps the
+        // incremental checkpoint for the next attempt. The dispatch claim is asked after that conversion,
+        // immediately before the actual send.
+        if create.mode == ChannelMode::Full {
+            socket
+                .lifecycle
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear_checkpoint();
+        }
+        if let Some(dispatch) = &exchange.dispatch
+            && !dispatch().await
+        {
+            guard.release();
+            return Err(crate::transport::generation_superseded_error(
+                crate::error::TransportType::Websocket,
+                crate::error::TransportOperation::Write,
+                Some(&exchange.handshake.url),
+            ));
+        }
 
         let (tx, rx) = mpsc::unbounded_channel::<Result<String>>();
         let credits = Arc::new(Semaphore::new(EXCHANGE_FRAME_BUFFER));

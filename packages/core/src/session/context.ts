@@ -50,9 +50,13 @@ import { SessionBlob } from "./blob.js"
 import type { AttachmentPaths } from "./runner/to-llm-message.js"
 import { SubagentDepth } from "./subagent-depth.js"
 
-export interface Selection {
+export interface Identity {
   readonly session: SessionSchema.Info
   readonly agent: Agent.Selection & { readonly info: Agent.Info }
+}
+
+export interface Selection extends Identity {
+  readonly resolved?: SessionRunnerModel.Resolved
   readonly instructions: Instructions.List
   readonly tools: Tool.Snapshot
   readonly replModeKey?: string
@@ -76,6 +80,9 @@ export interface Loaded {
  * capabilities they need; request preparation stays separate from selection.
  */
 export interface Interface {
+  /** Recovery chooses its model after agent selection, before model-dependent discovery. */
+  readonly identify: (sessionID: SessionSchema.ID) => Effect.Effect<Identity, AgentNotFoundError>
+  readonly snapshot: (identity: Identity, resolved?: SessionRunnerModel.Resolved) => Effect.Effect<Selection>
   /** Selects the Session, agent, instructions, and tools used by subsequent work. */
   readonly select: (sessionID: SessionSchema.ID) => Effect.Effect<Selection, AgentNotFoundError>
   /** Replay a primary checkpoint without tool or instruction preflight. A skipped native checkpoint returns undefined. */
@@ -202,16 +209,32 @@ const layer = Layer.effect(
       return { ...agent, info: agent.info }
     })
 
-    const select = Effect.fn("SessionContext.select")(function* (sessionID: SessionSchema.ID) {
+    const identify = Effect.fn("SessionContext.identify")(function* (sessionID: SessionSchema.ID) {
       const session = yield* selectSession(sessionID)
       yield* mcpTools.flush
       const agent = yield* selectAgent(session)
+      return { session, agent }
+    })
+
+    const snapshot = Effect.fn("SessionContext.snapshot")(function* (
+      identity: Identity,
+      resolved?: SessionRunnerModel.Resolved,
+    ) {
+      const { agent } = identity
+      const session = resolved ? { ...identity.session, model: resolved.ref } : identity.session
       // Session permissions narrow discovery the same way they narrow the tool snapshot.
       const policy = Permission.Policy.fromRules(agent.info.permissions, session.permissions ?? [])
       const [selected, hasWebSearch, fullCodeMode, replFlag, opencodeApi, agentsFlag, agentsImplementation] =
         yield* Effect.all(
           [
-            models.select(session, model.available).pipe(Effect.orElseSucceed(() => undefined)),
+            // Use the same catalog identity and API route that the recovery resolved. A live lookup
+            // here could pair a newly published alias with the previous request's route.
+            resolved
+              ? Effect.succeed({ id: resolved.ref.id, modelID: resolved.model.id })
+              : models.select(session, model.available).pipe(
+                  Effect.map((item) => item.info),
+                  Effect.orElseSucceed(() => undefined),
+                ),
             websearch.available(),
             flags.enabled("full_codemode"),
             flags.enabled("codemode_repl"),
@@ -224,7 +247,7 @@ const layer = Layer.effect(
       // The flag alone isn't enough: the plugin that runs agent() and llm() registers only if it was on at startup.
       const codeModeAgents = agentsFlag && agentsImplementation !== undefined
       const fallbackRef = session.model ?? agent.info.model
-      const policyModel = selected?.info ?? (fallbackRef && Model.Info.default(fallbackRef.providerID, fallbackRef.id))
+      const policyModel = selected ?? (fallbackRef && Model.Info.default(fallbackRef.providerID, fallbackRef.id))
       const full = fullCodeMode && Tool.codeModeAvailable(policy)
       const mode = {
         full,
@@ -259,13 +282,14 @@ const layer = Layer.effect(
           references: referenceInstructions.load(),
           mcp: mcpInstructions.load(tools),
           machines: machineInstructions.load(),
-          entries: entries.load(sessionID),
+          entries: entries.load(session.id),
         },
         { concurrency: "unbounded" },
       )
       return {
         session,
         agent,
+        resolved,
         // Ordered from most to least shared across sessions so the baseline stays a reusable
         // prompt-cache prefix: user-level catalog and guidance, then project instructions, then
         // the date and environment, which vary by day and directory.
@@ -300,8 +324,9 @@ const layer = Layer.effect(
       session: SessionSchema.Info,
       agent: Selection["agent"],
       instructions?: Instructions.List,
+      resolved?: SessionRunnerModel.Resolved,
     ) {
-      const model = yield* resolveModel(session, { kind: "primary", agent: agent.id })
+      const model = resolved ?? (yield* resolveModel(session, { kind: "primary", agent: agent.id }))
       const history = yield* SessionHistory.entriesForRunner(db, session.id, instructions, model)
       const messages = history.entries.map((entry) => entry.message)
       return { model, initial: history.initial, messages, attachmentPaths: yield* attachmentPaths(messages) }
@@ -311,23 +336,25 @@ const layer = Layer.effect(
       sessionID: SessionSchema.ID,
       checkpoint: SessionMessage.ID,
     ) {
-      const session = yield* selectSession(sessionID)
-      const agent = yield* selectAgent(session)
-      const loaded = yield* primary(session, agent)
+      const identity = yield* identify(sessionID)
+      const loaded = yield* primary(identity.session, identity.agent)
       if (loaded.messages[0]?.id !== checkpoint) return
       return SessionModelRequest.replay(loaded).messages
     })
+
+    const select = (sessionID: SessionSchema.ID) =>
+      identify(sessionID).pipe(Effect.flatMap((identity) => snapshot(identity)))
 
     const load = Effect.fn("SessionContext.load")(function* (selection: Selection) {
       return {
         session: selection.session,
         agent: selection.agent,
         tools: selection.tools,
-        ...(yield* primary(selection.session, selection.agent, selection.instructions)),
+        ...(yield* primary(selection.session, selection.agent, selection.instructions, selection.resolved)),
       }
     })
 
-    return Service.of({ select, load, replay, attachmentPaths, resolveModel, selectTitle, request })
+    return Service.of({ identify, snapshot, select, load, replay, attachmentPaths, resolveModel, selectTitle, request })
   }),
 )
 
