@@ -33,6 +33,9 @@ import { Shell } from "@opencode/core/shell"
 import { Job } from "@opencode/core/job"
 import { KV } from "@opencode/core/kv"
 import { Mcp } from "@opencode/core/mcp/index"
+import { ResourceCoordination } from "@opencode/core/effect/resource-coordination"
+import { SessionGenerationAdmission } from "@opencode/core/session/generation-admission"
+import { FallbackRuntimeIntent } from "@opencode/core/config/fallback-runtime-intent"
 import { Global } from "@opencode/util/global"
 import { FSUtil } from "@opencode/util/fs-util"
 import { InstructionDiscovery } from "@opencode/core/instruction-discovery"
@@ -251,20 +254,83 @@ function makeRoutes(
       }),
     ),
   ]
-  const build = (overrides: LayerNode.Replacements) =>
-    AppNodeBuilder.build(applicationServices, [...standard, ...overrides])
+  const build = (hostOverrides: LayerNode.Replacements, bound: LayerNode.Replacements = []) =>
+    AppNodeBuilder.build(applicationServices, [...standard, ...hostOverrides, ...bound])
+
+  const resourceBound = Effect.fn("Routes.resourceBound")(function* (hostOverrides: LayerNode.Replacements) {
+    const scope = yield* Effect.scope
+    const effective = yield* Layer.buildWithMemoMap(
+      LayerNode.compile(LayerNode.group([Global.node, FSUtil.node]), {
+        replacements: [...standard, ...hostOverrides],
+      }),
+      Layer.makeMemoMapUnsafe(),
+      scope,
+    )
+    const global = Context.get(effective, Global.Service)
+    const fs = Context.get(effective, FSUtil.Service)
+
+    const disabled =
+      options.config?.writable === false ||
+      fs.configWriteBlocked === true ||
+      (!options.config?.directory && (options.config?.content !== undefined || options.config?.file !== undefined))
+
+    const identity = disabled
+      ? Option.none()
+      : yield* FSUtil.identifyConfigResource(fs, global.config).pipe(
+          Effect.map(Option.some),
+          Effect.catch((error) =>
+            Effect.logWarning("Config writer resource could not be established", {
+              error,
+            }).pipe(Effect.as(Option.none())),
+          ),
+        )
+
+    if (Option.isNone(identity)) {
+      return build(hostOverrides, [
+        Global.node.replace(Layer.succeed(Global.Service, global)),
+        FSUtil.node.replace(
+          Layer.succeed(
+            FSUtil.Service,
+            FSUtil.Service.of({
+              ...fs,
+              configWriteBlocked: true,
+            }),
+          ),
+        ),
+      ])
+    }
+
+    const resource = identity.value
+    const pair = yield* ResourceCoordination.borrow(resource.namespace, resource.directoryKey)
+
+    return build(hostOverrides, [
+      Global.node.replace(
+        Layer.succeed(
+          Global.Service,
+          Global.Service.of({
+            ...global,
+            config: resource.directory,
+          }),
+        ),
+      ),
+      FSUtil.node.replace(Layer.succeed(FSUtil.Service, fs)),
+      SessionGenerationAdmission.node.replace(Layer.succeed(SessionGenerationAdmission.Service, pair.admission)),
+      FallbackRuntimeIntent.node.replace(Layer.succeed(FallbackRuntimeIntent.Service, pair.fallbackIntent)),
+    ])
+  })
+
   const serviceLayer = Layer.unwrap(
     Effect.gen(function* () {
       // Recheck at build time, after any listener callback and before even the
       // filesystem, simulation or database layers start. SDK and Workerd hosts
       // retain their own policy. The listener has its own pre-bind check.
       if (!embedded) assertTlsCaAdmission()
-      if (!options.simulation) return build(overrides)
+      if (!options.simulation) return yield* resourceBound(overrides)
       const { simulationReplacements } = yield* Effect.promise(() => import("@opencode/simulation/backend"))
       const simulation = yield* simulationReplacements({
         version: App.make(options.app).version,
       })
-      return build([...overrides, ...simulation])
+      return yield* resourceBound([...overrides, ...simulation])
     }),
   )
   return serviceLayer.pipe(

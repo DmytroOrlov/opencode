@@ -101,6 +101,7 @@ impl MissKind {
                 status: 404,
                 tag: Some(tag.into()),
                 message: Some(msg.into()),
+                code: None,
             },
         )
     }

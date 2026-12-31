@@ -764,12 +764,13 @@ fn switch_compaction_separators_scene(s: &mut App) {
         // 4. Failed compaction -> ONE ending divider + error card (NO "Compacting" start divider)
         Message::Compaction(Compaction {
             id: "msg_sc_cmp1".into(),
+            checkpoint: Default::default(),
             created: 4,
             status: CompactionStatus::Failed,
             manual: true,
             native: false,
             summary: String::new(),
-            error: Some(("provider.error".into(), "Context limit exceeded".into())),
+            error: Some(Box::new(("provider.error".into(), "Context limit exceeded".into()))),
             tokens: None,
         }),
     ];

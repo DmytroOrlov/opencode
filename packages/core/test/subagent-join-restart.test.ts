@@ -22,6 +22,7 @@ import { ProjectTable } from "@opencode/core/project/sql"
 import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
+import { SessionGenerationAdmission } from "@opencode/core/session/generation-admission"
 import { SessionContext } from "@opencode/core/session/context"
 import { SessionEvent } from "@opencode/core/session/event"
 import { SessionDoorbell } from "@opencode/core/session/doorbell"
@@ -137,6 +138,8 @@ describe("subagent_join held subagent restart recovery", () => {
                 },
               } as unknown as SessionContext.Selection
             }),
+          identify: () => Effect.die(new Error("unused")),
+          snapshot: () => Effect.die(new Error("unused")),
           load: () => Effect.die(new Error("unused")),
           replay: () => Effect.die(new Error("unused")),
           attachmentPaths: () => Effect.succeed(undefined),
@@ -172,6 +175,7 @@ describe("subagent_join held subagent restart recovery", () => {
         SessionRestart.layer().pipe(
           Layer.provideMerge(sessionLayer),
           Layer.provideMerge(Layer.fresh(SessionExecution.layer)),
+          Layer.provide(Layer.effect(SessionGenerationAdmission.Service, SessionGenerationAdmission.make)),
           Layer.provide(Layer.succeed(Database.Service, database)),
           Layer.provide(Layer.succeed(Bus.Service, bus)),
           Layer.provide(Layer.succeed(SessionStore.Service, store)),

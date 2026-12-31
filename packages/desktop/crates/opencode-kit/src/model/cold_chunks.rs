@@ -42,7 +42,7 @@ use super::{Message, Transcript};
 pub const COLD_CHUNK_TARGET_BYTES: usize = 64 * 1024;
 /// Soft cap when appending a 2nd+ turn so single chunks stay sub-millisecond to unpack.
 const COLD_CHUNK_MAX_MULTI_BYTES: usize = COLD_CHUNK_TARGET_BYTES * 2;
-const COLD_VERSION: u8 = 1;
+const COLD_VERSION: u8 = 2;
 
 static LIVE_COLD_USER_COUNT: AtomicUsize = AtomicUsize::new(0);
 
@@ -665,6 +665,9 @@ impl Transcript {
     }
 
     fn compaction_cold_id(&self, ty: &str, d: &serde_json::Value) -> Option<String> {
+        if let Some(id) = d["candidateID"].as_str() {
+            return self.cold.contains_id(id).then(|| id.to_owned());
+        }
         if matches!(ty, "session.compaction.started" | "session.compaction.failed")
             && let Some(input_id) = d["inputID"].as_str()
             && self.cold.contains_id(input_id)

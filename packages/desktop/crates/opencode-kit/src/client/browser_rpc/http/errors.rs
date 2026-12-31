@@ -25,7 +25,7 @@ pub fn classify_error(method: &str, path: &str, status: u16, body: &[u8]) -> Rpc
         return RpcCallError::missing(msg);
     }
     if tag == Some("LocationNotFoundError") {
-        return RpcCallError::transport(WireError::new("POST", path, WireKind::Status { status, tag: tag.map(str::to_owned), message: Some(msg) }));
+        return RpcCallError::transport(WireError::new("POST", path, WireKind::Status { status, tag: tag.map(str::to_owned), message: Some(msg), code: None }));
     }
     match err_type {
         Some("rpc.unavailable") => return RpcCallError::unavailable(msg),
@@ -39,7 +39,7 @@ pub fn classify_error(method: &str, path: &str, status: u16, body: &[u8]) -> Rpc
     if matches!(status, 404 | 405 | 501) {
         return RpcCallError::unsupported(format!("Server returned HTTP {status} for {method}."));
     }
-    RpcCallError::transport(WireError::new("POST", path, WireKind::Status { status, tag: tag.map(str::to_owned), message: Some(msg) }))
+    RpcCallError::transport(WireError::new("POST", path, WireKind::Status { status, tag: tag.map(str::to_owned), message: Some(msg), code: None }))
 }
 
 /// Maps an `attach` HTTP error body into [`AttachOutcome`], distinguishing `rpc.unavailable`

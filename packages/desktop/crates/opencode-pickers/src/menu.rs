@@ -45,6 +45,7 @@ pub enum Gesture {
 pub enum MenuKind {
     Agent,
     Effort,
+    FallbackEffort,
     Speed,
     Project,
 }
@@ -53,6 +54,7 @@ impl MenuKind {
     pub fn kind(self) -> Kind {
         match self {
             Self::Agent => Kind::Agent,
+            Self::FallbackEffort => Kind::FallbackEffort,
             Self::Effort => Kind::Effort,
             Self::Speed => Kind::Speed,
             Self::Project => Kind::Project,
@@ -62,21 +64,27 @@ impl MenuKind {
     pub fn from_kind(kind: Kind) -> Option<Self> {
         match kind {
             Kind::Agent => Some(Self::Agent),
+            Kind::FallbackEffort => Some(Self::FallbackEffort),
             Kind::Effort => Some(Self::Effort),
             Kind::Speed => Some(Self::Speed),
             Kind::Project => Some(Self::Project),
-            Kind::Model => None,
+            Kind::Model | Kind::Fallback => None,
         }
     }
 }
 
-/// Single state enum for the picker overlay (`State::Closed` carries nothing; `State::Model` has
-/// no menu modality; `State::Menu` carries its `MenuKind`, `Modality`, and optional lit row).
+/// Focus destination captured before the model picker takes focus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelFocus {
+    Composer,
+    Trigger,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum State {
     #[default]
     Closed,
-    Model,
+    Model { kind: Kind, return_to: ModelFocus },
     Menu {
         kind: MenuKind,
         modality: Modality,
@@ -88,7 +96,7 @@ impl State {
     pub fn kind(&self) -> Option<Kind> {
         match self {
             Self::Closed => None,
-            Self::Model => Some(Kind::Model),
+            Self::Model { kind, .. } => Some(*kind),
             Self::Menu { kind, .. } => Some(kind.kind()),
         }
     }
@@ -117,6 +125,7 @@ pub enum Event<'a> {
     Open {
         kind: Kind,
         gesture: Gesture,
+        model_focus: ModelFocus,
         items: &'a [String],
     },
     Close(CloseReason),
@@ -155,13 +164,13 @@ pub enum Effect {
 
 pub fn step(state: &mut State, event: Event<'_>) -> Effect {
     match event {
-        Event::Open { kind, gesture, items } => {
+        Event::Open { kind, gesture, model_focus, items } => {
             if state.kind() == Some(kind) {
                 return step(state, Event::Close(CloseReason::Escape));
             }
             match MenuKind::from_kind(kind) {
                 None => {
-                    *state = State::Model;
+                    *state = State::Model { kind, return_to: model_focus };
                     Effect::FocusModelSearch
                 }
                 Some(mk) => {
@@ -188,8 +197,9 @@ pub fn step(state: &mut State, event: Event<'_>) -> Effect {
             let prev = std::mem::take(state);
             match prev {
                 State::Closed => Effect::None,
-                State::Model => match reason {
+                State::Model { kind, return_to } => match reason {
                     CloseReason::Replaced => Effect::LeaveFocus,
+                    _ if return_to == ModelFocus::Trigger => Effect::ReturnTrigger { key: kind.key(), ring: true },
                     CloseReason::Picked | CloseReason::Escape | CloseReason::Tab | CloseReason::Outside => Effect::FocusComposer,
                 },
                 State::Menu { kind: MenuKind::Project, .. } => match reason {

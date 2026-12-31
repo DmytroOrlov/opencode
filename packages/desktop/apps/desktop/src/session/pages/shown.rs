@@ -118,6 +118,7 @@ impl crate::App {
                 | "session.revert.cleared"
                 | "session.revert.committed"
                 | "session.compaction.ended"
+                | "session.compaction.published"
         ) {
             return;
         }

@@ -5,8 +5,17 @@ import * as NodePath from "@effect/platform-node/NodePath"
 import { Effect, FileSystem, Layer, Path } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { makeGlobalNode } from "./app-node.js"
+import { CurrentFetchTransform } from "./fetch-transform.js"
 
-export const filesystem = makeGlobalNode({ service: FileSystem.FileSystem, layer: NodeFileSystem.layer, deps: [] })
+import { localBackingNamespace, withNamespace } from "../filesystem-provenance.js"
+
+/** The platform owner annotates the actual OS filesystem, not each wrapper. */
+export const localFilesystemLayer = Layer.effect(
+  FileSystem.FileSystem,
+  Effect.map(FileSystem.FileSystem, (fs) => withNamespace(fs, localBackingNamespace)),
+).pipe(Layer.provide(NodeFileSystem.layer))
+
+export const filesystem = makeGlobalNode({ service: FileSystem.FileSystem, layer: localFilesystemLayer, deps: [] })
 export const path = makeGlobalNode({ service: Path.Path, layer: NodePath.layer, deps: [] })
 // `RequestInfo | URL`, spelled out because not every runtime declares `RequestInfo` globally.
 export type Fetch = (input: Request | string | URL, init?: RequestInit) => Promise<Response>
@@ -23,17 +32,26 @@ export const fetchLayer = (fetch?: Fetch) =>
     }),
   )
 export const httpFetch = makeGlobalNode({ service: FetchHttpClient.Fetch, layer: fetchLayer(), deps: [] })
+
+/** The configured HTTP client over an already-selected fetch, applying the request-local transform at send time. */
+export const httpClientLayer = (fetch: Fetch) =>
+  Layer.effect(
+    HttpClient.HttpClient,
+    Effect.gen(function* () {
+      const client = yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer))
+      return HttpClient.transformResponse(client, (effect) =>
+        Effect.gen(function* () {
+          const transform = yield* CurrentFetchTransform
+          return yield* effect.pipe(Effect.provideService(FetchHttpClient.Fetch, transform(fetch)))
+        }),
+      )
+    }),
+  )
+
 // Provided per request, so a caller's context can't swap `httpFetch` for another fetch.
 export const httpClient = makeGlobalNode({
   service: HttpClient.HttpClient,
-  layer: Layer.effect(
-    HttpClient.HttpClient,
-    Effect.gen(function* () {
-      const fetch = yield* FetchHttpClient.Fetch
-      const client = yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer))
-      return HttpClient.transformResponse(client, Effect.provideService(FetchHttpClient.Fetch, fetch))
-    }),
-  ),
+  layer: Layer.unwrap(Effect.map(FetchHttpClient.Fetch, (fetch) => httpClientLayer(fetch))),
   deps: [httpFetch],
 })
 

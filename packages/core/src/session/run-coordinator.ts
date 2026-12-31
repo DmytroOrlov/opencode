@@ -2,6 +2,7 @@ export * as SessionRunCoordinator from "./run-coordinator.js"
 
 import { withoutParentSpan } from "@opencode/util/observability/tracing"
 import { Cause, Deferred, Effect, Exit, Fiber, FiberSet, Scope } from "effect"
+import { SessionGenerationAdmission } from "./generation-admission.js"
 
 /** Serializes execution for each key while allowing different keys to run concurrently. */
 export interface Coordinator<Key, E, Reason = never> {
@@ -76,6 +77,10 @@ type Execution<E, Reason> = {
   interruptEpoch: number
 }
 
+/** Used when a coordinator has no generation admission to hold. */
+const noLease: SessionGenerationAdmission.Lease = { release: Effect.void }
+const acquireNoLease: Effect.Effect<SessionGenerationAdmission.Lease> = Effect.succeed(noLease)
+
 /**
  * ```text
  *              poke (rung) | run
@@ -89,6 +94,8 @@ type Execution<E, Reason> = {
  */
 export const make = <Key, E, Reason = never>(options: {
   readonly drain: (key: Key, force: boolean, continued: boolean) => Effect.Effect<void, E>
+  /** Holds shared generation admission for this complete busy period, including settlement. */
+  readonly admission?: { readonly acquireShared: Effect.Effect<SessionGenerationAdmission.Lease> }
   /**
    * Runs once when a process-local busy period begins, before its first drain. An unforced start
    * must take the doorbell: return `true`, or `"silenced"` when it no longer rings. Once `live`
@@ -179,37 +186,56 @@ export const make = <Key, E, Reason = never>(options: {
         return execution
       }
       executions.set(key, execution)
+      // One terminal observation per busy period. It stays inside the shared lease, so an exclusive
+      // acquisition (a fallback-config update, for instance) cannot slip in between the last drain and
+      // the durable terminal. A period cancelled while parked at admission never took the lease, so it
+      // observes its exit below the acquisition instead; the guard keeps that report to exactly once.
+      let observed = false
+      // Undefined until `begin` decides: a period cancelled before that decision (at the leading yield or
+      // parked at admission) still settles exactly once, while a period `begin` silences never started and
+      // must not settle at all.
+      let began: boolean | undefined
+      const observe = (exit: Exit.Exit<void, E>) =>
+        observed || began === false
+          ? Effect.void
+          : Effect.sync(() => {
+              observed = true
+              execution.owner = undefined
+            }).pipe(Effect.andThen(options.settled?.(key, exit, execution.interruptionReason) ?? Effect.void))
       // The leading yield lets `owner` be assigned before the drain can settle, and keeps
       // failing self-waking executions from growing the stack across successor starts.
       // Drains start one tick after wake; callers observe progress through events or run.
       // An interrupt that lands before the first drain still waits for the started hook, so the
       // settled hook always sees the busy period it terminates.
       execution.owner = fork(
+        // The leading yield is inside the mask: the fiber's first suspension is already uninterruptible, so an
+        // interrupt landing before the first drain still waits for admission and the started hook behind it.
+        // A genuinely parked acquisition stays interruptible through admission's own internal restore.
         Effect.uninterruptibleMask((restore) =>
           Effect.yieldNow.pipe(
             Effect.andThen(
-              begin(key, execution, force, continued).pipe(
-                Effect.flatMap((started) => {
-                  // Silenced by an interrupt: let it land so waiters see the interrupt exit. Otherwise a
-                  // stop silenced the doorbell, so joiners re-enter run after this execution settles.
-                  if (!started) {
-                    if (!execution.stopping) execution.silenced = true
-                    return execution.stopping ? restore(Effect.void) : Effect.void
-                  }
-                  return restore(loop(key, execution, force, continued)).pipe(
-                    Effect.onExit((exit) =>
-                      Effect.sync(() => {
-                        execution.owner = undefined
-                      }).pipe(
-                        Effect.andThen(options.settled?.(key, exit, execution.interruptionReason) ?? Effect.void),
-                      ),
-                    ),
-                  )
-                }),
+              Effect.suspend(() => options.admission?.acquireShared ?? acquireNoLease).pipe(
+                Effect.flatMap((lease) =>
+                  begin(key, execution, force, continued).pipe(
+                    Effect.flatMap((started) => {
+                      // Silenced by an interrupt: let it land so waiters see the interrupt exit. Otherwise a
+                      // stop silenced the doorbell, so joiners re-enter run after this execution settles.
+                      if (!started) {
+                        began = false
+                        if (!execution.stopping) execution.silenced = true
+                        return execution.stopping ? restore(Effect.void) : Effect.void
+                      }
+                      began = true
+                      return restore(loop(key, execution, force, continued)).pipe(Effect.onExit(observe))
+                    }),
+                  ).pipe(Effect.ensuring(lease.release)),
+                ),
+                Effect.onExit(observe),
               ),
             ),
           ),
         ).pipe(
+          Effect.onExit(observe),
           Effect.onExit((exit) => settle(key, execution, exit)),
           Effect.exit,
           Effect.asVoid,

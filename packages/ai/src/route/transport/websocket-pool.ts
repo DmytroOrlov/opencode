@@ -12,6 +12,7 @@ import type {
   WebSocketChannelExecution,
   WebSocketChannelExecutor,
 } from "./websocket-channel.js"
+import { admitWebSocketSend } from "../generation.js"
 import {
   annotateTransportError,
   transportError,
@@ -375,17 +376,18 @@ export const make = Effect.fn("WebSocketPool.make")(function* (settings: Setting
       Effect.tapError(() => retire(owner, socket)),
       Effect.onInterrupt(() => retire(owner, socket)),
     )
-    if (create.mode === "full") socket.checkpoint = undefined
     const message = settings.onSend
       ? yield* settings
           .onSend({ session: owner.session, request: exchange.request, frame: create.message })
           .pipe(Effect.onInterrupt(() => retire(owner, socket)))
       : create.message
+    if (create.mode === "full") socket.checkpoint = undefined
     yield* Effect.logDebug("session websocket sending", {
       sessionTransport: "websocket",
       phase: "send",
       mode: create.mode,
     })
+    yield* admitWebSocketSend
     const active: Active = { queue: yield* Queue.unbounded<string, AIError>(), delivery: "send-attempted" }
     socket.active = active
     let terminal: ChannelObservation | undefined

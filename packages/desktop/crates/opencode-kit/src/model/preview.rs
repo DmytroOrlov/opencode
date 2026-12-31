@@ -5,7 +5,7 @@
 //! messages before any server answers, with no `serde_json::Value` trees built on boot.
 //!
 //! The layout is private to this module and versioned ([`MIN_VERSION`]..=[`VERSION`]): older
-//! compatible versions decode cleanly while writes emit [`VERSION`] (`[7, count, codec, payload]`,
+//! compatible versions decode cleanly while writes emit [`VERSION`] (`[8, count, codec, payload]`,
 //! `codec`: `0` raw, `1` `zstd --fast=1` native, `2` raw deflate `wasm32`); unknown versions decode as
 //! none, and the session waits for the server as it would without a preview.
 
@@ -24,7 +24,7 @@ pub const MIN_VERSION: u8 = 2;
 /// First layout version that writes the 1-byte compression codec tag after `count`.
 const FIRST_CODEC_VERSION: u8 = 7;
 /// Current layout version written by [`encode`].
-pub const VERSION: u8 = 7;
+pub const VERSION: u8 = 8;
 const HEADER_FIXED: usize = 2; // version byte + codec byte (excludes count varint)
 const CODEC_RAW: u8 = 0;
 #[cfg(not(target_arch = "wasm32"))]
@@ -129,8 +129,8 @@ impl RawEncoded {
     /// without running compression, remaining 100% backwards-compatible with [`decode`] and [`count`].
     pub fn into_raw(self) -> Vec<u8> { self.raw }
 
-    /// Finalizes into valid `v7` wire bytes within `max_bytes`: returns `CODEC_RAW` when already
-    /// in budget, otherwise compresses (returning `[VERSION, 0, CODEC_RAW]` if still oversized).
+    /// Finalizes into valid wire bytes within `max_bytes`: `CODEC_RAW` when already in budget,
+    /// otherwise compressed, or an empty `[VERSION, 0, CODEC_RAW]` payload if still oversized.
     pub fn finish_raw_or_compress_within(self, max_bytes: usize) -> Vec<u8> {
         if self.raw.len() <= max_bytes {
             return self.raw;
@@ -615,7 +615,7 @@ fn read_message(r: &mut R<'_>, version: u8, extras: Extras) -> Option<Message> {
         }
         1 => Message::Assistant(read_assistant_core(r, Some(version), matches!(extras, Extras::Restore))?),
         2 => Message::Note { id: r.s()?, text: r.s()?, failed: r.b()?, step: Box::new(read_assistant_core(r, Some(version), matches!(extras, Extras::Restore))?) },
-        3 => Message::Compaction(read_compaction(r, false)?),
+        3 => Message::Compaction(read_compaction(r, false, version >= 8)?),
         4 => Message::Notice(read_notice_core(r, false)?),
         _ => return None,
     })

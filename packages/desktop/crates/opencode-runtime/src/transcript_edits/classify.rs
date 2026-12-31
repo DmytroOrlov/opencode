@@ -25,6 +25,7 @@ pub(super) fn is_pack_boundary_event(ty: &str) -> bool {
             | "session.step.ended"
             | "session.step.failed"
             | "session.compaction.ended"
+            | "session.compaction.published"
             | "session.compaction.failed"
             | "session.execution.succeeded"
             | "session.execution.failed"

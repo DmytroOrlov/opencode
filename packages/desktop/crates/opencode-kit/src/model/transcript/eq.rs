@@ -26,6 +26,7 @@ pub(super) fn message_eq(a: &Message, b: &Message) -> bool {
             Message::Compaction(Compaction {
                 id: ai,
                 status: ast,
+                checkpoint: ap,
                 manual: am,
                 summary: asu,
                 tokens: at,
@@ -36,6 +37,7 @@ pub(super) fn message_eq(a: &Message, b: &Message) -> bool {
             Message::Compaction(Compaction {
                 id: bi,
                 status: bst,
+                checkpoint: bp,
                 manual: bm,
                 summary: bsu,
                 tokens: bt,
@@ -46,6 +48,7 @@ pub(super) fn message_eq(a: &Message, b: &Message) -> bool {
         ) => {
             ai == bi
                 && ast == bst
+                && ap == bp
                 && am == bm
                 && asu == bsu
                 && at == bt
