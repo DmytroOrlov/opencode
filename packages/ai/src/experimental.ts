@@ -23,6 +23,7 @@ export type {
 } from "./experimental/realtime.js"
 
 // Effect integrations used by Core at the provider boundary.
+export { attachMlxObserver } from "./telemetry/mlx.js"
 export { Auth } from "./route/auth.js"
 export { resolve as resolveRequestAuth } from "./route/credential.js"
 export { RequestExecutor, type HttpMiddleware } from "./route/executor.js"

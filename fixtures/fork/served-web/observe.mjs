@@ -7,6 +7,7 @@ import { resolve, join } from "node:path"
 import { once } from "node:events"
 import { createServer } from "node:http"
 import { randomUUID, createHash } from "node:crypto"
+import { telemetry } from "./telemetry.mjs"
 import { pair } from "./models.mjs"
 
 const root = resolve(import.meta.dirname, "../../..")
@@ -14,7 +15,7 @@ const root = resolve(import.meta.dirname, "../../..")
 const web = join(root, "packages/desktop/target/web")
 
 const mode = process.argv[2]
-assert(["identity", "models"].includes(mode), "choose identity or models")
+assert(["identity", "models", "telemetry"].includes(mode), "choose identity, models or telemetry")
 const sha = (data) => createHash("sha256").update(data).digest("hex")
 const assets = new Map(
   ["index.html", "boot.js", "app.js", "app_bg.wasm"].map((name) => [name, sha(readFileSync(join(web, name)))]),
@@ -68,6 +69,7 @@ try {
     config,
     JSON.stringify({
       model: "local/alpha#slow",
+      ...(mode === "telemetry" ? { fallback: null } : {}),
       agents: { title: { model: "local/beta" } },
       providers: {
         local: {
@@ -76,6 +78,8 @@ try {
           settings: {
             baseURL: "http://127.0.0.1:" + provider.address().port + "/v1",
             apiKey: "synthetic",
+            splashTelemetry: true,
+            mlxTelemetry: false,
           },
           models,
         },
@@ -116,7 +120,7 @@ try {
     const open = async (language = "en", touch = false) => {
       const context = await browser.newContext({
         serviceWorkers: "block",
-        deviceScaleFactor: 1,
+        deviceScaleFactor: mode === "telemetry" ? 2 : 1,
         locale: language,
         hasTouch: touch,
         isMobile: touch,
@@ -159,11 +163,15 @@ try {
         { address: r.url(), size },
       )
     }
-    await pair(
-      open,
-      () => JSON.parse(readFileSync(config)).fallback,
-      (page) => navigate(page, () => page.reload({ waitUntil: "domcontentloaded" })),
-    )
+    if (mode === "telemetry") {
+      for (const language of ["de", "en"]) await telemetry(await open(language), language, provider)
+    } else {
+      await pair(
+        open,
+        () => JSON.parse(readFileSync(config)).fallback,
+        (page) => navigate(page, () => page.reload({ waitUntil: "domcontentloaded" })),
+      )
+    }
     assert.deepEqual(errors, [])
   }
   assert.equal(cli.exitCode, null)

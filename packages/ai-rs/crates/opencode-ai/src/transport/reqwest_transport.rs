@@ -79,6 +79,17 @@ impl Transport for ReqwestTransport {
         request: HttpRequest,
     ) -> BoxFuture<'_, std::result::Result<HttpResponse, TransportError>> {
         Box::pin(async move {
+            self.send_with_url(request)
+                .await
+                .map(|(response, _)| response)
+        })
+    }
+
+    fn send_with_url(
+        &self,
+        request: HttpRequest,
+    ) -> BoxFuture<'_, std::result::Result<(HttpResponse, String), TransportError>> {
+        Box::pin(async move {
             let method = reqwest::Method::from_bytes(request.method.as_bytes()).map_err(|e| {
                 TransportError::new(format!("Invalid HTTP method {}: {e}", request.method))
             })?;
@@ -110,6 +121,7 @@ impl Transport for ReqwestTransport {
                 .send()
                 .await
                 .map_err(|err| TransportError::from_reqwest(&err))?;
+            let url = response.url().to_string();
             let status = response.status().as_u16();
             let headers: BTreeMap<String, String> = response
                 .headers()
@@ -126,11 +138,14 @@ impl Transport for ReqwestTransport {
                     .bytes_stream()
                     .map(|chunk| chunk.map_err(|err| TransportError::from_reqwest(&err))),
             );
-            Ok(HttpResponse {
-                status,
-                headers,
-                body,
-            })
+            Ok((
+                HttpResponse {
+                    status,
+                    headers,
+                    body,
+                },
+                url,
+            ))
         })
     }
 }

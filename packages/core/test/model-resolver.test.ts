@@ -426,6 +426,8 @@ describe("ModelResolver", () => {
       canonical: Provider.ID.google,
       settings: {
         baseURL: "https://gateway.example.com/v1",
+        mlxTelemetry: true,
+        splashTelemetry: false,
         splashAdaptiveSseTimeout: true,
       },
       headers: { "cf-access-token": "access-token" },
@@ -516,6 +518,8 @@ describe("ModelResolver", () => {
             expect(resolved.ref.providerID).toBe(selection.providerID)
             if (selection === selected)
               expect(resolved).toMatchObject({
+                mlxTelemetry: true,
+                splashTelemetry: false,
                 splashAdaptiveSseTimeout: true,
               })
             expect(String(resolved.model.provider)).toBe(selection.canonical ?? selection.providerID)
