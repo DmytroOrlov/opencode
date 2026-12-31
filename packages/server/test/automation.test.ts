@@ -1,3 +1,4 @@
+import "./fixture/verified-tls"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { expect } from "bun:test"

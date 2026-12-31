@@ -1,3 +1,4 @@
+import "./fixture/verified-tls"
 import { expect } from "bun:test"
 import { createECDH } from "node:crypto"
 import { Effect } from "effect"

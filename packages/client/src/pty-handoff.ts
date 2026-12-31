@@ -2,8 +2,9 @@ export * as PtyHandoff from "./pty-handoff.js"
 
 import type { PersistentPty } from "@opencode/schema/persistent-pty"
 import { readFile, rename, rm, writeFile } from "node:fs/promises"
-import type { Info } from "./service.js"
-import { headers } from "./service-probe.js"
+import type { Info, StopOptions } from "./service.js"
+import { defaultEnsureTiming } from "./service-timing.js"
+import { headers, readRegistration, sameOwner } from "./service-probe.js"
 
 type Sidecar = {
   readonly source: Pick<Info, "id" | "pid" | "url">
@@ -14,11 +15,27 @@ type Sidecar = {
 /** The handoff saves running Code Mode scripts before it answers, so allow a little longer than a regular request. */
 const HANDOFF_TIMEOUT = 3_000
 
+// The sidecar never contains credentials. Compare the registration with the original
+// authenticated observation again after each wait that precedes a protected effect.
+async function owns(file: string, expected?: Info) {
+  if (expected === undefined) return true
+  const current = await readRegistration(file)
+  return current !== undefined && sameOwner(current, expected)
+}
+
 /**
  * Publish the ticket before stopping its owner so every replacement contender can adopt it.
- * Never throws: terminals are best-effort, so any failure replaces the service without a handoff.
+ * A failed handoff is best-effort. A lost owner returns false and cancels replacement.
  */
-export async function prepare(file: string, info: Info, timeout: number) {
+export async function prepare(
+  file: string,
+  info: Info | undefined,
+  pty: StopOptions["pty"],
+  ownerQualified: boolean,
+) {
+  const expected = ownerQualified ? info : undefined
+  if (pty !== "handoff" || info === undefined) return clear(file, expected)
+  const timeout = defaultEnsureTiming.requestTimeout
   const existing = await read(file)
   if (existing !== undefined && existing.expiresAt > Date.now() && same(existing.source, info)) return
   const { OpenCode } = await import("./promise/index.js")
@@ -29,6 +46,7 @@ export async function prepare(file: string, info: Info, timeout: number) {
       auth: info.password === undefined ? undefined : { type: "basic", username: "opencode", password: info.password },
     }),
   })
+  if (!(await owns(file, expected))) return false
   const handoff = await client.experimental.persistentPty
     .handoff({ signal: AbortSignal.timeout(Math.max(timeout, HANDOFF_TIMEOUT)) })
     .then(parse)
@@ -36,6 +54,7 @@ export async function prepare(file: string, info: Info, timeout: number) {
       // Another caller may already have prepared and stopped this server.
       const concurrent = await read(file)
       if (concurrent !== undefined && concurrent.expiresAt > Date.now() && same(concurrent.source, info)) return
+      if (!(await owns(file, expected))) return false
       console.warn(
         "Background service cannot hand off persistent terminals; shutting them down before replacement",
         cause,
@@ -43,8 +62,8 @@ export async function prepare(file: string, info: Info, timeout: number) {
       await client.experimental.persistentPty.shutdown({ signal: AbortSignal.timeout(timeout) }).catch(() => {})
       return null
     })
-  if (handoff === undefined) return
-  await publish(file, info, handoff).catch((cause: unknown) =>
+  if (handoff === false || handoff === undefined) return handoff
+  return publish(file, info, handoff, expected).catch((cause: unknown) =>
     console.warn("Failed to publish persistent terminal handoff", cause),
   )
 }
@@ -58,7 +77,8 @@ function parse(body: unknown) {
   return body.handoff
 }
 
-async function publish(file: string, info: Info, handoff: PersistentPty.Handoff | null) {
+async function publish(file: string, info: Info, handoff: PersistentPty.Handoff | null, expected?: Info) {
+  if (!(await owns(file, expected))) return false
   const temporary = `${file}.pty-handoff.${crypto.randomUUID()}.tmp`
   await writeFile(
     temporary,
@@ -69,14 +89,17 @@ async function publish(file: string, info: Info, handoff: PersistentPty.Handoff 
     } satisfies Sidecar),
     { mode: 0o600, flag: "wx" },
   )
-  await rename(temporary, file + ".pty-handoff").finally(() => rm(temporary, { force: true }))
+  try {
+    if (!(await owns(file, expected))) return false
+    await rename(temporary, file + ".pty-handoff")
+  } finally {
+    await rm(temporary, { force: true })
+  }
 }
 
-export async function environment(file: string, env?: Readonly<Record<string, string>>) {
+export async function environment(file: string, env?: Readonly<Record<string, string | undefined>>) {
   const record = await read(file)
-  const current: Info | undefined = await readFile(file, "utf8")
-    .then((text) => JSON.parse(text))
-    .catch(() => undefined)
+  const current = await readRegistration(file)
   const handoff =
     record !== undefined && record.expiresAt > Date.now() && (current === undefined || same(record.source, current))
       ? record.handoff
@@ -86,11 +109,13 @@ export async function environment(file: string, env?: Readonly<Record<string, st
 
 export async function complete(file: string, info: Info) {
   const record = await read(file)
-  if (record !== undefined && !same(record.source, info)) await clear(file)
+  if (record !== undefined && !same(record.source, info)) await clear(file, info)
 }
 
-export async function clear(file: string) {
+export async function clear(file: string, expected?: Info) {
+  if (!(await owns(file, expected))) return false
   await rm(file + ".pty-handoff", { force: true })
+  return true
 }
 
 async function read(file: string): Promise<Sidecar | undefined> {

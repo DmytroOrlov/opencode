@@ -65,9 +65,11 @@ pub struct SidecarEnv {
     /// Whether `RUNE_DIRS_ROOT` redirects all app directories under one scratch root.
     #[cfg(unix)]
     pub rooted: fn() -> bool,
-    /// Whether this launch is eligible to manage a local background service (windowed, no explicit
+    /// Whether this launch is eligible to use a local background service (no explicit
     /// server, fixture, or demo mode).
     pub managed_allowed: fn() -> bool,
+    /// Headless launch may attach to a registration but never manage its process.
+    pub read_only: fn() -> bool,
     /// Whether the local server is currently disabled via CLI/env override or persisted setting.
     pub local_server_disabled: fn() -> bool,
 }
@@ -98,4 +100,8 @@ pub(super) fn managed_allowed() -> bool {
 
 pub(super) fn local_server_disabled() -> bool {
     ENV.get().is_some_and(|e| (e.local_server_disabled)())
+}
+
+pub(super) fn read_only() -> bool {
+    ENV.get().is_some_and(|e| (e.read_only)())
 }

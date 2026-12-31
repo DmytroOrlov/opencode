@@ -330,10 +330,12 @@ impl Server {
             cfg.build()
         };
         let connector = net_trust::connector_for(&built);
-        ureq::Agent::with_parts(
+        let epoch = self.admission_epoch();
+        net_trust::guarded::guarded_agent_with_resolver(
             built,
             connector,
             AbortablePreviewResolver { abort: abort.clone() },
+            move || !epoch.as_ref().is_some_and(|e| e.is_retired()),
         )
     }
 
@@ -375,7 +377,8 @@ impl Server {
         on_head: &mut dyn FnMut(&PreviewHttpHead) -> bool,
         on_chunk: &mut dyn FnMut(&[u8]) -> bool,
     ) -> bool {
-        if abort.is_aborted() {
+        let stopped = || abort.is_aborted() || self.admission_retired();
+        if stopped() {
             return false;
         }
         let agent = self.preview_agent(abort);
@@ -410,11 +413,11 @@ impl Server {
             r
         };
 
-        if abort.is_aborted() {
+        if stopped() {
             return false;
         }
         let head = extract_head(&resp);
-        if !on_head(&head) {
+        if !on_head(&head) || stopped() {
             return false;
         }
         if is_head {
@@ -426,17 +429,17 @@ impl Server {
         let mut buf = vec![0u8; PREVIEW_CHUNK_BYTES];
         let mut total = 0u64;
         loop {
-            if abort.is_aborted() {
+            if stopped() {
                 return false;
             }
             match reader.read(&mut buf) {
-                Ok(0) => return !abort.is_aborted() && head.content_length.is_none_or(|cl| total == cl),
+                Ok(0) => return !stopped() && head.content_length.is_none_or(|cl| total == cl),
                 Ok(n) => {
                     total = total.saturating_add(n as u64);
                     if total > stream_cap {
                         return false;
                     }
-                    if !on_chunk(&buf[..n]) {
+                    if stopped() || !on_chunk(&buf[..n]) {
                         return false;
                     }
                 }

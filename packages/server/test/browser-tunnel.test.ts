@@ -1,3 +1,4 @@
+import "./fixture/verified-tls"
 import { expect } from "bun:test"
 import { NodeHttpClient } from "@effect/platform-node"
 import { WebSocket } from "@effect/platform-node-shared/NodeWS"

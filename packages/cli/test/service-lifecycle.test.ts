@@ -44,11 +44,20 @@ serviceTest(
   "version-agnostic clients keep an older server until a client requires the new version",
   async () => {
     await using home = await serviceHome()
+    // TLS recovery discards --define. Set only the build constant before loading
+    // the same source entry, so the real CLI still verifies trust and owns the port.
+    const oldEntry = home.entry + ".old.ts"
+    await fs.writeFile(
+      oldEntry,
+      `Object.assign(globalThis, { OPENCODE_VERSION: "2.0.0-old" })\nawait import(${JSON.stringify(home.entry)})\n`,
+    )
     const old = Bun.spawn(
-      [process.execPath, "--define", 'OPENCODE_VERSION:"2.0.0-old"', home.entry, "serve", "--service"],
+      [process.execPath, oldEntry, "serve", "--service"],
       { env: home.env, stdout: "ignore", stderr: "ignore" },
     )
     const before = await settled(home, "2.0.0-old")
+    expect(before.pid).toBe(old.pid)
+    expect(await reportedMode(before)).toBe("bundled")
 
     await Promise.all([ensure(home), cli(home, "service", "start")])
     expect((await settled(home, "2.0.0-old")).pid).toBe(before.pid)
@@ -58,6 +67,24 @@ serviceTest(
     const after = await settled(home)
     expect(after.pid).not.toBe(before.pid)
     await old.exited
+    await stopped(home)
+  },
+  120_000,
+)
+
+serviceTest(
+  "explicit restart replaces an opposite-mode incumbent and validates the new acquisition",
+  async () => {
+    await using home = await serviceHome()
+    await cli(home, "--tls-ca-mode=bundled", "service", "start")
+    const before = await settled(home)
+    expect(await reportedMode(before)).toBe("bundled")
+
+    await cli(home, "--tls-ca-mode=system", "service", "restart")
+    const after = await settled(home)
+    expect(after.pid).not.toBe(before.pid)
+    expect(await reportedMode(after)).toBe("system")
+    await exited(before.pid)
     await stopped(home)
   },
   120_000,
@@ -78,7 +105,11 @@ serviceTest(
     )
     await until(() => snapshot(home).then((state) => state.info))
 
-    await expect(cli(home, "service", "start")).rejects.toThrow("incompatible health protocol")
+    // D4 requires verified bundled evidence before a CLI-managed acquisition; the neutral client
+    // library still reaches its existing old-protocol decision.
+    await expect(cli(home, "service", "start")).rejects.toThrow(
+      "Managed service requires TLS CA mode bundled but reports unknown",
+    )
     await expect(ensure(home)).rejects.toThrow("incompatible health protocol")
     expect(old.exitCode).toBe(null)
 
@@ -254,6 +285,18 @@ async function stopped(home: Home) {
   await server.stop(true)
 }
 
+async function reportedMode(info: { readonly url: string; readonly password?: string }) {
+  const response = await fetch(new URL("/api/info", info.url), {
+    headers: Service.headers({
+      url: info.url,
+      auth: info.password === undefined ? undefined : { type: "basic", username: "opencode", password: info.password },
+    }),
+    signal: AbortSignal.timeout(2_000),
+  })
+  const body = (await response.json()) as { readonly tlsCaMode?: string }
+  return body.tlsCaMode
+}
+
 async function snapshot(home: Home) {
   const info = await Bun.file(home.registration)
     .json()
@@ -280,7 +323,7 @@ async function snapshot(home: Home) {
 
 /** Every live `serve --service` process started through this home's entry. */
 function servers(home: Home) {
-  return processes(home.entry + " serve --service")
+  return processes(home.entry + ".*serve --service")
 }
 
 async function processes(pattern: string) {

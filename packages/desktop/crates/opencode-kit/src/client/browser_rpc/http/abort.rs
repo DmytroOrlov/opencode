@@ -3,6 +3,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct AgentKey {
+    // A pooled agent holds its epoch alive. Only the identical grant can reuse it.
+    pub admission: Option<usize>,
     pub is_loopback: bool,
     pub is_http: bool,
     pub reuse: bool,

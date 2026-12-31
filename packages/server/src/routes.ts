@@ -4,6 +4,7 @@ import { App } from "@opencode/core/app"
 import { CodeModeApi } from "@opencode/core/codemode/api"
 import { ServerHandoff } from "@opencode/core/codemode/handoff-signal"
 import { CodeModeSnapshotFile } from "@opencode/core/codemode/snapshot-file"
+import { assertTlsCaAdmission } from "@opencode/util/tls-ca"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { Node } from "@opencode/util/effect/app-node"
 import { fetchLayer, httpClient, httpFetch } from "@opencode/util/effect/app-node-platform"
@@ -142,7 +143,24 @@ export function createRoutes(
   serviceURLs: () => ReadonlyArray<string> = () => [],
   overrides: LayerNode.Replacements = [],
 ) {
-  return makeRoutes(options.password ? Option.some(options.password) : Option.none(), options, serviceURLs, overrides)
+  return makeRoutes(
+    options.password ? Option.some(options.password) : Option.none(),
+    options,
+    serviceURLs,
+    overrides,
+    false,
+  )
+}
+
+/** Workerd retains server authentication but uses the runtime's ambient TLS policy. */
+export function createWorkerdRoutes(options: ServerOptions, overrides: LayerNode.Replacements) {
+  return makeRoutes(
+    options.password ? Option.some(options.password) : Option.none(),
+    options,
+    () => [],
+    overrides,
+    true,
+  )
 }
 
 type InstanceNode = LayerNode.Provider<Instance.Service, never, typeof Node.tags.values.global>
@@ -162,6 +180,7 @@ export function createEmbeddedRoutes(
     options,
     () => [],
     instances ? [Instance.node.replace(instances), ...overrides] : overrides,
+    true,
   )
 }
 
@@ -171,6 +190,8 @@ function makeRoutes(
   serviceURLs: () => ReadonlyArray<string>,
   // Runtime-profile replacements (e.g. workerd) applied after the standard set, so later entries win.
   overrides: LayerNode.Replacements,
+  // Only a CLI-controlled host can attest to its verified TLS policy.
+  embedded: boolean,
 ) {
   const auth = ServerAuth.Config.configLayer({ password })
   // Code Mode `opencode://` fetches go straight to this router, set once the router below is built. They carry the
@@ -232,15 +253,20 @@ function makeRoutes(
   ]
   const build = (overrides: LayerNode.Replacements) =>
     AppNodeBuilder.build(applicationServices, [...standard, ...overrides])
-  const serviceLayer = options.simulation
-    ? Layer.unwrap(
-        Effect.gen(function* () {
-          const { simulationReplacements } = yield* Effect.promise(() => import("@opencode/simulation/backend"))
-          const simulation = yield* simulationReplacements({ version: App.make(options.app).version })
-          return build([...overrides, ...simulation])
-        }),
-      )
-    : build(overrides)
+  const serviceLayer = Layer.unwrap(
+    Effect.gen(function* () {
+      // Recheck at build time, after any listener callback and before even the
+      // filesystem, simulation or database layers start. SDK and Workerd hosts
+      // retain their own policy. The listener has its own pre-bind check.
+      if (!embedded) assertTlsCaAdmission()
+      if (!options.simulation) return build(overrides)
+      const { simulationReplacements } = yield* Effect.promise(() => import("@opencode/simulation/backend"))
+      const simulation = yield* simulationReplacements({
+        version: App.make(options.app).version,
+      })
+      return build([...overrides, ...simulation])
+    }),
+  )
   return serviceLayer.pipe(
     Layer.flatMap((context) => {
       const services = Layer.succeedContext(context)
@@ -255,7 +281,11 @@ function makeRoutes(
             WellKnown.Service,
           )(context),
         ),
-        ServerInfo.layer(serviceURLs, Context.get(context, Global.Service).tmp, options.app),
+        (embedded ? ServerInfo.embeddedLayer : ServerInfo.layer)(
+          serviceURLs,
+          Context.get(context, Global.Service).tmp,
+          options.app,
+        ),
       )
       const api = HttpApiBuilder.layer(Api, { openapiPath: "/openapi.json" }).pipe(
         Layer.provide(handlers.pipe(Layer.provide(services), Layer.provide(Layer.succeed(CorsConfig, options)))),

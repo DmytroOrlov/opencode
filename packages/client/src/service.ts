@@ -1,3 +1,9 @@
+import type { ServerInfo } from "@opencode/protocol/groups/server"
+import { managedFetch } from "./managed-fetch.js"
+
+/** A TLS CA mode understood by a V2 server's server-info response. */
+export type ServiceTlsCaMode = NonNullable<ServerInfo["tlsCaMode"]>
+
 /** Connection details for a local OpenCode service. */
 export type Endpoint = {
   /** Base URL of the service. */
@@ -19,6 +25,8 @@ export type DiscoverOptions = {
   readonly file?: string
   /** Required exact service version or compatibility predicate. */
   readonly version?: string | ((version: string) => boolean)
+  /** Require a managed service to attest this TLS CA mode. */
+  readonly requiredTlsCaMode?: ServiceTlsCaMode
 }
 
 /** Reason ensuring the service requires a new process. */
@@ -28,8 +36,8 @@ export type EnsureReason = "missing" | "version-mismatch"
 export type EnsureOptions = DiscoverOptions & {
   /** Service command and arguments. Defaults to `opencode serve --service`. */
   readonly command?: ReadonlyArray<string>
-  /** Environment variables added to the inherited service process environment. */
-  readonly env?: Readonly<Record<string, string>>
+  /** Environment overlay added to the inherited service process environment; undefined removes a key. */
+  readonly env?: Readonly<Record<string, string | undefined>>
   /** Called once before spawning a new service process. */
   readonly onStart?: (reason: EnsureReason, previousVersion?: string) => void
 }
@@ -60,4 +68,98 @@ export type Info = {
   readonly pid: number
   /** Private service password, when authentication is enabled. */
   readonly password?: string
+}
+
+/** A managed incumbent did not provide the TLS CA mode required by explicit selection. */
+export class ManagedTlsPolicyError extends Error {
+  readonly code = "MANAGED_TLS_CA_MODE_MISMATCH"
+  readonly required: ServiceTlsCaMode
+  readonly observed: ServiceTlsCaMode | "unknown"
+
+  constructor(required: ServiceTlsCaMode, observed: ServiceTlsCaMode | "unknown") {
+    super(
+      `Managed service requires TLS CA mode ${required} but reports ${observed}.\n` +
+        `Run opencode service status to inspect it, or explicitly run\n` +
+        `opencode --tls-ca-mode=${required} service restart to replace it.`,
+    )
+    this.name = "ManagedTlsPolicyError"
+    this.required = required
+    this.observed = observed
+  }
+}
+
+/** Classify across both the Promise and Effect failure boundaries without relying on `instanceof`. */
+export function isManagedTlsPolicyError(error: unknown): error is ManagedTlsPolicyError {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "MANAGED_TLS_CA_MODE_MISMATCH"
+}
+
+/** A retained SDK generation was replaced by a newer accepted generation without a TLS refusal. */
+export class ManagedClientAuthorityRetiredError extends Error {
+  readonly code = "MANAGED_CLIENT_AUTHORITY_RETIRED"
+
+  constructor(message = "Managed client authority was retired by a newer accepted generation") {
+    super(message)
+    this.name = "ManagedClientAuthorityRetiredError"
+  }
+}
+
+/** Classify across both Promise and Effect failure boundaries without relying on `instanceof`. */
+export function isManagedClientAuthorityRetiredError(error: unknown): error is ManagedClientAuthorityRetiredError {
+  return (
+    typeof error === "object" && error !== null && "code" in error && error.code === "MANAGED_CLIENT_AUTHORITY_RETIRED"
+  )
+}
+
+/** One bounded generation. Queue work carries this exact token to actual dispatch. */
+export type ManagedClientEpoch = {
+  /** The permanent retirement for this generation, if it has been replaced or denied. */
+  readonly denial: () => Error | undefined
+}
+
+/** Command-local admission for SDK generations that belong to one managed connection. */
+export type ManagedClientAdmission = {
+  /** Install an accepted generation. Calls through earlier fetches stay retired after a denial. */
+  readonly accept: (fetch: typeof globalThis.fetch) => typeof globalThis.fetch
+  /**
+   * Snapshot the current generation, including a denial. Only accept can
+   * open a new generation. Queued requests retain the token they captured.
+   */
+  readonly epoch: () => ManagedClientEpoch
+  /** Permanently retire the current generation with an observed TLS-policy refusal. */
+  readonly deny: (error: ManagedTlsPolicyError) => void
+  /**
+   * Permanently retire the current generation because a newer accepted generation replaced it.
+   * The message does not claim a TLS mismatch.
+   */
+  readonly retire: (error?: Error) => void
+  /** The retirement applied to the current generation, if any. */
+  readonly denied: () => Error | undefined
+}
+
+/**
+ * A refusal retires the SDK generation that observed it. A later accepted generation gets its own
+ * bounded epoch, so recovering never reactivates an older retired SDK or its queued work.
+ */
+export function createManagedClientAdmission(): ManagedClientAdmission {
+  let epoch = new AbortController()
+
+  return {
+    accept(fetch) {
+      if (epoch.signal.aborted) epoch = new AbortController()
+      return managedFetch(fetch, epoch.signal)
+    },
+    epoch() {
+      const { signal } = epoch
+      return { denial: () => signal.reason }
+    },
+    deny(error) {
+      epoch.abort(error)
+    },
+    retire(error = new ManagedClientAuthorityRetiredError()) {
+      epoch.abort(error)
+    },
+    denied() {
+      return epoch.signal.reason
+    },
+  }
 }

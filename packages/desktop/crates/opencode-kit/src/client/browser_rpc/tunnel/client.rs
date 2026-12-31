@@ -13,8 +13,7 @@ use std::time::Duration;
 use tungstenite::client::IntoClientRequest;
 use tungstenite::http::HeaderValue;
 use tungstenite::protocol::WebSocketConfig;
-use tungstenite::stream::MaybeTlsStream;
-use tungstenite::{Error as WsError, HandshakeError, WebSocket};
+use tungstenite::{Error as WsError, HandshakeError};
 
 use super::super::stream_wire::MAX_WS_FRAME_BYTES;
 use super::super::types::{
@@ -114,7 +113,10 @@ pub fn open_authenticated_websocket(
     session_id: &str,
     connection_id: &str,
     ticket: &TunnelTicket,
-) -> Result<WebSocket<MaybeTlsStream<TcpStream>>, TunnelUpgradeError> {
+) -> Result<crate::client::admission::Socket, TunnelUpgradeError> {
+    let admitted = || server.check_admission("GET", BROWSER_TUNNEL_PATH)
+        .map_err(|err| TunnelUpgradeError::new(TunnelUpgradeFailureKind::Auth, err.to_string()));
+    admitted()?;
     if ticket.protocol != STREAM_PROTOCOL_VERSION {
         return Err(TunnelUpgradeError::new(
             TunnelUpgradeFailureKind::Protocol,
@@ -154,6 +156,7 @@ pub fn open_authenticated_websocket(
     let mut last_err = None;
     let mut connected = None;
     for addr in addrs {
+        admitted()?;
         match TcpStream::connect_timeout(&addr, PREWARM_WAIT_TIMEOUT) {
             Ok(s) => {
                 connected = Some(s);
@@ -180,7 +183,10 @@ pub fn open_authenticated_websocket(
     cfg.write_buffer_size = 64 * 1024;
 
     let tls = ws_url.starts_with("wss:");
-    match tungstenite::client_tls_with_config(req, tcp, Some(cfg), tls.then(net_trust::rustls_client_config).flatten().map(tungstenite::Connector::Rustls)) {
+    let tcp = crate::client::admission::AttachmentStream::new(tcp, server);
+    let handshake = tungstenite::client_tls_with_config(req, tcp, Some(cfg), tls.then(net_trust::rustls_client_config).flatten().map(tungstenite::Connector::Rustls));
+    admitted()?;
+    match handshake {
         Ok((ws, _resp)) => Ok(ws),
         Err(HandshakeError::Failure(err)) => Err(classify_ws_handshake_error(err)),
         Err(HandshakeError::Interrupted(_)) => Err(TunnelUpgradeError::new(

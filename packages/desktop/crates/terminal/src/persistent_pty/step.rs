@@ -18,6 +18,9 @@ impl Worker<'_> {
     /// Takes every command, then the socket's output up to the coalescing budget.
     #[inline(never)]
     pub(super) fn step(&mut self, cmd_rx: &Receiver<WorkerCmd>, ws: &mut dyn Link) -> Flow {
+        if self.admission.as_ref().is_some_and(|epoch| epoch.is_retired()) {
+            return Flow::End(Some(failed(Failure::Disconnected)));
+        }
         let mut dirty = DirtyKind::None;
         let mut events = Vec::new();
         let mut input_buf = Vec::new();
@@ -203,6 +206,9 @@ impl Worker<'_> {
         }
 
         if self.unflushed {
+            if self.admission.as_ref().is_some_and(|epoch| epoch.is_retired()) {
+                return Flow::End(Some(failed(Failure::Disconnected)));
+            }
             self.unflushed = match ws.flush() {
                 Ok(()) => false,
                 Err(WsError::WouldBlock) => true,

@@ -72,6 +72,11 @@ impl UserError {
                 Some(m) => (format!("{server} refused it. It says:"), Some(m), None),
                 None => (format!("{server} refused it (HTTP {status})."), None, None),
             },
+            WireKind::AuthorityRetired => (
+                format!("The managed connection to {server} was retired."),
+                None,
+                Some("Reconnect the local server, then try again."),
+            ),
             WireKind::Shape(m) | WireKind::Other(m) => (sentence(m), None, None),
         };
         let details = format!("Action: {what}\nServer: {server}\nCall: {} {}\nError: {}", e.method, e.path, e.kind);
