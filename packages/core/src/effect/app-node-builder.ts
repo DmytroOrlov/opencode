@@ -3,6 +3,7 @@ import { LocationServiceMap } from "../location-service-map.js"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Effect, Layer } from "effect"
+import { Agent } from "../agent.js"
 import { Instance } from "../instance/service.js"
 
 const instances = makeGlobalNode({
@@ -12,7 +13,7 @@ const instances = makeGlobalNode({
 })
 
 export function build<A, E>(root: LayerNode.Graph<A, E>, replacements: LayerNode.Replacements = []) {
-  const bindings = [Instance.node.replace(instances), ...replacements]
+  const bindings = [Instance.node.replace(instances), Agent.withManagedDirectories, ...replacements]
   return LayerNode.compile(root, {
     replacements: [LocationServiceMap.node.replace(buildLocationServiceMap(bindings)), ...bindings],
   })

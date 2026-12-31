@@ -187,6 +187,8 @@ export function layer(ref: Location.Ref, options: Options = {}): Layer.Layer<Ser
   // Ordered: vanilla defaults, then caller replacements (which win over the
   // defaults), then instance bindings (which win over everything).
   const replacements: LayerNode.Replacements = [
+    // A shared host passes its agent binding and any replacement through compileChild.
+    ...(options.host ? [] : [Agent.withManagedDirectories]),
     ...(options.discovery === false ? vanillaReplacements : []),
     ...(options.replacements ?? []),
     Location.node.replace(Location.boundNode(ref)),
