@@ -8,6 +8,7 @@ import { type CorsOptions, isAllowedCorsOrigin } from "./cors"
 import { etagMiddleware } from "./middleware/etag"
 import { RequestSite } from "./request-site"
 import { withoutParentSpan } from "./request-tracing"
+import { getVerifiedTlsCaModeIfAvailable, verifyTlsCaMode } from "@opencode/util/tls-ca"
 import { createRoutes } from "./routes"
 import type { ServerOptions } from "./options"
 
@@ -24,6 +25,9 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
   options: ServerOptions = {},
   boot: BootOptions = {},
 ) {
+  // A standalone fetch host has no CLI bootstrap. Preserve an explicit
+  // selection. The route layer rechecks effective trust before startup.
+  if (getVerifiedTlsCaModeIfAvailable() === undefined) verifyTlsCaMode("bundled")
   const context = yield* build(createRoutes(options, () => [], boot.overrides ?? []))
   const handler = yield* serve(context, middleware(options))
   return { handler, context }

@@ -61,7 +61,7 @@ impl AttachmentEndpoint {
         )
     }
 
-    fn open_ws(&self, ticket: &TunnelTicket) -> Result<tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>, TunnelUpgradeError> {
+    fn open_ws(&self, ticket: &TunnelTicket) -> Result<crate::client::admission::Socket, TunnelUpgradeError> {
         open_authenticated_websocket(&self.server, &self.location, &self.session_id, &self.connection_id, ticket)
     }
 

@@ -110,6 +110,12 @@ fn spawn_dial(stream: Arc<streams::Stream>, epoch: u64, state: StreamState) -> i
 
 fn dial_once(stream: Arc<streams::Stream>, epoch: u64, state: StreamState) {
     if !stream.live(epoch) { return; }
+    // A retired generation never redials: close the stream instead of parking a retry
+    // that would keep refusing locally forever.
+    if stream.server.admission_retired() {
+        stream.close();
+        return;
+    }
     let dial_wake_epoch = current_wake_epoch();
     match dial_sse(&stream.server) {
         Ok(connected) => {

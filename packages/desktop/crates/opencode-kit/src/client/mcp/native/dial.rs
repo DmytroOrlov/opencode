@@ -1,23 +1,20 @@
 //! Native client MCP WebSocket dialing, address resolution, and graceful close helpers.
 
 use std::io::ErrorKind;
-use std::net::TcpStream;
 use std::time::Duration;
 
 use rune_core::time::Instant;
 use serde_json::Value;
-use tungstenite::WebSocket;
 use tungstenite::client::IntoClientRequest;
 use tungstenite::http::HeaderValue;
 use tungstenite::protocol::CloseFrame;
 use tungstenite::protocol::frame::coding::CloseCode;
-use tungstenite::stream::MaybeTlsStream;
 
 use super::super::CONNECT_TIMEOUT;
 use crate::client::polled::{PolledWebSocket, tcp_ref};
 use crate::client::{Server, connect_first_tcp, resolve_url_addrs};
 
-pub(super) type RawWebSocket = WebSocket<MaybeTlsStream<TcpStream>>;
+pub(super) type RawWebSocket = crate::client::admission::Socket;
 
 pub(super) enum ConnectOutcome {
     Connected(Box<RawWebSocket>),
@@ -27,6 +24,7 @@ pub(super) enum ConnectOutcome {
 }
 
 pub(super) fn dial(server: &Server, url: &str) -> ConnectOutcome {
+    if server.admission_retired() { return ConnectOutcome::Failed; }
     let Ok(mut req) = url.into_client_request() else { return ConnectOutcome::Failed };
     if let Some(auth) = &server.auth
         && let Ok(val) = HeaderValue::from_str(auth)
@@ -51,6 +49,7 @@ pub(super) fn dial(server: &Server, url: &str) -> ConnectOutcome {
     // A `wss://` server's certificate is checked as the operating system checks it (`net_trust`);
     // a `ws://` one (the local server) builds no TLS configuration.
     let tls = url.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("wss:"));
+    let tcp = crate::client::admission::AttachmentStream::new(tcp, server);
     match tungstenite::client_tls_with_config(req, tcp, None, tls.then(net_trust::rustls_client_config).flatten().map(tungstenite::Connector::Rustls)) {
         Ok((ws, _)) => ConnectOutcome::Connected(Box::new(ws)),
         Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(resp)))

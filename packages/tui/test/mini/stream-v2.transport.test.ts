@@ -4,6 +4,7 @@ import path from "path"
 import { pathToFileURL } from "node:url"
 import {
   ClientError,
+  ManagedTlsPolicyError,
   OpenCode,
   type EventSubscribeOutput,
   type FormInfo,
@@ -1626,6 +1627,34 @@ describe("V2 mini transport", () => {
       },
     })
     await transport.close()
+  })
+
+  test("a managed denial inside the SDK stops the session waiter before another read", async () => {
+    const events = feed()
+    events.push(connected())
+    const denial = new ManagedTlsPolicyError("bundled", "system")
+    let waits = 0
+    const transport = await createSessionTransport({
+      sdk: sdk({
+        streams: [events],
+        wait: () => {
+          waits++
+          if (waits > 1) return ok(undefined)
+          return Promise.reject(new ClientError("Transport", { cause: denial }))
+        },
+      }),
+      sessionID: "ses_1",
+      thinking: false,
+      replay: false,
+      footer: footer().api,
+    })
+    try {
+      const error = await transport.waitForIdle().catch((cause: unknown) => cause)
+      expect(waits).toBe(1)
+      expect(error).toBe(denial)
+    } finally {
+      await transport.close()
+    }
   })
 
   test("waits again when session.wait loses its transport before the session settles", async () => {

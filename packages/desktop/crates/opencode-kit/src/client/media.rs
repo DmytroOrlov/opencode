@@ -31,13 +31,15 @@ const MEDIA_PER_READ_TIMEOUT: Duration = Duration::from_secs(60);
 const MEDIA_STREAM_CHUNK_BYTES: usize = 64 * 1024;
 
 impl Server {
-    /// Matches official `anomalyco/opencode` (`packages/app/src/runtime/server/api.ts:45-56`,
-    /// `fileStreamUrl`): returns the ranged-read URL for media elements ONLY when the server has
-    /// no password (`self.auth.is_none()`). Credentials never go in a URL query parameter
-    /// (`auth_token`); password-protected servers download media through the authenticated API
-    /// (`Authorization` header) instead.
+    /// A player cannot check a managed epoch on later Range requests. Even an anonymous
+    /// pending slot must keep media reads inside the client. Never put credentials in a URL.
+    pub fn needs_media_client(&self) -> bool {
+        self.has_auth() || self.admission.is_some()
+    }
+
+    /// Only an independent, anonymous server can delegate a direct stream to a player.
     pub fn stream_url(&self, path: &str) -> Option<String> {
-        if self.auth.is_some() {
+        if self.needs_media_client() {
             return None;
         }
         Some(format!("{}{path}", self.base))
@@ -185,16 +187,24 @@ impl Drop for OwnedTempPath {
 /// last clone removes the file from disk automatically.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug)]
-pub struct TempMediaFile(Arc<OwnedTempPath>);
+pub struct TempMediaFile {
+    file: Arc<OwnedTempPath>,
+    admission: Option<Arc<super::AdmissionEpoch>>,
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 impl TempMediaFile {
+    /// Storage path. For delivery to a player use the admission-checked `path_str`.
     pub fn path(&self) -> &Path {
-        self.0.path()
+        self.file.path()
     }
 
+    /// A worker may have completed before retirement while its result was queued for the UI.
     pub fn path_str(&self) -> Option<&str> {
-        self.0.path().to_str()
+        if self.admission.as_ref().is_some_and(|epoch| epoch.is_retired()) {
+            return None;
+        }
+        self.path().to_str()
     }
 
     /// Writes in-memory audio bytes (up to [`MAX_MEDIA_BYTES`]) into a private owner-only
@@ -223,7 +233,7 @@ impl TempMediaFile {
         // Close the write handle immediately so Windows Media Foundation can open the file with
         // `FILE_SHARE_READ` without `ERROR_SHARING_VIOLATION`.
         drop(file);
-        Ok(Self(Arc::new(temp_path)))
+        Ok(Self { file: Arc::new(temp_path), admission: None })
     }
 }
 
@@ -317,9 +327,11 @@ impl Server {
     ) -> Result<TempMediaFile, String> {
         use std::io::Read as _;
 
+        let admitted = || self.check_admission("GET", path).map_err(|e| e.to_string());
+        admitted()?;
         let agent = self.agent();
         let url = format!("{}{path}", self.base);
-        let mut resp = super::http::call_idempotent(None, || {
+        let result = super::http::call_idempotent(None, || {
             let mut req = agent
                 .get(&url)
                 .config()
@@ -333,8 +345,9 @@ impl Server {
                 req = req.header("Authorization", auth);
             }
             req
-        })
-        .map_err(|e| WireError::new("GET", path, crate::wire_error::transport(e)).to_string())?;
+        });
+        admitted()?;
+        let mut resp = result.map_err(|e| WireError::new("GET", path, crate::wire_error::transport(e)).to_string())?;
         let status = resp.status().as_u16();
         if status == 206 {
             return Err(format!("GET {path}: unexpected partial content (http status: 206)"));
@@ -372,6 +385,7 @@ impl Server {
                 None => ext_from_mime(content_type).ok_or_else(|| unsupported_err.to_owned())?,
             }
         };
+        admitted()?;
         let dir = private_media_dir()?;
         // Bind `temp_path` before `file` so an early error drops (closes) `file` before
         // `temp_path` unlinks it, avoiding Windows `ERROR_SHARING_VIOLATION`.
@@ -382,7 +396,9 @@ impl Server {
         let mut buf = vec![0u8; MEDIA_STREAM_CHUNK_BYTES];
         let mut total = 0u64;
         loop {
-            match reader.read(&mut buf) {
+            let read = reader.read(&mut buf);
+            admitted()?;
+            match read {
                 Ok(0) => break,
                 Ok(n) => {
                     total = total.saturating_add(n as u64);
@@ -417,7 +433,8 @@ impl Server {
         // Close the write handle immediately so Windows Media Foundation can open the file with
         // `FILE_SHARE_READ` without `ERROR_SHARING_VIOLATION`.
         drop(file);
-        Ok(TempMediaFile(Arc::new(temp_path)))
+        admitted()?;
+        Ok(TempMediaFile { file: Arc::new(temp_path), admission: self.admission_epoch() })
     }
 
     /// Streams authenticated video from `path` via `Authorization` header (never `auth_token`

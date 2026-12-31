@@ -1,3 +1,4 @@
+import "./verified-tls"
 import { LocationServiceMap } from "@opencode/core/location-service-map"
 import { Plugin } from "@opencode/core/plugin"
 import { Location } from "@opencode/schema/location"

@@ -1,3 +1,4 @@
+import "../../server/test/fixture/verified-tls"
 import { NodeFileSystem, NodeHttpServer } from "@effect/platform-node"
 import { ServerProcess } from "@opencode/server/process"
 import { afterAll, describe, expect, test } from "bun:test"

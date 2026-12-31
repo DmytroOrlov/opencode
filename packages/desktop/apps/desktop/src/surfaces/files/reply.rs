@@ -399,7 +399,7 @@ fn try_load_media(app: &App, session: Option<&str>, href: &str, allow_audio: boo
             let is_machine = crate::files::data::is_machine_file(&path);
             if remote || is_machine {
                 return match app.live_server() {
-                    Some(srv) if srv.has_auth() => {
+                    Some(srv) if srv.needs_media_client() => {
                         #[cfg(not(target_arch = "wasm32"))]
                         {
                             let (req, ext) = video::remote_read_request(&resolved.dir, &path);
@@ -463,8 +463,7 @@ fn spawn_auth_media_load(
         let mut outcome: Option<DownloadedReplyMedia> = None;
         for cand in candidates {
             if cand.is_machine
-                && let Ok(ticket) = srv.machine_file_ticket(&cand.machine_path).await
-                && srv.head_ticket(&ticket.url).is_some()
+                && let Some((ticket, _)) = srv.machine_media_stream(&cand.machine_path).await
             {
                 outcome = Some(DownloadedReplyMedia::Stream(ticket.url));
                 break;

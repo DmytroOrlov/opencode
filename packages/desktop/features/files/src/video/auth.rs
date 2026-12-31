@@ -1,7 +1,9 @@
 //! Authenticated remote video downloads: an `Authorization` header read into an owner-only
 //! `TempMediaFile` (or a signed ticket stream), never an `auth_token` query parameter.
 
+use opencode_kit::client::AdmissionEpoch;
 use rustc_hash::FxHashMap;
+use std::sync::Arc;
 
 use super::{FileVideo, remote_read_request};
 use crate::FilesHost;
@@ -17,14 +19,20 @@ pub(crate) enum AuthVideoSource {
     Temp(opencode_kit::client::TempMediaFile),
 }
 
-type AuthVideoDone = (String, String, u64, String, Result<AuthVideoSource, String>);
+#[derive(Default)]
+struct Origin {
+    base: String,
+    admission: Option<Arc<AdmissionEpoch>>,
+}
+
+type AuthVideoDone = (String, String, u64, Origin, Result<AuthVideoSource, String>);
 
 /// Lifecycle of one authenticated remote video download.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AuthVideoState { Loading { attempt: u64 }, Failed }
 
 #[derive(Clone, Copy, Debug)]
-enum AuthVideoEvent { Start, SpawnFailed { attempt: u64 }, Landed { attempt: u64, ok: bool }, Clear }
+enum AuthVideoEvent { Start, SpawnFailed { attempt: u64 }, Landed { attempt: u64, ok: bool }, Retired { attempt: u64 }, Clear }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AuthVideoEffect { None, Spawn { attempt: u64 }, Install, FallbackRead }
@@ -37,6 +45,7 @@ fn step_auth_video(state: Option<AuthVideoState>, event: AuthVideoEvent, next: u
             AuthVideoEvent::SpawnFailed { attempt: a } | AuthVideoEvent::Landed { attempt: a, ok: false },
         ) if attempt == a => (Some(AuthVideoState::Failed), AuthVideoEffect::FallbackRead),
         (Some(AuthVideoState::Loading { attempt }), AuthVideoEvent::Landed { attempt: a, ok: true }) if attempt == a => (None, AuthVideoEffect::Install),
+        (Some(AuthVideoState::Loading { attempt }), AuthVideoEvent::Retired { attempt: a }) if attempt == a => (None, AuthVideoEffect::None),
         (_, AuthVideoEvent::Clear) => (None, AuthVideoEffect::None),
         (state, _) => (state, AuthVideoEffect::None),
     }
@@ -75,7 +84,7 @@ impl AuthVideoDownloads {
     pub(crate) fn start(&mut self, server: &opencode_kit::client::Server, directory: &str, sid: &str, path: &str, waker: Option<rune::Waker>) -> bool {
         let AuthVideoEffect::Spawn { attempt } = self.step(sid, path, AuthVideoEvent::Start) else { return self.is_loading(sid, path) };
         let srv = server.clone();
-        let server_base = server.base.clone();
+        let origin = Origin { base: server.base.clone(), admission: server.admission_epoch() };
         let (req, ext) = remote_read_request(directory, path);
         let (sid_owned, path_owned) = (sid.to_owned(), path.to_owned());
         let is_machine = crate::data::is_machine_file(path);
@@ -89,14 +98,13 @@ impl AuthVideoDownloads {
                     sid: sid_owned,
                     path: path_owned,
                     attempt,
-                    server_base,
+                    origin,
                     done: false,
                 };
                 // Paired-machine videos on password-protected servers stream via signed ticket URLs
                 // when supported, falling back to full authenticated download on failure (`opencode#68279`).
                 let res = if is_machine
-                    && let Ok(ticket) = opencode_kit::async_task::block_on_fast(srv.machine_file_ticket(&guard.path))
-                    && let Some(server_now_ms) = srv.head_ticket(&ticket.url)
+                    && let Some((ticket, server_now_ms)) = opencode_kit::async_task::block_on_fast(srv.machine_media_stream(&guard.path))
                 {
                     let expires_in = ticket.expires.map(|ms| {
                         let margin_ms = ms.saturating_sub(TICKET_REFRESH_MARGIN_MS);
@@ -129,7 +137,7 @@ impl AuthVideoDownloads {
     pub(crate) fn forget_session(&mut self, sid: &str) { self.states.retain(|(s, _), _| s != sid); }
     /// Lock-free poll of completed downloads (`&self`), so `video::poll` never bumps `FILES`
     /// while downloads are in flight and always drops temp files for closed tabs/sessions.
-    pub(crate) fn take(&self) -> Option<AuthVideoDone> { self.rx.try_recv().ok() }
+    fn take(&self) -> Option<AuthVideoDone> { self.rx.try_recv().ok() }
     fn land(&mut self, sid: &str, path: &str, attempt: u64, ok: bool) -> AuthVideoEffect { self.step(sid, path, AuthVideoEvent::Landed { attempt, ok }) }
 }
 
@@ -137,7 +145,12 @@ impl AuthVideoDownloads {
 /// whether any open video or document changed.
 pub(super) fn drain(host: &mut dyn FilesHost, tx: &mut rune::Tx) -> bool {
     let mut loaded_changed = false;
-    while let Some((sid, path, attempt, server_base, res)) = host.files().auth_videos.take() {
+    while let Some((sid, path, attempt, origin, res)) = host.files().auth_videos.take() {
+        if origin.admission.as_ref().is_some_and(|epoch| epoch.is_retired()) {
+            // Neither an old result nor an automatic fallback read belongs to the successor.
+            host.files_mut().auth_videos.step(&sid, &path, AuthVideoEvent::Retired { attempt });
+            continue;
+        }
         let waker = host.files().waker.clone();
         let clip = res.ok().and_then(|src| match src {
             AuthVideoSource::Stream { url, expires_in } => Some(FileVideo::with_ticket(&url, expires_in, waker)),
@@ -167,7 +180,7 @@ pub(super) fn drain(host: &mut dyn FilesHost, tx: &mut rune::Tx) -> bool {
                 }
             }
             AuthVideoEffect::FallbackRead => {
-                let same_server = crate::watch::matches_live_server(host, &server_base);
+                let same_server = crate::watch::matches_live_server(host, &origin.base);
                 if same_server
                     && let Some(ws) = host.files_mut().sessions.get_mut(&sid)
                 {
@@ -194,7 +207,7 @@ struct AuthVideoGuard {
     sid: String,
     path: String,
     attempt: u64,
-    server_base: String,
+    origin: Origin,
     done: bool,
 }
 
@@ -203,8 +216,8 @@ impl AuthVideoGuard {
         self.done = true;
         let sid = std::mem::take(&mut self.sid);
         let path = std::mem::take(&mut self.path);
-        let server_base = std::mem::take(&mut self.server_base);
-        if self.tx.send((sid, path, self.attempt, server_base, res)).is_ok()
+        let origin = std::mem::take(&mut self.origin);
+        if self.tx.send((sid, path, self.attempt, origin, res)).is_ok()
             && let Some(w) = self.waker.take()
         {
             w();

@@ -43,6 +43,7 @@ impl Drop for EarlyWorkerGuard {
 
 /// Pre-connect head-start page read for the restored session.
 pub struct Early {
+    admission: Option<Arc<opencode_kit::client::AdmissionEpoch>>,
     path: String,
     asked: Instant,
     state: Arc<Mutex<State>>,
@@ -58,6 +59,7 @@ impl Early {
     /// Asks `server` for `path` on a thread of its own.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn ask(server: &Server, path: String) -> Option<Early> {
+        let admission = server.admission_epoch();
         let asked = Instant::now();
         let state = Arc::new(Mutex::new(State::InFlight { asked, on_done: None }));
         let worker_running = Arc::new(AtomicBool::new(true));
@@ -89,11 +91,11 @@ impl Early {
                     }
                 };
                 if let Some((done, answer)) = deliver {
-                    done(answer, ended);
+                    done(answer.filter(|_| !server.admission_retired()), ended);
                 }
             })
             .ok()?;
-        Some(Early { path, asked, state, worker_running, ready_unclaimed })
+        Some(Early { admission, path, asked, state, worker_running, ready_unclaimed })
     }
 
     /// Lock-free UI-thread check whether `"opencode-first-page"` is still executing (including any
@@ -107,7 +109,7 @@ impl Early {
     /// Claims the early read for `path` without blocking. If still in flight, `make_on_done`
     /// registers the completion callback executed on `"opencode-first-page"` when it finishes.
     pub(super) fn claim(&self, path: &str, make_on_done: impl FnOnce(Instant) -> OnDone) -> Claim {
-        if self.path != path {
+        if self.path != path || self.admission.as_ref().is_some_and(|epoch| epoch.is_retired()) {
             return Claim::Miss;
         }
         let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);

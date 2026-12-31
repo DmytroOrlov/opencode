@@ -403,7 +403,7 @@ impl App {
 
     #[cfg(all(target_arch = "wasm32", not(feature = "web-preview")))]
     pub(crate) fn load_fixture(&mut self, _src: &str) {}
-    pub(crate) fn load_live(&mut self, server: Server, fallback_fixture: bool) -> bool {
+    pub(crate) fn load_live(&mut self, mut server: Server, fallback_fixture: bool) -> bool {
         *self.settings = appearance::load_cached_settings();
         crate::background_notice::sync_keep_running(self.settings.keep_service_running);
         let setting_changed = servers::sync_local_server_disabled(self.settings.disable_local_server, attended());
@@ -424,7 +424,7 @@ impl App {
         let first = if local_disabled || deferred {
             None
         } else {
-            match launch::First::fetch_sync(&server) {
+            match launch::First::fetch_sync(&mut server) {
                 Ok(f) => Some(f),
                 Err(_) if fallback_fixture => return false,
                 // No answer before the first frame: the launch tries again from `poll`.

@@ -406,10 +406,10 @@ pub fn ensure_file_loaded(host: &mut dyn FilesHost, session_id: &str, path: &str
                 });
                 return;
             }
-            // Password-protected remote server: never put `auth_token` in a URL; download via
-            // `Authorization` header off the UI thread on native (on wasm32 fall through to `read_file`).
+            // Managed and password-protected sources need the client's transport. On wasm32
+            // fall through to read_file instead of giving a player the server URL.
             #[cfg(not(target_arch = "wasm32"))]
-            if server.has_auth() {
+            if server.needs_media_client() {
                 let pane = host.files_mut();
                 pane.reads.clear(session_id, path);
                 let waker = pane.waker.clone();
