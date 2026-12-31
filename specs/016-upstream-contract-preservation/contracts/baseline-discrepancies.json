@@ -1,0 +1,611 @@
+{
+  "schemaVersion": "016.2",
+  "pinned": "75eac78b27f20096e95b832034208aab0882693f",
+  "meaning": "Independent baseline discrepancy register. A discrepancy remains visible until an explicit operator decision or authorized remediation; Tasks does not authorize remediation.",
+  "discrepancies": [
+    {
+      "id": "BL-01",
+      "title": "Historical default-timeout contract versus pinned local implementation",
+      "severity": "high",
+      "clause": "006 FR-011 and its Clarifications; approved 016 FR-031 amendment",
+      "sourceKeys": [
+        "006-FR-011",
+        "006-SC-005",
+        "006-SC-006"
+      ],
+      "canonicalContract": "CC-TRN-03",
+      "observedBehavior": "packages/core/src/provider.ts defines DEFAULT_TIMEOUT_MS=300_000 and DEFAULT_CHUNK_TIMEOUT_MS=900_000. timeouts() applies 300,000 header and 900,000 chunk to every provider, including opencode-go. model-resolver.test.ts asserts chunk(opencodeGo)=900_000 and chunk(generic)=900_000; explicit 12,345 wins, false disables, adaptive leaves chunk undefined.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "packages/core/src/provider.ts",
+          "blob": "22e44ad14fa6e667f2ec0cef50ff435ca2f0f67b",
+          "symbol": "DEFAULT_CHUNK_TIMEOUT_MS/timeouts",
+          "locator": "L243-L268",
+          "detail": "900,000 generic chunk default and no opencode-go 150,000 exception.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "assertion",
+          "path": "packages/core/test/model-resolver.test.ts",
+          "blob": "5f22143456088d8c95e687162f1b3acd1cd896e4",
+          "symbol": "provider identity earns no timeout exception",
+          "locator": "L96",
+          "detail": "Current assertion intentionally encodes 900,000 for opencode-go and generic.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        }
+      ],
+      "evidenceKind": "located-assertion",
+      "cause": "approved-amendment",
+      "unmetClauses": [
+        "Historical generic chunk default 300,000 ms and opencode-go 150,000 ms are replaced by the approved BL-01 amendment."
+      ],
+      "historicalBaselineStatus": "violated",
+      "effectiveBaselineStatus": "accepted-deviation",
+      "baselineStatus": "accepted-deviation",
+      "proposedDisposition": "preserve-current-approved-defaults",
+      "recommendedTreatment": "preserve accepted amendment",
+      "ownerSlice": "S1",
+      "decisionRef": "BL-01-DECISION",
+      "nextAction": "preserve",
+      "status": "accepted",
+      "notes": "Approved BL-01 explicitly preserves the 900,000 ms defaults and target family headers. The original historical 006 discrepancy remains recorded; no automatic restoration of 150,000 ms is authorized."
+    },
+    {
+      "id": "BL-02",
+      "title": "Adaptive Splash propagation restricted to primary requests",
+      "severity": "medium",
+      "clause": "007 FR-002/FR-010a/FR-012; 009 FR-031; 016 FR-030; approved BL-02 restoration",
+      "sourceKeys": [
+        "007-FR-002",
+        "007-FR-010a",
+        "007-FR-012",
+        "009-FR-031"
+      ],
+      "canonicalContract": "CC-TRN-02",
+      "observedBehavior": "model-request.ts attaches splashAdaptiveSseTimeout/splashAdaptiveEndpoint to request.http only when kind === 'primary'. The compaction entry uses prepare('compaction', ...) and therefore sends no adaptive fields. The adaptive stream state itself is per response. Hook-supplied summaries may make no model call.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "packages/core/src/session/model-request.ts",
+          "blob": "f39160d313c09868696b5e2c86bfe3357beb1967",
+          "symbol": "prepare",
+          "locator": "L370-L383",
+          "detail": "kind === primary gate for adaptive HTTP fields.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "source",
+          "path": "packages/core/src/session/model-request.ts",
+          "blob": "f39160d313c09868696b5e2c86bfe3357beb1967",
+          "symbol": "compaction",
+          "locator": "L478-L483",
+          "detail": "Compaction uses its own prepare kind.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "source",
+          "path": "packages/core/src/session/compaction.ts",
+          "blob": "6ad1ec5d7655faa1cf192795a91b19396a554b3f",
+          "symbol": "compaction request/stream",
+          "locator": "L903-L915",
+          "detail": "Compaction invokes requests.compaction; hook may supply a summary without a model call.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "source",
+          "path": "packages/ai/src/route/transport/http.ts",
+          "blob": "f8bebcf753a00bcfb0f301b635e17aeb662a1b02",
+          "symbol": "adaptiveReadTimeout",
+          "locator": "L597-L658",
+          "detail": "Per-response state; no shared calibration.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        }
+      ],
+      "evidenceKind": "static-source",
+      "cause": "existing-fork-defect",
+      "unmetClauses": [
+        "Eligible native local-Splash SSE compaction does not currently receive adaptive policy; primary-only propagation is a pre-existing gap with approved S1 restoration."
+      ],
+      "historicalBaselineStatus": "partially-satisfied",
+      "effectiveBaselineStatus": "partially-satisfied",
+      "baselineStatus": "partially-satisfied",
+      "proposedDisposition": "restore-in-s1",
+      "recommendedTreatment": "resolve within owning migration slice",
+      "ownerSlice": "S1",
+      "decisionRef": "BL-02-DECISION",
+      "nextAction": "restore",
+      "status": "open",
+      "notes": "BL-02 approves restoration in S1. Not every compaction issues SSE, and hook-supplied/non-SSE/remote/override summaries must not become adaptive. This is a pre-existing gap, not a migration regression."
+    },
+    {
+      "id": "BL-03",
+      "title": "AI SDK compatibility route does not use the native adaptive algorithm",
+      "severity": "medium",
+      "clause": "007 FR-001/FR-001a; 016 FR-033; approved BL-03 native-only scope",
+      "sourceKeys": [
+        "007-FR-001",
+        "007-FR-001a"
+      ],
+      "canonicalContract": "CC-TRN-04",
+      "observedBehavior": "resolveCatalogModel has an explicit Provider.isAISDK(package) branch; aisdk.ts wraps SSE with fixed Provider.timeouts(settings). It never consumes splashAdaptiveSseTimeout. Known @ai-sdk/openai-compatible packages are rewritten to the native compatible provider; arbitrary custom SDK identities can remain.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "packages/core/src/model-resolver.ts",
+          "blob": "88fc7f5633548ba0b0a2114000cb20fee35d64d0",
+          "symbol": "resolveCatalogModel",
+          "locator": "L238-L252",
+          "detail": "AI SDK branch.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "source",
+          "path": "packages/core/src/aisdk.ts",
+          "blob": "37aefadb497194e14ff80c30d507c85a59c0cdda",
+          "symbol": "prepareOptions",
+          "locator": "L126-L178",
+          "detail": "Fixed header/chunk wrapping; no adaptive algorithm.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "source",
+          "path": "packages/core/src/aisdk-native.ts",
+          "blob": "8bf54477e998d5ad4ea8ae244636ea2145a60ca0",
+          "symbol": "native package mapping",
+          "locator": "L82-L127",
+          "detail": "Known OpenAI-compatible SDK packages are mapped to the native provider.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        }
+      ],
+      "evidenceKind": "static-source",
+      "cause": "approved-amendment",
+      "unmetClauses": [
+        "Custom SDK adaptive support is out of scope by approved BL-03; no previously supported custom adaptive route is established. The compatibility path is not claimed universally unreachable."
+      ],
+      "historicalBaselineStatus": "unverified",
+      "effectiveBaselineStatus": "accepted-deviation",
+      "baselineStatus": "accepted-deviation",
+      "proposedDisposition": "preserve-accepted-limitation",
+      "recommendedTreatment": "preserve accepted limitation",
+      "ownerSlice": "S1",
+      "decisionRef": "BL-03-DECISION",
+      "nextAction": "preserve",
+      "status": "accepted",
+      "notes": "Do not infer a defect from implementation shape. BL-03 approves native-only adaptive scope and no second algorithm/watchdog; report any contrary historical custom-adaptive evidence."
+    },
+    {
+      "id": "BL-04",
+      "title": "Accepted established-WebSocket pre-observation interval",
+      "severity": "accepted",
+      "clause": "015 FR-020; feature 016 FR-009/NR-010; OD-1 option A",
+      "sourceKeys": [
+        "015-FR-020"
+      ],
+      "canonicalContract": "CC-TLS-06",
+      "observedBehavior": "PTY send checks the originating admission before every frame, but a frame on an already-established socket can be dispatched between main-process refusal and the socket-owning renderer observing denial. The interval has no measured upper bound.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "packages/client/src/solid/pty.ts",
+          "blob": "bf4d5dea7e7fce3ce008a45ea785ee6d5523efe1",
+          "symbol": "createPersistentPtyClient",
+          "locator": "L82-L120",
+          "detail": "Originating authority is checked before ticket and send.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "assertion",
+          "path": "packages/client/test/solid-pty.test.ts",
+          "blob": "354d835bb55de148fbb69f50b16e0b81f7e28a93",
+          "symbol": "stops frames from a retained socket after its authority is retired, even after recovery",
+          "locator": "L172",
+          "detail": "Post-observation frame denial assertion.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        }
+      ],
+      "evidenceKind": "located-assertion",
+      "cause": "approved-amendment",
+      "unmetClauses": [
+        "No synchronous cutoff or upper bound on the pre-observation interval."
+      ],
+      "baselineStatus": "accepted-deviation",
+      "proposedDisposition": "preserve-accepted-limitation",
+      "recommendedTreatment": "preserve accepted limitation",
+      "ownerSlice": "S2",
+      "decisionRef": "OD-1",
+      "nextAction": "preserve",
+      "status": "accepted",
+      "notes": "OD-1 is not reopened. Retain all remaining protections and require fresh applicable Electron/Desktop evidence for the retained boundaries and the residual interval."
+    },
+    {
+      "id": "BL-05",
+      "title": "Adaptive default promotion gate remains unexecuted",
+      "severity": "gate",
+      "clause": "007 FR-011/FR-012; 009 FR-033; 016 SC-019",
+      "sourceKeys": [
+        "007-FR-011",
+        "007-FR-012",
+        "009-FR-033"
+      ],
+      "canonicalContract": "CC-GOV-05",
+      "observedBehavior": "Adaptive Splash is opt-in and default-off. Near-context-ceiling and post-compaction promotion evidence has not been produced.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "packages/core/src/provider.ts",
+          "blob": "22e44ad14fa6e667f2ec0cef50ff435ca2f0f67b",
+          "symbol": "timeouts",
+          "locator": "L259-L268",
+          "detail": "Explicit opt-in only.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "source",
+          "path": "packages/ai/src/route/transport/http.ts",
+          "blob": "f8bebcf753a00bcfb0f301b635e17aeb662a1b02",
+          "symbol": "execute",
+          "locator": "L410-L413",
+          "detail": "Explicit request opt-in and loopback origin.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        }
+      ],
+      "evidenceKind": "static-source",
+      "cause": "deliberate-limitation",
+      "unmetClauses": [
+        "Near-context-ceiling validation",
+        "Post-compaction validation",
+        "Explicit promotion decision"
+      ],
+      "baselineStatus": "satisfied",
+      "proposedDisposition": "retain-gate",
+      "recommendedTreatment": "retain gate",
+      "ownerSlice": "S1",
+      "decisionRef": null,
+      "nextAction": "preserve",
+      "status": "gate-open",
+      "notes": "An unexecuted promotion gate is not an incorrect adaptive algorithm. No automatic default promotion is authorized."
+    },
+    {
+      "id": "BL-06",
+      "title": "V2 prompt acceptance contract retained by approved amendment",
+      "severity": "high",
+      "clause": "004 FR-001/FR-002/FR-010/FR-011/SC-004; 009 FR-014/FR-046/FR-047; 016 FR-015; approved BL-06 amendment",
+      "sourceKeys": [
+        "004-FR-001",
+        "004-FR-002",
+        "004-FR-010",
+        "004-FR-011",
+        "004-SC-001",
+        "004-SC-004",
+        "009-FR-014"
+      ],
+      "canonicalContract": "CC-CFG-03",
+      "observedBehavior": "Session.prompt durably admits the prompt and wakes execution unless resume=false, so work continues beyond the HTTP request. The route is /api/session/:sessionID/prompt and returns data: SessionInbox.User; there is no POST /session/{sessionID}/prompt_async route and no 204 No Content response in the pinned local source.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "packages/core/src/session/session.ts",
+          "blob": "696462314a815516ac0da9bac8e56869ce02c132",
+          "symbol": "prompt",
+          "locator": "L149-L188",
+          "detail": "Durable admission plus execution.wake after acceptance; resume=false remains parked.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "source",
+          "path": "packages/server/src/handlers/session.ts",
+          "blob": "6092f5f19e602c21c181409407ea484ce1d57829",
+          "symbol": "session.prompt handler",
+          "locator": "L289-L325",
+          "detail": "Returns data, not NoContent.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "source",
+          "path": "packages/protocol/src/groups/session.ts",
+          "blob": "1ac6b5bb460ac443f6f4c214129c0f212764581a",
+          "symbol": "session.prompt endpoint",
+          "locator": "L342-L357",
+          "detail": "Declares /api/session/:sessionID/prompt with data: SessionInbox.User.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        }
+      ],
+      "evidenceKind": "static-source",
+      "cause": "approved-amendment",
+      "unmetClauses": [
+        "The historical 004 literal prompt_async/204 contract is absent by approved V2 amendment; runtime lifetime evidence remains required."
+      ],
+      "historicalBaselineStatus": "partially-satisfied",
+      "effectiveBaselineStatus": "accepted-deviation",
+      "baselineStatus": "accepted-deviation",
+      "proposedDisposition": "preserve-v2-contract",
+      "recommendedTreatment": "preserve accepted limitation",
+      "ownerSlice": "S3",
+      "decisionRef": "BL-06-DECISION",
+      "nextAction": "preserve",
+      "status": "accepted",
+      "notes": "Approved BL-06 retains the V2 response/lifetime contract. This is an inherited V2 API difference, not a regression from the three local commits. Preserve lifetime/resume=false evidence; do not restore V1 merely to match old HTTP status."
+    },
+    {
+      "id": "CMP-BL-01",
+      "title": "Deletion identity depends on the optional event log",
+      "severity": "high",
+      "clause": "008 FR-014/FR-016; 016 FR-039/NR-018; CP-07",
+      "sourceKeys": [
+        "008-FR-014",
+        "008-FR-016"
+      ],
+      "canonicalContract": "CC-CMP-05",
+      "observedBehavior": "The projector's duplicate-candidate guard for a repeated Started queries EventTable for the previous Started identity. Bus defaults to persist:false, while the located resurrection fixture configures persist:true. After Revert removes the candidate and with the ordinary no-log configuration, the prior operation identity is not visible, so a fresh Started with the old candidateID can recreate the candidate.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "packages/core/src/session/projector.ts",
+          "blob": "762b69b8d4d3043c6c45d3a6109590f853eaaa66",
+          "symbol": "hasCompactionCandidate",
+          "locator": "L446-L464",
+          "detail": "Prior Started identity is read from EventTable.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "source",
+          "path": "packages/core/src/bus.ts",
+          "blob": "42247d2768cebab03cf9408c7acb3d19a9a4081d",
+          "symbol": "persist default",
+          "locator": "L214",
+          "detail": "Bus defaults to persist:false.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "assertion",
+          "path": "packages/core/test/session-projector.test.ts",
+          "blob": "1efd0fb9d80f117464bf1b16e58b8b0aa74cf110",
+          "symbol": "rejects deleted compaction candidates and late terminal events transactionally",
+          "locator": "L250",
+          "detail": "Located deletion guard; fixture enables persist:true at the test layer.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        }
+      ],
+      "evidenceKind": "located-assertion",
+      "cause": "existing-fork-defect",
+      "unmetClauses": [
+        "Deletion/recreation protection in the ordinary no-log configuration.",
+        "Fresh-sequence resurrection after process reopen.",
+        "Rollback of removal evidence when its deletion transaction fails."
+      ],
+      "historicalBaselineStatus": "partially-satisfied",
+      "effectiveBaselineStatus": "partially-satisfied",
+      "baselineStatus": "partially-satisfied",
+      "proposedDisposition": "resolve-before-integration",
+      "recommendedTreatment": "resolve within owning migration slice",
+      "ownerSlice": "S4",
+      "decisionRef": null,
+      "nextAction": "restore",
+      "status": "open",
+      "notes": "Source-demonstrable baseline defect, not a future-transplant regression. Plan a narrow durable operation identity/removal record independent of EventTable; do not globally enable the optional event log."
+    },
+    {
+      "id": "CMP-BL-02",
+      "title": "Event-only replay loses projection-required checkpoint metadata",
+      "severity": "high",
+      "clause": "008 FR-003\u2013FR-006; 016 FR-035/FR-041; CP-07",
+      "sourceKeys": [
+        "008-FR-003",
+        "008-FR-004",
+        "008-FR-005",
+        "008-FR-006"
+      ],
+      "canonicalContract": "CC-CMP-02",
+      "observedBehavior": "The local writer puts keepID and checkpoint metadata in the event metadata envelope. Bus persistence stores schema-encoded event.data and reconstructs no metadata. A raw event-only replay can therefore lose the retained-range evidence the live projection accepted. The local writer also publishes Ended and Published in separate transactions.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "packages/core/src/session/compaction.ts",
+          "blob": "6ad1ec5d7655faa1cf192795a91b19396a554b3f",
+          "symbol": "background keepID metadata",
+          "locator": "L470-L495",
+          "detail": "Background summary attaches keepID to metadata.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "source",
+          "path": "packages/core/src/session/compaction.ts",
+          "blob": "6ad1ec5d7655faa1cf192795a91b19396a554b3f",
+          "symbol": "summary keepID metadata",
+          "locator": "L585-L600",
+          "detail": "Summary result attaches keepID to metadata.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "source",
+          "path": "packages/core/src/session/compaction.ts",
+          "blob": "6ad1ec5d7655faa1cf192795a91b19396a554b3f",
+          "symbol": "terminal publish metadata",
+          "locator": "L992-L1012",
+          "detail": "Ended carries metadata; Published is a separate publish.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "source",
+          "path": "packages/core/src/bus.ts",
+          "blob": "42247d2768cebab03cf9408c7acb3d19a9a4081d",
+          "symbol": "stored event data",
+          "locator": "L612-L641",
+          "detail": "Persists encoded event.data, not the metadata envelope.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        }
+      ],
+      "evidenceKind": "static-source",
+      "cause": "existing-fork-defect",
+      "unmetClauses": [
+        "Projection-required retained-range evidence survives raw replay for new writes.",
+        "Exact pair terminal write commits atomically while remaining individually replayable."
+      ],
+      "historicalBaselineStatus": "partially-satisfied",
+      "effectiveBaselineStatus": "partially-satisfied",
+      "baselineStatus": "partially-satisfied",
+      "proposedDisposition": "resolve-before-integration",
+      "recommendedTreatment": "resolve within owning migration slice",
+      "ownerSlice": "S4",
+      "decisionRef": null,
+      "nextAction": "restore",
+      "status": "open",
+      "notes": "Option B keeps the exact pair and moves projection-required evidence into an additive durable payload. Old event-only records follow D-H; missing keepID is not guessed."
+    },
+    {
+      "id": "CMP-BL-03",
+      "title": "Malformed stored-row eligibility and premature client completion",
+      "severity": "high",
+      "clause": "008 FR-001/FR-007; 016 FR-036/FR-037/NR-017/NR-053; CP-07",
+      "sourceKeys": [
+        "008-FR-001",
+        "008-FR-007"
+      ],
+      "canonicalContract": "CC-CMP-01",
+      "observedBehavior": "history.ts classifies a completed row with both candidateID and summaryID absent as legacy even when published is false, and its SQL published branch accepts published=1 without verifying a complete pair. The Solid reducer completes the latest running candidate on Ended without a Published authority distinction.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "packages/core/src/session/history.ts",
+          "blob": "96fc7d718065b1548046b4866a8a6e14db0dfada",
+          "symbol": "latestCompaction",
+          "locator": "L68-L75",
+          "detail": "Legacy branch checks both IDs absent; published branch does not verify the complete pair.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "source",
+          "path": "packages/core/src/session/history.ts",
+          "blob": "96fc7d718065b1548046b4866a8a6e14db0dfada",
+          "symbol": "history filter",
+          "locator": "L245-L249",
+          "detail": "Unpublished new-format rows are filtered by marker presence.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "source",
+          "path": "packages/client/src/solid/data.ts",
+          "blob": "8b6d247dc96574865323d7bb458d4ccc3ebf3826",
+          "symbol": "session.compaction.ended reducer",
+          "locator": "L1289-L1317",
+          "detail": "Ended completes the latest running candidate.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        }
+      ],
+      "evidenceKind": "static-source",
+      "cause": "existing-fork-defect",
+      "unmetClauses": [
+        "One eligibility meaning across history, row decoding, fork and client projection.",
+        "Malformed/null/incomplete marker combinations are not legacy or authority.",
+        "Ended-only client display is nonauthoritative."
+      ],
+      "historicalBaselineStatus": "partially-satisfied",
+      "effectiveBaselineStatus": "partially-satisfied",
+      "baselineStatus": "partially-satisfied",
+      "proposedDisposition": "resolve-before-integration",
+      "recommendedTreatment": "resolve within owning migration slice",
+      "ownerSlice": "S4",
+      "decisionRef": null,
+      "nextAction": "restore",
+      "status": "open",
+      "notes": "Stored-input/client-projection baseline defect, not a migration regression. Preserve genuine legacy behavior and test supported older clients rather than claiming automatic compatibility."
+    },
+    {
+      "id": "TEL-BL-01",
+      "title": "MLX observer readiness can block inference dispatch",
+      "severity": "high",
+      "clause": "014 FR-043; 016 FR-048/FR-050/NR-058; CP-09",
+      "sourceKeys": [
+        "014-FR-043",
+        "002-FR-001"
+      ],
+      "canonicalContract": "CC-TEL-04",
+      "observedBehavior": "runner/step.ts awaits attachMlxObserver before dispatch. attachMlxObserver awaits feed authentication and may wait 500 ms for feed readiness, so an indefinitely held auth/readiness can delay actual first send or prompt settlement.",
+      "evidence": [
+        {
+          "kind": "source",
+          "path": "packages/core/src/session/runner/step.ts",
+          "blob": "13d4cadc1ced64442c562b646e01c4da7312cf70",
+          "symbol": "attachMlxObserver",
+          "locator": "L207-L222",
+          "detail": "Observer setup awaited before dispatch.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "source",
+          "path": "packages/ai/src/telemetry/mlx.ts",
+          "blob": "1eaefeea98056dbe01911eff616a64efd7e27342",
+          "symbol": "attachMlxObserver",
+          "locator": "L83-L93",
+          "detail": "Feed auth is awaited.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        },
+        {
+          "kind": "source",
+          "path": "packages/ai/src/telemetry/mlx.ts",
+          "blob": "1eaefeea98056dbe01911eff616a64efd7e27342",
+          "symbol": "waitReady",
+          "locator": "L472-L485",
+          "detail": "500 ms readiness wait.",
+          "revision": "75eac78b27f20096e95b832034208aab0882693f"
+        }
+      ],
+      "evidenceKind": "static-source",
+      "cause": "existing-fork-defect",
+      "unmetClauses": [
+        "Observer readiness/auth is not on the inference critical path.",
+        "Missed-start observations are omitted rather than published late."
+      ],
+      "historicalBaselineStatus": "partially-satisfied",
+      "effectiveBaselineStatus": "partially-satisfied",
+      "baselineStatus": "partially-satisfied",
+      "proposedDisposition": "resolve-before-integration",
+      "recommendedTreatment": "resolve within owning migration slice",
+      "ownerSlice": "S5",
+      "decisionRef": null,
+      "nextAction": "restore",
+      "status": "open",
+      "notes": "Retain the adapter; independently supervise setup and keep readiness opportunistic. Observations perform no inference and must not enter the durable Step publisher."
+    }
+  ],
+  "t095FinalAccounting": {
+    "task": "T095",
+    "executedAt": "2026-12-02",
+    "scope": "Baseline defects remain baseline defects; no accepted slice recorded a migration-induced regression. Statuses above are historical and are not reclassified by this accounting.",
+    "baselineDefects": [
+      "BL-01",
+      "BL-02",
+      "BL-03",
+      "BL-04",
+      "BL-05",
+      "BL-06",
+      "CMP-BL-01",
+      "CMP-BL-02",
+      "CMP-BL-03",
+      "TEL-BL-01"
+    ],
+    "approvedSemanticChanges": [
+      "BL-01",
+      "BL-02",
+      "BL-03",
+      "BL-04",
+      "BL-06",
+      "D-B",
+      "D-M",
+      "D-T",
+      "D-H",
+      "OD-1 option A"
+    ],
+    "migrationInducedRegressions": [],
+    "boundedEvidenceGaps": [
+      "BL-05 adaptive default promotion gate remains unexecuted",
+      "F04 packaged Electron HTTPS/WS(S) hook trace and Desktop renderer PTY attachment/denial/recovery remain unexecuted"
+    ],
+    "environmentalLimitations": [
+      "macOS System Events is not authorized (-1743); AXIsProcessTrusted() is false; packaged dev does not enable the remote debugging port by design."
+    ],
+    "evidenceDirectory": "/private/var/folders/yg/jt10cw_114z0fdrh_bmbzlsh0000gn/T/opencode-016-convergence-run",
+    "note": "No baseline defect was converted into a migration regression, and no migration regression was waived as a baseline defect."
+  }
+}
