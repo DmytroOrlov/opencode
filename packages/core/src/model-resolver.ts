@@ -143,6 +143,8 @@ export interface Resolved {
   readonly chunkTimeout?: number | false
   /** An AI SDK provider's own `fetch`, which each request on the model sends through as its `http.fetch`. */
   readonly fetch?: typeof globalThis.fetch
+  readonly mlxTelemetry?: boolean
+  readonly splashTelemetry?: boolean
   readonly splashAdaptiveSseTimeout?: boolean
 }
 
@@ -668,6 +670,8 @@ export const layer = Layer.effect(
         transport: Provider.tls(provider?.settings ?? {}) ? "http" : provider?.settings?.transport,
         chunkTimeout: Provider.timeout(provider?.settings?.chunkTimeout),
         fetch: Provider.isAISDK(runtimeInfo.package) ? AISDK.requestFetch(runtimeInfo.settings ?? {}) : undefined,
+        mlxTelemetry: runtimeInfo.settings?.mlxTelemetry,
+        splashTelemetry: runtimeInfo.settings?.splashTelemetry,
         splashAdaptiveSseTimeout: Provider.timeouts(runtimeInfo.settings ?? {}, runtimeInfo.family)
           .splashAdaptiveSseTimeout
           ? true

@@ -64,6 +64,10 @@ fn react_heard(s: &mut App, h: &crate::events::Heard, motion_wanted: bool, need_
                 .map(|id| {
                     let server = crate::servers::runtime::active(s).clone();
                     let (ids, gone) = deleted::deleted_ids(s, &server, id, &e.done.deleted);
+                    // A parked child can be known only to this window's session states.
+                    if ids.len() > e.done.deleted.len() {
+                        s.kernel.slots.get_mut(&crate::app::TELEMETRY).remove(&ids);
+                    }
                     (id, server, ids, gone)
                 });
             let gone = deleted.as_ref().is_some_and(|(_, _, _, gone)| *gone);

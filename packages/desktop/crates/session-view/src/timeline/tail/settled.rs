@@ -111,16 +111,17 @@ pub(super) fn copy_button<S: TimelineHost>(s: &S, p: &Pal, session: &str, id: &s
 }
 
 /// The footer's "Model · 1s", faint, with optional sent-time tooltip on duration (`opencode#67995`).
-pub(super) fn meta_row(p: &Pal, items: Vec<(String, bool, Option<String>)>) -> El {
+pub(super) fn meta_row(p: &Pal, items: Vec<(String, bool, Vec<String>)>) -> El {
     let mut r = row().key("meta").h(COPY).gap(4.0).center_y().a11y_hidden();
     for (k, (label, variant, tooltip)) in items.into_iter().enumerate() {
         if k > 0 && !variant {
             r = r.child(text("\u{00b7}").key(format!("sep{k}")).font(META).color(p.faint));
         }
         let item = text(label).key(format!("item{k}")).font(META).color(p.faint);
-        let item = match tooltip {
-            Some(tip) => item.help(tip).help_above(),
-            None => item,
+        let item = if tooltip.is_empty() {
+            item
+        } else {
+            tooltip.into_iter().fold(item, |item, line| item.help_row(line)).help_above()
         };
         r = r.child(item);
     }

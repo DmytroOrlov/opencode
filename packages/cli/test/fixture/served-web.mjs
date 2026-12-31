@@ -13,16 +13,25 @@ const root = resolve(import.meta.dirname, "../../../..")
 const { chromium } = createRequire(join(root, "services/site/package.json"))("playwright-core")
 const assets = join(root, "packages/desktop/target/web")
 // Only a disposable recipe environment may start the source server.
-export async function observe(complete, { checkFocus = import.meta.main } = {}) {
+export async function observe(
+  complete,
+  { beforeReload, nextPrompt, reopen, language = "en", withTool, checkFocus = import.meta.main } = {},
+) {
   assert(process.env.FORKSYNC_NATIVE_PROCESS_OWNER, "Run through script/n.py")
   const workspace = await mkdtemp(join(tmpdir(), "web-"))
   const project = join(workspace, "project")
   const directory = join(workspace, "config", "opencode")
   await mkdir(directory, { recursive: true })
   await mkdir(project)
+  if (withTool) await writeFile(join(project, "local.txt"), "local tool result")
+  const labels = language === "de"
+    ? { model: "Modell auswählen: ", fallback: "Ersatz · Modell auswählen: ", none: "Keines", copy: "Antwort kopieren (1)" }
+    : { model: "Choose model: ", fallback: "Choose fallback model: ", none: "None", copy: "Copy response (1)" }
   const config = join(directory, "opencode.json")
   const inference = []
   const active = Promise.withResolvers()
+  const next = Promise.withResolvers()
+  const followUp = []
   const foreground = "local measurement"
   const titleStarted = Promise.withResolvers()
   const titles = []
@@ -43,8 +52,8 @@ export async function observe(complete, { checkFocus = import.meta.main } = {}) 
       )
     return {
       chunk,
-      finish: (extra = {}) => {
-        chunk({}, { usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 }, ...extra }, "stop")
+      finish: (extra = {}, reason = "stop") => {
+        chunk({}, { usage: { prompt_tokens: 120, completion_tokens: 30, total_tokens: 150 }, ...extra }, reason)
         res.end("data: [DONE]\n\n")
       },
     }
@@ -57,7 +66,29 @@ export async function observe(complete, { checkFocus = import.meta.main } = {}) 
     const request = JSON.parse(body)
     assert.equal(request.stream, true)
     assert(Object.hasOwn(models, request.model))
+    assert(!/splashTelemetry|mlxTelemetry/.test(body), "private option on provider wire")
     const content = request.messages.findLast((message) => message.role === "user")?.content
+    const tool = request.messages.at(-1)
+    if (withTool && tool.role === "tool") {
+      // A successful tool step has its own terminal measurement. The next
+      // physical attempt uses the primary again within this same user turn.
+      assert.equal(content, foreground)
+      assert.deepEqual(inference, ["beta", "gamma"])
+      assert.equal(tool.tool_call_id, "call_file")
+      assert.match(tool.content, /local tool result/)
+      assert.equal(request.model, "beta")
+      followUp.push(request.model)
+      active.resolve(stream(res, request.model))
+      return
+    }
+    if (nextPrompt && content === nextPrompt) {
+      assert(request.tools?.length > 0)
+      assert.deepEqual(inference, ["beta", "gamma"])
+      followUp.push(request.model)
+      console.log("next turn", followUp)
+      next.resolve(stream(res, request.model))
+      return
+    }
     if (content !== foreground) {
       // The title quotes the entire prompt. Keep that independent request
       // open through Beta's failure, even if it arrives after the turn.
@@ -71,7 +102,7 @@ export async function observe(complete, { checkFocus = import.meta.main } = {}) 
       titleStarted.resolve()
       await active.promise
       title.chunk({ content: "Local title" })
-      title.finish()
+      title.finish({ timings: { predicted_per_second: 22.1 } })
       return
     }
     assert(request.tools?.length > 0)
@@ -82,7 +113,15 @@ export async function observe(complete, { checkFocus = import.meta.main } = {}) 
     }
     assert.equal(request.model, "gamma")
     assert.deepEqual(inference, ["beta", "gamma"])
-    active.resolve(stream(res, request.model))
+    if (!withTool) return active.resolve(stream(res, request.model))
+    assert(request.tools.some((tool) => tool.function.name === "execute"))
+    const first = stream(res, request.model)
+    const args = JSON.stringify({ code: 'return await tools.read({ path: "local.txt" })' })
+    first.chunk({
+      role: "assistant",
+      tool_calls: [{ index: 0, id: "call_file", type: "function", function: { name: "execute", arguments: args } }],
+    })
+    first.finish({ timings: { predicted_per_second: 456.7 } }, "tool_calls")
   })
   provider.listen(0, "127.0.0.1")
   await once(provider, "listening")
@@ -114,6 +153,7 @@ export async function observe(complete, { checkFocus = import.meta.main } = {}) 
             settings: {
               baseURL: "http://127.0.0.1:" + provider.address().port + "/v1",
               apiKey: "fixture",
+              splashTelemetry: true,
             },
             models,
           },
@@ -176,7 +216,7 @@ export async function observe(complete, { checkFocus = import.meta.main } = {}) 
       server: origin,
       password,
       directory: project,
-      language: "en",
+      language,
       "sidebar-closed": "1",
     })
     const digest = (data) => createHash("sha256").update(data).digest("hex")
@@ -193,6 +233,7 @@ export async function observe(complete, { checkFocus = import.meta.main } = {}) 
     const open = async (touch) => {
       const context = await browser.newContext({
         serviceWorkers: "block",
+        locale: language,
         httpCredentials: { username: "opencode", password, origin },
         ...(touch
           ? { isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } }
@@ -211,7 +252,7 @@ export async function observe(complete, { checkFocus = import.meta.main } = {}) 
       const url = new URL(wasm.url())
       assert.equal(url.origin, origin)
       const button = (name) => page.getByRole("button", { name, exact: true })
-      await button("Choose model: Alpha").waitFor()
+      await button(labels.model + "Alpha").waitFor()
       const size = await page.evaluate(
         (url) => performance.getEntriesByName(url).map((e) => [e.decodedBodySize, e.transferSize]),
         wasm.url(),
@@ -245,7 +286,7 @@ export async function observe(complete, { checkFocus = import.meta.main } = {}) 
         else await page.mouse.click(x, y)
       }
       async function fallback(from, to) {
-        await press(button("Choose fallback model: " + from))
+        await press(button(labels.fallback + from))
         const dialog = page.getByRole("dialog")
         const option = dialog.getByRole("option", { name: to, exact: true })
         await option.waitFor()
@@ -262,7 +303,7 @@ export async function observe(complete, { checkFocus = import.meta.main } = {}) 
         assert.equal(response.status(), 204)
         const value = { providerID: "local", model: to.toLowerCase() }
         assert.deepEqual(response.request().postDataJSON(), { fallback: value })
-        await button("Choose fallback model: " + to).waitFor()
+        await button(labels.fallback + to).waitFor()
         await dialog.waitFor({ state: "hidden" })
         const entries = await (await get("/api/config")).json()
         assert.deepEqual(
@@ -304,8 +345,8 @@ export async function observe(complete, { checkFocus = import.meta.main } = {}) 
         )
         assert.deepEqual(stored.choice, entry.choice)
         assert.deepEqual(stored.choices, entry.choices)
-        await button("Choose model: " + primary).waitFor()
-        await button("Choose fallback model: " + secondary).waitFor()
+        await button(labels.model + primary).waitFor()
+        await button(labels.fallback + secondary).waitFor()
         assert.deepEqual(JSON.parse(await readFile(config)).fallback, value)
         assert.deepEqual(patches, [])
         page.off("request", record)
@@ -359,12 +400,13 @@ export async function observe(complete, { checkFocus = import.meta.main } = {}) 
         console.log(name, "Escape/Enter reopened, pointer returned to prompt")
       }
     }
-    await fallback("None", "Gamma")
-    await press(button("Choose model: Alpha"))
+    await fallback(labels.none, "Gamma")
+    await press(button(labels.model + "Alpha"))
     const menu = page.getByRole("menu")
     await press(menu.getByRole("option", { name: "Beta", exact: true }))
-    await button("Choose model: Beta").waitFor()
+    await button(labels.model + "Beta").waitFor()
     await page.keyboard.press("Escape")
+    await beforeReload?.(page)
     await reload("Beta", "Gamma")
     await press(page.getByRole("form").getByRole("combobox"))
     await page.keyboard.type(foreground)
@@ -377,19 +419,34 @@ export async function observe(complete, { checkFocus = import.meta.main } = {}) 
     ])
     assert.deepEqual(inference, ["beta", "gamma"])
     assert.deepEqual(titles, ["alpha"])
+    if (reopen) await press(button("Local title"))
     await page.getByRole("heading", { name: "Local title", exact: true }).waitFor()
     console.log("title=Alpha foreground=Beta refused by content fallback=Gamma")
-    await complete(page, run)
-    await page.getByRole("button", { name: "Copy response (1)" }).waitFor()
+    const copy = button(labels.copy)
+    await complete(page, run, async () => {
+      assert(nextPrompt)
+      await copy.waitFor()
+      await press(page.getByRole("form").getByRole("combobox"))
+      await page.keyboard.type(nextPrompt)
+      await page.keyboard.press("Enter")
+      return await Promise.race([
+        next.promise,
+        delay(12000, null, { ref: false }).then(() => {
+          throw Error("No fresh request after resume")
+        }),
+      ])
+    }, copy)
+    await copy.waitFor()
 
     await page.context().close()
     const mobile = await open(true)
     await mobile.fallback("Gamma", "Beta")
-    await mobile.press(mobile.button("Choose model: Alpha"))
+    await mobile.press(mobile.button(labels.model + "Alpha"))
     await mobile.press(mobile.page.getByRole("option", { name: "Gamma", exact: true }).last())
-    await mobile.button("Choose model: Gamma").waitFor()
-    await mobile.button("Choose fallback model: Beta").waitFor()
+    await mobile.button(labels.model + "Gamma").waitFor()
+    await mobile.button(labels.fallback + "Beta").waitFor()
     await mobile.reload("Gamma", "Beta")
+    if (nextPrompt || withTool) assert.deepEqual(followUp, ["beta"])
     assert.deepEqual(titles, ["alpha"])
     assert.deepEqual(inference, ["beta", "gamma"])
   } finally {

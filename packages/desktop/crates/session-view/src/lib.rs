@@ -41,6 +41,7 @@ pub mod sources_chip;
 pub mod style;
 pub mod subagent_card;
 mod table_fmt;
+pub mod telemetry;
 pub mod timeline;
 pub mod title;
 pub mod tools;
@@ -102,7 +103,7 @@ pub enum ChangedFile {
 }
 
 /// Host state and callbacks required by interactive timeline parts and overlays.
-pub trait TimelineHost: Sized + 'static {
+pub trait TimelineHost: telemetry::TelemetryHost + Sized + 'static {
     fn knobs(&self) -> &Knobs;
     fn clock(&self) -> f64;
     /// Current display refresh rate in Hz when the host knows it (e.g. from Rune's

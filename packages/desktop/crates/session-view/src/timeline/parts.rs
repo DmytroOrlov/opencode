@@ -629,21 +629,23 @@ pub(super) fn reply_meta_stamp<S: TimelineHost>(s: &S, t: &Transcript, message: 
         .duration
         .filter(|&(done, _)| done > 0)
         .map(|_| s.now_minute_ms());
-    ui::hash_reply_meta(&facts, model_name, now_min)
+    let rate = ui::turn_footer_rate(s, t, message);
+    ui::hash_reply_meta(&facts, model_name, now_min, rate.as_deref())
 }
 
 pub(super) fn reply_meta<S: TimelineHost>(
     s: &S,
     t: &Transcript,
     message: usize,
-) -> Vec<(String, bool, Option<String>)> {
+) -> Vec<(String, bool, Vec<String>)> {
     let facts = ui::turn_footer_facts(t, message);
     let model_name = facts.model.map(|m| s.model_name(m));
     let now_min = facts
         .duration
         .filter(|&(done, _)| done > 0)
         .map(|_| s.now_minute_ms());
-    ui::build_reply_meta(&facts, model_name, now_min)
+    let rate = ui::turn_footer_rate(s, t, message);
+    ui::build_reply_meta(&facts, model_name, now_min, rate)
 }
 
 /// The Sources experiment's chip for the turn ending at `index`, when the experiment is on.
