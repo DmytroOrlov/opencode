@@ -272,6 +272,10 @@ pub struct ProviderSettings {
     pub header_timeout: Option<ProviderSettingsTimeout>,
     #[serde(rename = "chunkTimeout", default, skip_serializing_if = "Option::is_none")]
     pub chunk_timeout: Option<ProviderSettingsTimeout>,
+    #[serde(rename = "mlxTelemetry", default, skip_serializing_if = "Option::is_none")]
+    pub mlx_telemetry: Option<bool>,
+    #[serde(rename = "splashTelemetry", default, skip_serializing_if = "Option::is_none")]
+    pub splash_telemetry: Option<bool>,
     #[serde(rename = "splashAdaptiveSseTimeout", default, skip_serializing_if = "Option::is_none")]
     pub splash_adaptive_sse_timeout: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -8935,6 +8939,134 @@ pub struct SessionUsageUpdated {
     pub data: SessionUsageUpdatedData,
 }
 
+literal_enum! {
+SessionTelemetryDataPhase {
+    Start => "start",
+    Prefill => "prefill",
+    Decode => "decode",
+    Complete => "complete",
+    Discard => "discard",
+}
+}
+
+literal_enum! {
+SessionTelemetryDataGenerationState {
+    AwaitingOutput => "awaiting-output",
+    OutputStarted => "output-started",
+    StreamEnded => "stream-ended",
+}
+}
+
+literal_enum! {
+SessionTelemetryDataMeasurementsItemPrefillProgressSource {
+    ProviderNative => "provider-native",
+    Estimated => "estimated",
+}
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionTelemetryDataMeasurementsItemPrefillProgress {
+    pub metric: tag::PrefillProgress,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub processed: f64,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub total: f64,
+    pub source: SessionTelemetryDataMeasurementsItemPrefillProgressSource,
+    pub approximate: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionTelemetryDataMeasurementsItemDecodeRate {
+    pub metric: tag::DecodeRate,
+    #[serde(rename = "tokensPerSecond", serialize_with = "crate::ser::number")]
+    pub tokens_per_second: f64,
+    pub source: SessionTelemetryDataMeasurementsItemPrefillProgressSource,
+    pub approximate: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SessionTelemetryDataMeasurementsItem {
+    PrefillProgress(SessionTelemetryDataMeasurementsItemPrefillProgress),
+    DecodeRate(SessionTelemetryDataMeasurementsItemDecodeRate),
+    /// A member this client does not know, kept as it arrived.
+    Unknown(serde_json::Value),
+}
+
+impl<'de> Deserialize<'de> for SessionTelemetryDataMeasurementsItem {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        crate::de::union(deserializer, Self::from_raw)
+    }
+}
+
+impl SessionTelemetryDataMeasurementsItem {
+    pub fn from_raw(raw: &crate::de::Raw) -> Result<Self, serde_json::Error> {
+        match raw.field("metric").as_str() {
+            Some("prefill-progress") => raw.variant().map(Self::PrefillProgress),
+            Some("decode-rate") => raw.variant().map(Self::DecodeRate),
+            _ => raw.unknown().map(Self::Unknown),
+        }
+    }
+}
+
+impl SessionTelemetryDataMeasurementsItem {
+    /// The `metric` tag, also of an unknown member.
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::PrefillProgress(value) => value.metric.as_str(),
+            Self::DecodeRate(value) => value.metric.as_str(),
+            Self::Unknown(value) => value.get("metric").and_then(serde_json::Value::as_str).unwrap_or_default(),
+        }
+    }
+
+    /// The `source` field, of the members that have it.
+    pub fn source(&self) -> Option<&SessionTelemetryDataMeasurementsItemPrefillProgressSource> {
+        match self {
+            Self::PrefillProgress(value) => Some(&value.source),
+            Self::DecodeRate(value) => Some(&value.source),
+            Self::Unknown(_) => None,
+        }
+    }
+
+    /// The `approximate` field, also of an unknown member.
+    pub fn approximate(&self) -> bool {
+        match self {
+            Self::PrefillProgress(value) => value.approximate,
+            Self::DecodeRate(value) => value.approximate,
+            Self::Unknown(value) => value.get("approximate").and_then(serde_json::Value::as_bool).unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionTelemetryData {
+    #[serde(rename = "sessionID")]
+    pub session_id: SessionID,
+    #[serde(rename = "assistantMessageID")]
+    pub assistant_message_id: SessionMessageID,
+    #[serde(rename = "attemptID")]
+    pub attempt_id: EventID,
+    #[serde(rename = "attemptSequence")]
+    pub attempt_sequence: i64,
+    pub phase: SessionTelemetryDataPhase,
+    #[serde(rename = "generationState", default, skip_serializing_if = "Option::is_none")]
+    pub generation_state: Option<SessionTelemetryDataGenerationState>,
+    pub measurements: Vec<SessionTelemetryDataMeasurementsItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionTelemetry {
+    pub id: EventID,
+    #[serde(serialize_with = "crate::ser::number")]
+    pub created: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<IndexMap<String, serde_json::Value>>,
+    pub r#type: tag::SessionTelemetry,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<LocationRef>,
+    pub data: SessionTelemetryData,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SessionTextDeltaData {
     #[serde(rename = "sessionID")]
@@ -10401,6 +10533,7 @@ pub enum V2Event {
     SessionArchived(SessionArchived),
     SessionUnarchived(SessionUnarchived),
     SessionUsageUpdated(SessionUsageUpdated),
+    SessionTelemetry(SessionTelemetry),
     SessionDeleted(SessionDeleted),
     SessionForked(SessionForked),
     SessionInboxDelivered(SessionInboxDelivered),
@@ -10525,6 +10658,7 @@ impl V2Event {
             Some("session.archived") => raw.variant().map(Self::SessionArchived),
             Some("session.unarchived") => raw.variant().map(Self::SessionUnarchived),
             Some("session.usage.updated") => raw.variant().map(Self::SessionUsageUpdated),
+            Some("session.telemetry") => raw.variant().map(Self::SessionTelemetry),
             Some("session.deleted") => raw.variant().map(Self::SessionDeleted),
             Some("session.forked") => raw.variant().map(Self::SessionForked),
             Some("session.inbox.delivered") => raw.variant().map(Self::SessionInboxDelivered),
@@ -10645,6 +10779,7 @@ impl V2Event {
             Self::SessionArchived(value) => value.r#type.as_str(),
             Self::SessionUnarchived(value) => value.r#type.as_str(),
             Self::SessionUsageUpdated(value) => value.r#type.as_str(),
+            Self::SessionTelemetry(value) => value.r#type.as_str(),
             Self::SessionDeleted(value) => value.r#type.as_str(),
             Self::SessionForked(value) => value.r#type.as_str(),
             Self::SessionInboxDelivered(value) => value.r#type.as_str(),
@@ -10763,6 +10898,7 @@ impl V2Event {
             Self::SessionArchived(value) => value.id.as_str(),
             Self::SessionUnarchived(value) => value.id.as_str(),
             Self::SessionUsageUpdated(value) => value.id.as_str(),
+            Self::SessionTelemetry(value) => value.id.as_str(),
             Self::SessionDeleted(value) => value.id.as_str(),
             Self::SessionForked(value) => value.id.as_str(),
             Self::SessionInboxDelivered(value) => value.id.as_str(),
@@ -10881,6 +11017,7 @@ impl V2Event {
             Self::SessionArchived(value) => Some(value.created),
             Self::SessionUnarchived(value) => Some(value.created),
             Self::SessionUsageUpdated(value) => Some(value.created),
+            Self::SessionTelemetry(value) => Some(value.created),
             Self::SessionDeleted(value) => Some(value.created),
             Self::SessionForked(value) => Some(value.created),
             Self::SessionInboxDelivered(value) => Some(value.created),
@@ -10998,6 +11135,7 @@ impl V2Event {
             Self::SessionArchived(value) => value.metadata.as_ref(),
             Self::SessionUnarchived(value) => value.metadata.as_ref(),
             Self::SessionUsageUpdated(value) => value.metadata.as_ref(),
+            Self::SessionTelemetry(value) => value.metadata.as_ref(),
             Self::SessionDeleted(value) => value.metadata.as_ref(),
             Self::SessionForked(value) => value.metadata.as_ref(),
             Self::SessionInboxDelivered(value) => value.metadata.as_ref(),
@@ -11155,6 +11293,7 @@ impl V2Event {
             | Self::ModelUpdated(_)
             | Self::AgentUpdated(_)
             | Self::SessionUsageUpdated(_)
+            | Self::SessionTelemetry(_)
             | Self::SessionTextDelta(_)
             | Self::SessionReasoningDelta(_)
             | Self::SessionToolInputDelta(_)
@@ -11273,6 +11412,7 @@ impl V2Event {
             | Self::ModelUpdated(_)
             | Self::AgentUpdated(_)
             | Self::SessionUsageUpdated(_)
+            | Self::SessionTelemetry(_)
             | Self::SessionTextDelta(_)
             | Self::SessionReasoningDelta(_)
             | Self::SessionToolInputDelta(_)
@@ -11391,6 +11531,7 @@ impl V2Event {
             | Self::ModelUpdated(_)
             | Self::AgentUpdated(_)
             | Self::SessionUsageUpdated(_)
+            | Self::SessionTelemetry(_)
             | Self::SessionTextDelta(_)
             | Self::SessionReasoningDelta(_)
             | Self::SessionToolInputDelta(_)
@@ -11472,6 +11613,7 @@ pub enum EventKind {
     SessionArchived,
     SessionUnarchived,
     SessionUsageUpdated,
+    SessionTelemetry,
     SessionDeleted,
     SessionForked,
     SessionInboxDelivered,
@@ -11569,6 +11711,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// How many kinds there are, `Unknown` included.
+    pub const COUNT: usize = 113;
 
     /// The kind an event whose `type` is `tag` decodes to.
     pub fn from_tag(tag: &str) -> Self {
@@ -11592,6 +11735,7 @@ impl EventKind {
             "session.archived" => Self::SessionArchived,
             "session.unarchived" => Self::SessionUnarchived,
             "session.usage.updated" => Self::SessionUsageUpdated,
+            "session.telemetry" => Self::SessionTelemetry,
             "session.deleted" => Self::SessionDeleted,
             "session.forked" => Self::SessionForked,
             "session.inbox.delivered" => Self::SessionInboxDelivered,
@@ -11717,6 +11861,7 @@ impl V2Event {
             Self::SessionArchived(_) => EventKind::SessionArchived,
             Self::SessionUnarchived(_) => EventKind::SessionUnarchived,
             Self::SessionUsageUpdated(_) => EventKind::SessionUsageUpdated,
+            Self::SessionTelemetry(_) => EventKind::SessionTelemetry,
             Self::SessionDeleted(_) => EventKind::SessionDeleted,
             Self::SessionForked(_) => EventKind::SessionForked,
             Self::SessionInboxDelivered(_) => EventKind::SessionInboxDelivered,
@@ -14611,6 +14756,10 @@ pub struct ConfigProviderSettings {
     pub header_timeout: Option<ProviderSettingsTimeout>,
     #[serde(rename = "chunkTimeout", default, skip_serializing_if = "Option::is_none")]
     pub chunk_timeout: Option<ProviderSettingsTimeout>,
+    #[serde(rename = "mlxTelemetry", default, skip_serializing_if = "Option::is_none")]
+    pub mlx_telemetry: Option<bool>,
+    #[serde(rename = "splashTelemetry", default, skip_serializing_if = "Option::is_none")]
+    pub splash_telemetry: Option<bool>,
     #[serde(rename = "splashAdaptiveSseTimeout", default, skip_serializing_if = "Option::is_none")]
     pub splash_adaptive_sse_timeout: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -16117,6 +16266,7 @@ pub mod tag {
         CommandUpdated = "command.updated", Compaction = "compaction", Complete = "complete", Completed = "completed",
         ConfigUpdated = "config.updated", Connected = "connected", Credential = "credential",
         CredentialSwitched = "credential.switched", CredentialUpdated = "credential.updated", Cron = "cron",
+        DecodeRate = "decode-rate", Delta = "delta", Detail = "detail", Directory = "directory", Disabled = "disabled",
         Document = "document", Env = "env", EnvSecretUpdated = "env_secret.updated", Error = "error", Event = "event",
         Every = "every", ExperimentalJobUpdated = "experimental.job.updated",
         ExperimentalMcpEvent = "experimental.mcp.event", ExperimentalPushUpdated = "experimental.push.updated",
@@ -16134,6 +16284,8 @@ pub mod tag {
         Online = "online", Package = "package", Pending = "pending", PermissionAsked = "permission.asked",
         PermissionReplied = "permission.replied", PersistentPtyAdded = "persistent-pty.added",
         PersistentPtyRemoved = "persistent-pty.removed", PersistentPtyUpdated = "persistent-pty.updated",
+        PluginUpdated = "plugin.updated", Predicate = "predicate", PrefillProgress = "prefill-progress",
+        ProjectUpdated = "project.updated", Prompt = "prompt", ProtocolError = "protocol-error",
         ProtocolMismatch = "protocol-mismatch", ProviderUpdated = "provider.updated", PtyCreated = "pty.created",
         PtyDeleted = "pty.deleted", PtyExited = "pty.exited", PtyUpdated = "pty.updated", Reasoning = "reasoning",
         ReferenceUpdated = "reference.updated", Remote = "remote", Retry = "retry", Running = "running",
@@ -16164,6 +16316,7 @@ pub mod tag {
         SessionStepEnded = "session.step.ended", SessionStepFailed = "session.step.failed",
         SessionStepFirstToken = "session.step.first-token", SessionStepStarted = "session.step.started",
         SessionStepStreamed = "session.step.streamed", SessionSynthetic = "session.synthetic",
+        SessionTelemetry = "session.telemetry", SessionTextDelta = "session.text.delta",
         SessionTextEnded = "session.text.ended", SessionTextStarted = "session.text.started",
         SessionToolCalled = "session.tool.called", SessionToolDurable = "session.tool.durable",
         SessionToolFailed = "session.tool.failed", SessionToolInputDelta = "session.tool.input.delta",

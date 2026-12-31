@@ -31,6 +31,7 @@ use rune::Tracked;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod filter;
+mod backlog;
 mod heard;
 mod vault;
 mod wake;

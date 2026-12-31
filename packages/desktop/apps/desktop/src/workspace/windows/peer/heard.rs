@@ -206,40 +206,44 @@ pub fn stream_gap_stats(s: &App) -> StreamGapStats {
 }
 
 
-/// Server-wide gap discard: clears `peer.stream.events`, `peer.stream.pending`, and every
-/// `Member::heard`, marks sibling members `View::Stale` + `resync_owed = true`, and invokes their
+/// The server-wide resync already covers the shared reads. Each window
+/// still needs its own connection reaction. Never reset shared state for
+/// a member whose sibling has already applied the handshake.
+fn discard_reactions(m: &mut super::Member, latest: Option<&Rc<Heard>>, dropped: &mut Vec<Rc<Heard>>) {
+    m.unpolled_batches = 0;
+    let keep = latest.or_else(|| m.heard.iter().rev().find(|h| {
+        matches!(h.as_ref(), Heard::Message(item) if super::backlog::connection(item))
+    })).cloned();
+    dropped.extend(m.heard.drain(..));
+    if m.heard.capacity() > 64 {
+        m.heard.shrink_to(16);
+    }
+    m.heard.extend(keep);
+}
+
+/// Drop shared and member data, retaining only the latest connection reaction.
+/// Mark sibling members `View::Stale` + `resync_owed = true` and invoke their
 /// wakers outside all borrows so every window on this server resyncs instead of replaying backlog.
-pub fn discard_server_backlog(s: &App) -> bool {
+pub fn discard_server_backlog(s: &mut App) -> bool {
     let link = rune::Tracked::untracked(&s.store);
     let Some(peer) = &link.peer else {
         return false;
     };
     let token = link.token;
-    peer.stream.events.clear();
+    let queued = peer.stream.events.take_backlog();
     peer.stream.pending_unpolled.set(0);
-    let dropped_pending = {
-        let mut pending = peer.stream.pending.borrow_mut();
-        let taken = std::mem::take(&mut *pending);
-        if pending.capacity() > 128 {
-            pending.shrink_to(16);
-        }
-        taken
-    };
-    if !dropped_pending.is_empty() {
-        opencode_ui::drop_off_ui(dropped_pending);
+    let pending = peer.stream.pending.take();
+    let latest = super::backlog::discard(s.kernel.slots.get_mut(&crate::app::TELEMETRY), &pending, &queued)
+        .map(|item| Rc::new(Heard::Message(Box::new(item))));
+    if !pending.is_empty() || !queued.is_empty() {
+        opencode_ui::drop_off_ui((pending, queued));
     }
     let mut dropped_heard: Vec<Rc<Heard>> = Vec::new();
     let wakes: Vec<_> = {
         let mut members = peer.members.borrow_mut();
         let mut wakes = Vec::new();
         for m in members.iter_mut() {
-            m.unpolled_batches = 0;
-            if !m.heard.is_empty() {
-                dropped_heard.extend(m.heard.drain(..));
-                if m.heard.capacity() > 64 {
-                    m.heard.shrink_to(16);
-                }
-            }
+            discard_reactions(m, latest.as_ref(), &mut dropped_heard);
             if m.token == token {
                 m.resync_owed = false;
             } else {
@@ -259,7 +263,7 @@ pub fn discard_server_backlog(s: &App) -> bool {
     true
 }
 
-/// Window-local gap discard: clears only this window's `Member::heard`, leaving shared peer
+/// Window-local gap discard: drops stale reactions for one window, leaving shared peer
 /// queues and visible sibling windows untouched.
 pub fn discard_member_backlog(s: &App) -> bool {
     let link = rune::Tracked::untracked(&s.store);
@@ -267,19 +271,15 @@ pub fn discard_member_backlog(s: &App) -> bool {
         return false;
     };
     let token = link.token;
-    let dropped = {
+    let mut dropped = Vec::new();
+    {
         let mut members = peer.members.borrow_mut();
         let Some(m) = members.iter_mut().find(|m| m.token == token) else {
             return false;
         };
         m.resync_owed = false;
-        m.unpolled_batches = 0;
-        let taken = std::mem::take(&mut m.heard);
-        if m.heard.capacity() > 64 {
-            m.heard.shrink_to(16);
-        }
-        taken
-    };
+        discard_reactions(m, None, &mut dropped);
+    }
     drop(dropped);
     true
 }

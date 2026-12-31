@@ -21,6 +21,8 @@ pub struct ServerData {
     pub(super) projects: Tracked<Vec<Project>>,
     pub(super) sessions: Tracked<Vec<SessionInfo>>,
     pub(super) transcripts: Tracked<HashMap<String, Transcript>>,
+    /// One peer applies each SSE event once, even when several windows display the session.
+    pub(super) telemetry: Tracked<crate::session::events::telemetry::TelemetryStore>,
     pub(super) transcript_edits: crate::events::TranscriptEdits,
     pub(super) running: Tracked<HashSet<String>>,
     pub(super) stops: Tracked<crate::stop::Stops>,
@@ -43,6 +45,7 @@ macro_rules! swap_with_app {
             projects,
             sessions,
             transcripts,
+            telemetry,
             transcript_edits,
             running,
             stops,
@@ -57,6 +60,7 @@ macro_rules! swap_with_app {
         std::mem::swap(projects, &mut $app.projects);
         std::mem::swap(sessions, &mut $app.sessions);
         std::mem::swap(transcripts, &mut $app.transcripts);
+        $app.kernel.slots.swap_tracked(&$crate::app::TELEMETRY, telemetry);
         std::mem::swap(transcript_edits, &mut $app.transcript_edits);
         std::mem::swap(running, &mut $app.running);
         std::mem::swap(stops, &mut $app.stops);
@@ -119,7 +123,7 @@ impl ServerData {
         swap_with_app!(self, s);
     }
 
-    /// Bumps all 10 whole `Tracked` cells in `self` on a permanent switch away from a server,
+    /// Bumps all 11 whole `Tracked` cells in `self` on a permanent switch away from a server,
     /// preserving `transcript_edits`'s epoch across the pure-reactivity touch on `transcripts`.
     pub(super) fn touch_tracked(&mut self) {
         let ServerData {
@@ -128,6 +132,7 @@ impl ServerData {
             projects,
             sessions,
             transcripts,
+            telemetry,
             transcript_edits,
             running,
             stops,
@@ -143,6 +148,7 @@ impl ServerData {
         let (cell, before) = (Tracked::id(transcripts), Tracked::version(transcripts));
         Tracked::touch(transcripts);
         transcript_edits.note_reactive_touch(cell, before, Tracked::version(transcripts));
+        Tracked::touch(telemetry);
         Tracked::touch(running);
         Tracked::touch(stops);
         Tracked::touch(requests);
