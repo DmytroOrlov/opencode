@@ -76,6 +76,9 @@ export const Plugin = define({
       })
 
       editor.update(Agent.ID.make("explore"), (item) => {
+        const externalDirectories = item.permissions.filter(
+          (rule) => rule.action === "external_directory" && rule.effect === "allow",
+        )
         item.name = Agent.Name.make("Explore")
         item.description =
           "Read-only search agent for broad searches, when an answer means looking across many files, directories, or naming conventions and you only need the conclusion, not the file contents. It works from excerpts rather than whole files, so it finds code but doesn't review or audit it."
@@ -93,7 +96,8 @@ export const Plugin = define({
           { action: "read", resource: "*.env.*", effect: "ask" },
           { action: "read", resource: "*.env.example", effect: "allow" },
           { action: "subagent", resource: "*", effect: "deny" },
-          { action: "external_directory", resource: "*", effect: "allow" },
+          { action: "external_directory", resource: "*", effect: "ask" },
+          ...externalDirectories,
         )
         // Only full Code Mode, where scripts reach files and the web through this same policy. Without it explore keeps
         // its direct tools and no `execute`.
